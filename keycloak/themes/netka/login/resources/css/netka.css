@@ -1,0 +1,96 @@
+/* Netka Academy brand skin for Keycloak's login/required-action pages
+   (sign-in, forgot password, and the CONFIGURE_TOTP screen the app's
+   account settings page links into). Overrides colors/fonts only — every
+   selector here targets markup Keycloak's own "keycloak" base theme
+   already renders, nothing structural is added or removed. */
+
+@import url("https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap");
+
+:root {
+  --netka-ink: #14213d;
+  --netka-amber: #c88a00;
+  --netka-teal: #0f766e;
+  --netka-bg: #f4f5f7;
+}
+
+html.login-pf body,
+.login-pf-page {
+  background: var(--netka-bg) !important;
+  font-family: "Prompt", "IBM Plex Sans Thai", -apple-system, sans-serif !important;
+}
+
+/* Realm name banner above the card — recolored to the app's own ink/white
+   topbar instead of Keycloak's default blue, with the Netka Academy brand
+   mark (same faceted-triangle + circle icon as
+   frontend/components/ui/NetkaLogo.tsx, redrawn as a flat-color SVG data
+   URI here since this theme has no build step to import that component or
+   an image file). Login theme, so this also appears on Forgot Password and
+   every required-action screen (including CONFIGURE_TOTP) — anywhere
+   #kc-header-wrapper is rendered. */
+#kc-header-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #fff !important;
+  background: var(--netka-ink) !important;
+  border-radius: 10px;
+  padding: 14px 20px !important;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  text-transform: none;
+}
+
+#kc-header-wrapper::before {
+  content: "";
+  display: inline-block;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  background-repeat: no-repeat;
+  background-size: contain;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 5 L9 91 L91 91 Z' fill='%23EE291E'/%3E%3Cpath d='M50 5 L91 91 L54 91 Z' fill='%23000000' opacity='0.18'/%3E%3Ccircle cx='36' cy='63' r='17.5' fill='%23ffffff'/%3E%3C/svg%3E");
+}
+
+.card-pf {
+  border-radius: 16px !important;
+  border: 1px solid #e5e7eb !important;
+  box-shadow: 0 4px 18px rgba(20, 33, 61, 0.08) !important;
+}
+
+#kc-page-title,
+.login-pf-header h1 {
+  color: var(--netka-ink) !important;
+  font-weight: 700 !important;
+}
+
+.pf-c-form__label-text {
+  color: var(--netka-ink) !important;
+  font-weight: 500 !important;
+}
+
+.pf-c-form-control {
+  border-radius: 10px !important;
+  border: 1px solid #d1d5db !important;
+}
+
+.pf-c-form-control:focus {
+  border-color: var(--netka-teal) !important;
+  box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.15) !important;
+}
+
+/* Primary action buttons — "Sign In", "Submit"/"Save" on required-action
+   screens like CONFIGURE_TOTP all share this same PatternFly class. */
+.pf-c-button.pf-m-primary {
+  background: var(--netka-ink) !important;
+  border-radius: 10px !important;
+  font-weight: 600 !important;
+}
+
+.pf-c-button.pf-m-primary:hover {
+  background: #1d2f57 !important;
+}
+
+a,
+#kc-form-options a {
+  color: var(--netka-teal) !important;
+}

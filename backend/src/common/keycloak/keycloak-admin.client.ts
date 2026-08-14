@@ -1,0 +1,218 @@
+import { Injectable } from "@nestjs/common";
+import { randomBytes } from "crypto";
+
+export interface KeycloakUser {
+  id: string;
+  username: string;
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+}
+
+// Charset avoids visually-ambiguous glyphs (0/O, 1/l/I) and stays within a
+// range that's always safe inside a JSON string body (no quotes/backslashes)
+// — this still has to survive being read once and typed in by a new hire,
+// even though UPDATE_PASSWORD forces them to replace it on first login.
+const TEMP_PASSWORD_CHARSET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%^&*";
+
+// Generates ONE cryptographically random temporary password per call
+// (crypto.randomBytes — never Math.random, never derived from the username).
+// This replaces the old `temporaryPasswordFor(username)` template
+// (`Netka-${username}-${year}!`), which let anyone who knew/guessed a
+// username compute the exact password Keycloak had set for them before the
+// real owner ever logged in — confirmed exploitable against real accounts.
+// Callers that need to *show* the password to an admin (create-employee
+// response, the CLI import script's console output) must capture the value
+// returned by createUser() below rather than recomputing it — there is no
+// deterministic way to reconstruct a password after the fact anymore, by
+// design.
+export function generateTemporaryPassword(length = 20): string {
+  const bytes = randomBytes(length);
+  let password = "";
+  for (let i = 0; i < length; i++) {
+    password += TEMP_PASSWORD_CHARSET[bytes[i] % TEMP_PASSWORD_CHARSET.length];
+  }
+  return password;
+}
+
+/**
+ * Thin client around Keycloak's Admin REST API. This app has no local
+ * "Users" table (see user-department.entity.ts) — Keycloak is the only
+ * real source of employee display names and role membership, so the
+ * Executive Dashboard's employee/manager lists go through here rather
+ * than fabricating names from userId UUIDs.
+ */
+@Injectable()
+export class KeycloakAdminClient {
+  private readonly issuer = process.env.KEYCLOAK_ISSUER || "http://keycloak:8080/realms/netka-academy";
+  private readonly baseUrl = this.issuer.split("/realms/")[0];
+  private readonly realm = this.issuer.split("/realms/")[1];
+  private readonly adminUser = process.env.KEYCLOAK_ADMIN_USERNAME || "admin";
+  private readonly adminPassword = process.env.KEYCLOAK_ADMIN_PASSWORD || "";
+
+  private tokenCache: { token: string; expiresAt: number } | null = null;
+
+  private async getToken(): Promise<string> {
+    if (this.tokenCache && this.tokenCache.expiresAt > Date.now()) return this.tokenCache.token;
+    const res = await fetch(`${this.baseUrl}/realms/master/protocol/openid-connect/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: "admin-cli",
+        username: this.adminUser,
+        password: this.adminPassword,
+        grant_type: "password",
+      }),
+    });
+    if (!res.ok) throw new Error(`Keycloak admin token request failed (${res.status})`);
+    const data = (await res.json()) as { access_token: string; expires_in: number };
+    this.tokenCache = { token: data.access_token, expiresAt: Date.now() + Math.max(0, data.expires_in - 10) * 1000 };
+    return this.tokenCache.token;
+  }
+
+  /** All users in the realm — fine at this app's real scale (dozens, not millions). */
+  async listAllUsers(): Promise<KeycloakUser[]> {
+    const token = await this.getToken();
+    const res = await fetch(`${this.baseUrl}/admin/realms/${this.realm}/users?max=500`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return [];
+    return (await res.json()) as KeycloakUser[];
+  }
+
+  /** Single user by id — used by the PDPA data-subject access export to get real name/email. */
+  async getUser(userId: string): Promise<KeycloakUser | undefined> {
+    const token = await this.getToken();
+    const res = await fetch(`${this.baseUrl}/admin/realms/${this.realm}/users/${userId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return undefined;
+    return (await res.json()) as KeycloakUser;
+  }
+
+  /** Users holding a given realm role (e.g. "manager") — real role membership, not a guess. */
+  async listUsersWithRole(role: string): Promise<KeycloakUser[]> {
+    const token = await this.getToken();
+    const res = await fetch(`${this.baseUrl}/admin/realms/${this.realm}/roles/${role}/users?max=500`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return [];
+    return (await res.json()) as KeycloakUser[];
+  }
+
+  /** This user's real realm-role names (excludes the built-in `default-roles-*` mapping). */
+  async getUserRealmRoles(userId: string): Promise<string[]> {
+    const token = await this.getToken();
+    const res = await fetch(`${this.baseUrl}/admin/realms/${this.realm}/users/${userId}/role-mappings/realm`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return [];
+    const roles = (await res.json()) as { name: string }[];
+    return roles.map((r) => r.name).filter((name) => !name.startsWith("default-roles-"));
+  }
+
+  /**
+   * Creates a new realm user with a fresh, cryptographically random
+   * temporary password (UPDATE_PASSWORD required action forces a real reset
+   * on first login — same pattern as import-employees.script.ts, now
+   * reusable from an HTTP endpoint instead of only a one-off CLI script).
+   *
+   * Returns the password alongside the new userId — this is the ONLY place
+   * the password is generated (generateTemporaryPassword() above), so
+   * callers that need to display it to the creating admin must use this
+   * return value instead of recomputing it separately.
+   */
+  async createUser(
+    user: { username: string; firstName?: string; lastName?: string; email?: string }
+  ): Promise<{ userId: string; temporaryPassword: string }> {
+    const token = await this.getToken();
+    const temporaryPassword = generateTemporaryPassword();
+    const res = await fetch(`${this.baseUrl}/admin/realms/${this.realm}/users`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: user.username,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        email: user.email,
+        emailVerified: false,
+        enabled: true,
+        requiredActions: ["UPDATE_PASSWORD"],
+        credentials: [
+          {
+            type: "password",
+            value: temporaryPassword,
+            temporary: true,
+          },
+        ],
+      }),
+    });
+    if (res.status === 409) throw new Error(`username "${user.username}" มีอยู่แล้วใน Keycloak`);
+    if (res.status !== 201) throw new Error(`สร้างผู้ใช้ "${user.username}" ไม่สำเร็จ (${res.status}): ${await res.text()}`);
+    const location = res.headers.get("Location") || "";
+    const userId = location.split("/").pop();
+    if (!userId) throw new Error(`ไม่พบ userId ของ "${user.username}" ใน response header`);
+    return { userId, temporaryPassword };
+  }
+
+  /**
+   * Rollback path for the single-user create endpoint: if role/department/
+   * org-unit provisioning fails *after* the Keycloak account already exists,
+   * this removes it rather than leaving a half-provisioned account with no
+   * role and no reporting linkage (invisible everywhere, but still a live
+   * login). 404 is treated as success (already gone / never existed).
+   */
+  async deleteUser(userId: string): Promise<void> {
+    const token = await this.getToken();
+    const res = await fetch(`${this.baseUrl}/admin/realms/${this.realm}/users/${userId}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok && res.status !== 404) {
+      throw new Error(`ลบผู้ใช้ Keycloak (userId: ${userId}) ไม่สำเร็จ (${res.status}): ${await res.text()}`);
+    }
+  }
+
+  private async getRoleRepresentation(roleName: string, token: string): Promise<{ id: string; name: string }> {
+    const res = await fetch(`${this.baseUrl}/admin/realms/${this.realm}/roles/${roleName}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) throw new Error(`ไม่พบ role "${roleName}" ใน Keycloak realm`);
+    return (await res.json()) as { id: string; name: string };
+  }
+
+  /**
+   * Reassigns this user's role tier — removes whichever of the 4 tier roles
+   * they currently hold and adds the new one, via Keycloak's real
+   * role-mappings API (not a local flag this app invents on its own). Only
+   * the 4 tier roles are ever touched here; any other realm role a user
+   * might hold is left alone.
+   */
+  async setUserRealmRole(userId: string, newRole: string, tierRoles: string[]): Promise<void> {
+    const token = await this.getToken();
+    const current = await this.getUserRealmRoles(userId);
+    const toRemove = current.filter((r) => tierRoles.includes(r) && r !== newRole);
+    if (toRemove.length > 0) {
+      const reps = await Promise.all(toRemove.map((r) => this.getRoleRepresentation(r, token)));
+      await fetch(`${this.baseUrl}/admin/realms/${this.realm}/users/${userId}/role-mappings/realm`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(reps),
+      });
+    }
+    if (!current.includes(newRole)) {
+      const rep = await this.getRoleRepresentation(newRole, token);
+      await fetch(`${this.baseUrl}/admin/realms/${this.realm}/users/${userId}/role-mappings/realm`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify([rep]),
+      });
+    }
+  }
+}
+
+export function displayName(u: KeycloakUser | undefined): string {
+  if (!u) return "-";
+  const name = [u.firstName, u.lastName].filter(Boolean).join(" ").trim();
+  return name || u.username;
+}

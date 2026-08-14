@@ -1,0 +1,834 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useSession } from "next-auth/react";
+import Link from "next/link";
+import {
+  AlertTriangle, CalendarClock, Download, FileBarChart, Search, ShieldAlert, ThumbsUp, TrendingDown, TrendingUp, X,
+} from "lucide-react";
+import { ResponsiveContainer, LineChart, Line, CartesianGrid, XAxis, YAxis, Tooltip } from "recharts";
+import { api, MemberHealth, ProfileSummary, TeamDashboardSummary } from "@/lib/api";
+import { AtRiskMembersList, GroupScoreDisplay } from "@/components/ui/GroupScorePanel";
+import { Pill } from "@/components/ui/Pill";
+import { ManagerPreviewBanner } from "@/components/ui/ManagerPreviewBanner";
+import { KebabMenu, KebabMenuItem } from "@/components/ui/KebabMenu";
+import { Combobox } from "@/components/ui/Combobox";
+import { useEffectiveManagerId } from "@/lib/useEffectiveManagerId";
+import { statusMeta } from "@/lib/progressStatus";
+
+const DATE_RANGES = [
+  { value: "last-month", label: "เดือนล่าสุด" },
+  { value: "last-quarter", label: "ไตรมาสล่าสุด" },
+  { value: "last-year", label: "ปีล่าสุด" },
+  { value: "all", label: "ทั้งหมด" },
+];
+const STATUSES = [
+  { value: "", label: "สถานะ: ทั้งหมด" },
+  { value: "in-progress", label: "กำลังเรียน" },
+  { value: "overdue", label: "เกินกำหนด" },
+  { value: "passed", label: "เสร็จแล้ว" },
+];
+
+const HEALTH_META: Record<MemberHealth, { label: string; tone: "teal" | "amber" | "red" | "neutral"; color: string }> = {
+  normal: { label: "ปกติ", tone: "teal", color: "#0F766E" },
+  watch: { label: "ต้องติดตาม", tone: "amber", color: "#C88A00" },
+  "at-risk": { label: "เสี่ยง", tone: "amber", color: "#B3261E" },
+  urgent: { label: "เร่งด่วน", tone: "red", color: "#B3261E" },
+};
+
+// Real "เทียบช่วงก่อน" delta from the backend (see team.service.ts's
+// summarizeScalars/prevCutoff) — undefined (hidden) when dateRange="all",
+// since there's no previous period to compare against.
+function Trend({ value, unit }: { value?: number; unit: "%" | "" }) {
+  if (value === undefined) return null;
+  const up = value >= 0;
+  return (
+    <div className={`flex items-center gap-1 mt-1 text-[11px] font-semibold ${up ? "text-teal" : "text-red"}`}>
+      {up ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
+      {up ? "+" : ""}
+      {value}
+      {unit} จากช่วงก่อน
+    </div>
+  );
+}
+
+function downloadCsv(filename: string, rows: (string | number)[][]) {
+  const csv = rows.map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
+  const blob = new Blob([`﻿${csv}`], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export default function ManagerPage() {
+  const { data: session } = useSession();
+  const { managerId, isPreviewing, managers, selected, setSelected } = useEffectiveManagerId();
+
+  const [dateRange, setDateRange] = useState("last-quarter");
+  const [product, setProduct] = useState("");
+  const [status, setStatus] = useState("");
+  const [healthFilter, setHealthFilter] = useState<MemberHealth | null>(null);
+  const [progressSearch, setProgressSearch] = useState("");
+  const [overdueOnly, setOverdueOnly] = useState(false);
+
+  const [summary, setSummary] = useState<TeamDashboardSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadedAt, setLoadedAt] = useState<Date | null>(null);
+  const [managerProfile, setManagerProfile] = useState<ProfileSummary | null>(null);
+  const [rosterSelectedId, setRosterSelectedId] = useState("");
+
+  const [extendingId, setExtendingId] = useState<string | null>(null);
+  const [extendDate, setExtendDate] = useState("");
+
+  // Workflow 28 ("การประเมินโดยหัวหน้า") — Manager Assessment เต็มรูปแบบ: 3
+  // มิติ (การนำไปใช้งานจริง/คุณภาพงาน/พฤติกรรม) + คะแนน Skill รายวิชา (ตาม
+  // CourseMeta.skillTags) + ข้อเสนอแนะ. `score` เฉลี่ยจาก 3 มิติ ป้อนเข้า
+  // Workflow 27's Overall Progress ถ่วงน้ำหนัก (10%); skillScores เขียนเข้า
+  // ManagerSkillEvaluation แยก ทำให้ Skill Report อัปเดตอัตโนมัติ (ดู
+  // ProgressService.createCourseEvaluation)
+  const [evaluatingKey, setEvaluatingKey] = useState<string | null>(null);
+  const [evaluateSkillTags, setEvaluateSkillTags] = useState<string[]>([]);
+  const [evaluateApplication, setEvaluateApplication] = useState("");
+  const [evaluateQuality, setEvaluateQuality] = useState("");
+  const [evaluateBehavior, setEvaluateBehavior] = useState("");
+  const [evaluateSkillScores, setEvaluateSkillScores] = useState<Record<string, string>>({});
+  const [evaluateComment, setEvaluateComment] = useState("");
+  const [evaluateSubmitting, setEvaluateSubmitting] = useState(false);
+  const [evaluateError, setEvaluateError] = useState<string | null>(null);
+
+  // Real Feedback + Development Plan composer — writes to a real recipient
+  // through the app, not fabricated quotes (see profile.service.ts).
+  const [coachTargetId, setCoachTargetId] = useState("");
+  const [coachMode, setCoachMode] = useState<"feedback" | "goal">("feedback");
+  const [feedbackText, setFeedbackText] = useState("");
+  const [goalTitle, setGoalTitle] = useState("");
+  const [goalDeadline, setGoalDeadline] = useState("");
+  const [coachSaving, setCoachSaving] = useState(false);
+  const [coachResult, setCoachResult] = useState<string | null>(null);
+
+  const [highGapCount, setHighGapCount] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const load = () => {
+    if (!managerId) return;
+    setLoading(true);
+    setLoadError(null);
+    Promise.all([
+      api.team.getDashboard(managerId, dateRange, product || undefined, status || undefined),
+      api.skillGap.teamSummary(managerId).catch(() => []),
+      api.profile.getSummary(managerId),
+    ])
+      .then(([s, gaps, profile]) => {
+        setSummary(s);
+        setHighGapCount(gaps.filter((g) => g.bucket === "สูง").length);
+        setManagerProfile(profile);
+        setLoadedAt(new Date());
+      })
+      .catch((err) => setLoadError(err.message))
+      .finally(() => setLoading(false));
+  };
+  useEffect(load, [managerId, dateRange, product, status]);
+
+  const handleExtend = async (enrollmentId: string) => {
+    if (!extendDate) return;
+    await api.enrollments.updateDueDate(enrollmentId, extendDate);
+    setExtendingId(null);
+    setExtendDate("");
+    load();
+  };
+
+  // Workflow 28 ขั้นตอน 3 "หัวหน้าเปิด Manager Assessment" — โหลด skillTags
+  // จริงของวิชานี้มาเป็นช่องให้คะแนนทักษะ (ขั้นตอน 7 "ให้คะแนน Skill"), ไม่
+  // เดา/ฮาร์ดโค้ดชื่อทักษะ
+  const openEvaluateForm = async (enrollmentId: string, courseId: string) => {
+    if (evaluatingKey === enrollmentId) {
+      setEvaluatingKey(null);
+      return;
+    }
+    setEvaluatingKey(enrollmentId);
+    setEvaluateApplication("");
+    setEvaluateQuality("");
+    setEvaluateBehavior("");
+    setEvaluateComment("");
+    setEvaluateError(null);
+    const course = await api.courses.get(courseId).catch(() => null);
+    const tags = course?.skillTags ?? [];
+    setEvaluateSkillTags(tags);
+    setEvaluateSkillScores(Object.fromEntries(tags.map((t) => [t, ""])));
+  };
+
+  const handleEvaluateCourse = async (userId: string, courseId: string) => {
+    const dims = { applicationScore: Number(evaluateApplication), qualityScore: Number(evaluateQuality), behaviorScore: Number(evaluateBehavior) };
+    const rawDims = [evaluateApplication, evaluateQuality, evaluateBehavior];
+    if (rawDims.some((v) => !v.trim()) || Object.values(dims).some((v) => Number.isNaN(v) || v < 0 || v > 100)) {
+      setEvaluateError("กรอกคะแนนทั้ง 3 มิติ (0-100)");
+      return;
+    }
+    const skillScores = Object.entries(evaluateSkillScores)
+      .filter(([, v]) => v.trim())
+      .map(([skillName, v]) => ({ skillName, score: Number(v) }));
+    if (skillScores.some((s) => Number.isNaN(s.score) || s.score < 0 || s.score > 100)) {
+      setEvaluateError("คะแนน Skill ต้องอยู่ระหว่าง 0-100");
+      return;
+    }
+    setEvaluateSubmitting(true);
+    setEvaluateError(null);
+    try {
+      await api.progress.createCourseEvaluation({
+        userId,
+        courseId,
+        ...dims,
+        comment: evaluateComment.trim() || undefined,
+        skillScores: skillScores.length ? skillScores : undefined,
+      });
+      setEvaluatingKey(null);
+      load();
+    } catch (err: any) {
+      setEvaluateError(err.message);
+    } finally {
+      setEvaluateSubmitting(false);
+    }
+  };
+
+  const submitCoach = async () => {
+    if (!managerId || !coachTargetId) return;
+    setCoachSaving(true);
+    setCoachResult(null);
+    try {
+      const target = summary?.members.find((m) => m.userId === coachTargetId);
+      if (coachMode === "feedback") {
+        if (!feedbackText.trim()) return;
+        await api.profile.createFeedback({
+          authorId: managerId,
+          authorDisplayName: session?.user?.name ?? undefined,
+          authorRole: "manager",
+          recipientId: coachTargetId,
+          text: feedbackText.trim(),
+        });
+        setFeedbackText("");
+        setCoachResult(`ส่ง Feedback ถึง ${target?.userDisplayName ?? coachTargetId} แล้ว`);
+      } else {
+        if (!goalTitle.trim()) return;
+        await api.profile.createDevelopmentPlanItem({
+          userId: coachTargetId,
+          title: goalTitle.trim(),
+          deadline: goalDeadline || undefined,
+          mentorId: managerId,
+          mentorDisplayName: session?.user?.name ?? undefined,
+          createdBy: managerId,
+        });
+        setGoalTitle("");
+        setGoalDeadline("");
+        setCoachResult(`มอบหมายเป้าหมายพัฒนาให้ ${target?.userDisplayName ?? coachTargetId} แล้ว`);
+      }
+    } catch (err: any) {
+      setCoachResult(`ไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setCoachSaving(false);
+    }
+  };
+
+  const exportReport = () => {
+    if (!summary) return;
+    downloadCsv(`team-report-${dateRange}.csv`, [
+      ["ตัวชี้วัด", "ค่า"],
+      ["จำนวนสมาชิกในทีม", summary.teamSize],
+      ["อัตราเรียนจบ", `${summary.completionRate}%`],
+      ["เกินกำหนด", summary.overdueCount],
+      ["การปฏิบัติตามรายวิชาบังคับ", `${summary.mandatoryCompliance.rate}%`],
+      ["คะแนนเฉลี่ย", summary.avgScore],
+      ["ชั่วโมงการเรียน", summary.learningHours],
+      ...summary.individualProgress.map((r) => [
+        `${r.userDisplayName ?? r.userId} — ${r.courseCode}`,
+        `${r.progressPercent}% (${r.status})`,
+      ]),
+    ]);
+  };
+
+  if (!managerId || loading) return <div className="p-8 text-sm text-muted">กำลังโหลด...</div>;
+  if (loadError) return <div className="p-8 text-sm text-red">โหลดข้อมูลไม่สำเร็จ: {loadError}</div>;
+  if (!summary) return null;
+
+  const funnelSteps = [
+    { label: "มอบหมายแล้ว", value: summary.learningFunnel.assigned },
+    { label: "พยายามทำแบบทดสอบ", value: summary.learningFunnel.attempted },
+    { label: "ผ่านแล้ว", value: summary.learningFunnel.passed },
+  ];
+  const funnelMax = Math.max(1, funnelSteps[0]?.value ?? 1);
+
+  const watchAndUp = summary.healthSummary.watch + summary.healthSummary["at-risk"] + summary.healthSummary.urgent;
+
+  // Same 80%-target scale used on the Executive dashboards (Learning
+  // Overview / Department Insights) — teal meets target, amber behind but
+  // not critical, red well below. Reused here so "good/bad" reads
+  // consistently across every KPI card, not just the two that already had
+  // an ad hoc red-if-nonzero rule.
+  const TARGET = 80;
+  const rateTone = (rate: number): "teal" | "amber" | "red" =>
+    rate >= TARGET ? "teal" : rate >= TARGET * 0.6 ? "amber" : "red";
+
+  // notPassed === 0 together with rate === 0 can only mean "nothing assigned
+  // yet" (if any assigned enrollment existed and wasn't passed, notPassed
+  // would be > 0) — same "0% because no data" vs "0% because it was failed"
+  // distinction just fixed on Department Insights, derived here from fields
+  // already on hand instead of a red pill implying a compliance problem
+  // that doesn't actually exist yet.
+  const mandatoryHasData = !(summary.mandatoryCompliance.rate === 0 && summary.mandatoryCompliance.notPassed === 0);
+
+  const cards = [
+    { label: "สมาชิกในทีม", v: `${summary.teamSize} คน`, sub: `ใช้งานอยู่ ${summary.activeLearners} คน`, trend: summary.trends?.activeLearners, unit: "" as const },
+    { label: "อัตราเรียนจบ", v: `${summary.completionRate}%`, trend: summary.trends?.completionRate, tone: rateTone(summary.completionRate) },
+    {
+      label: "การปฏิบัติตามรายวิชาบังคับ",
+      v: mandatoryHasData ? `${summary.mandatoryCompliance.rate}%` : "ยังไม่มีวิชาบังคับ",
+      sub: mandatoryHasData ? `เหลือ ${summary.mandatoryCompliance.notPassed} คนยังไม่ผ่าน` : undefined,
+      trend: summary.trends?.mandatoryComplianceRate,
+      tone: mandatoryHasData ? rateTone(summary.mandatoryCompliance.rate) : undefined,
+    },
+    { label: "Skill Gap สูง", v: `${highGapCount} คน`, tone: highGapCount > 0 ? "red" : "teal" },
+    { label: "พนักงานต้องติดตาม", v: `${watchAndUp} คน`, tone: watchAndUp > 0 ? "red" : "teal" },
+    { label: "ชั่วโมงการเรียน", v: summary.learningHours.toLocaleString(), trend: summary.trends?.learningHours, unit: "" as const },
+  ];
+
+  const filteredProgress = summary.individualProgress
+    .filter((r) => !healthFilter || r.health === healthFilter)
+    .filter((r) => !overdueOnly || r.status === "overdue")
+    .filter(
+      (r) =>
+        !progressSearch ||
+        (r.userDisplayName ?? r.userId).toLowerCase().includes(progressSearch.toLowerCase()) ||
+        r.courseCode.toLowerCase().includes(progressSearch.toLowerCase())
+    )
+    // แถวที่เกินกำหนดขึ้นก่อนเสมอ แทนการติดป้ายแดงกระจายทุกแถวเท่าๆ กัน — ใช้
+    // Array.prototype.sort ซึ่ง stable ในเอนจิน JS สมัยใหม่ จึงไม่กระทบลำดับเดิม
+    // ภายในกลุ่มเดียวกัน
+    .sort((a, b) => Number(b.status === "overdue") - Number(a.status === "overdue"));
+
+  const overdueCount = summary.individualProgress.filter((r) => r.status === "overdue").length;
+
+  // Real per-member "last update" — the most recent updatedAt across all of
+  // that member's own enrollment rows (same real timestamps individualProgress
+  // already carries), not a fabricated "last seen" — undefined if this
+  // member has no enrollments to derive one from yet.
+  const lastActivityByUser: Record<string, string> = {};
+  for (const r of summary.individualProgress) {
+    if (!lastActivityByUser[r.userId] || new Date(r.updatedAt) > new Date(lastActivityByUser[r.userId])) {
+      lastActivityByUser[r.userId] = r.updatedAt;
+    }
+  }
+
+  return (
+    <div className="p-8 max-w-6xl mx-auto">
+      {isPreviewing && <ManagerPreviewBanner managers={managers} selected={selected} onChange={setSelected} />}
+      <div className="flex items-center justify-between mb-1 flex-wrap gap-3">
+        <div>
+          <h1 className="font-bold text-2xl text-ink">แดชบอร์ดทีม</h1>
+          <div className="text-[14px] font-semibold text-ink mt-1" style={{ whiteSpace: "nowrap" }}>{session?.user?.name ?? "-"}</div>
+          <div className="text-[12px] text-muted">{managerProfile?.teamInfo?.position ?? "-"}</div>
+          <p className="text-[13px] text-muted mt-1">
+            {summary.teamSize === 0
+              ? "ยังไม่มีสมาชิกในทีม — กรุณาติดต่อ Admin เพื่อกำหนดโครงสร้างทีม"
+              : `ทีมของคุณ ${summary.teamSize} คน · อัปเดตล่าสุด ${loadedAt?.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })} น.`}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={exportReport}
+            className="flex items-center gap-2 rounded-lg px-4 py-2 border border-gray-200 text-[12.5px] font-semibold"
+          >
+            <Download size={14} /> ส่งออกรายงานทีม
+          </button>
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-gray-200 bg-white p-5 mb-6 mt-4">
+        <div className="flex items-center justify-between mb-3">
+          <span className="text-[13.5px] font-bold text-ink">รายชื่อทีม</span>
+          <div className="flex items-center gap-2">
+            <Pill tone="neutral">{summary.teamSize} คน</Pill>
+            {loadedAt && (
+              <span className="text-[11px] text-muted">
+                อัปเดตล่าสุด {loadedAt.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })} น.
+              </span>
+            )}
+          </div>
+        </div>
+        {summary.teamSize === 0 ? (
+          <div className="text-[12px] text-muted text-center py-4">ยังไม่มีสมาชิกในทีม กรุณาติดต่อ Admin เพื่อกำหนดโครงสร้างทีม</div>
+        ) : (
+          <>
+            <div className="mb-3">
+              <Combobox
+                items={summary.members.map((m) => ({ key: m.userId, label: m.userDisplayName ?? m.userId, subLabel: m.position }))}
+                value={rosterSelectedId}
+                onChange={setRosterSelectedId}
+                placeholder="ค้นหาพนักงานเพื่อดูรายละเอียด..."
+                clearLabel="— เลือกพนักงานเพื่อดูรายละเอียด —"
+              />
+            </div>
+            {rosterSelectedId &&
+              (() => {
+                const m = summary.members.find((x) => x.userId === rosterSelectedId);
+                if (!m) return null;
+                const lastUpdate = lastActivityByUser[m.userId];
+                return (
+                  <div className="rounded-xl border border-gray-100 px-3 py-2.5">
+                    <div className="text-[12.5px] font-semibold text-ink">{m.userDisplayName ?? m.userId}</div>
+                    <div className="text-[11px] text-muted">{m.position ?? "-"}</div>
+                    <div className="text-[10.5px] text-muted mt-1">
+                      อัปเดตล่าสุด: {lastUpdate ? new Date(lastUpdate).toLocaleDateString("th-TH") : "ยังไม่มีข้อมูล"}
+                    </div>
+                  </div>
+                );
+              })()}
+          </>
+        )}
+      </div>
+
+      <div className="flex items-center gap-2 mb-6 flex-wrap">
+        <select value={dateRange} onChange={(e) => setDateRange(e.target.value)} className="rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]">
+          {DATE_RANGES.map((r) => (
+            <option key={r.value} value={r.value}>ช่วงเวลา: {r.label}</option>
+          ))}
+        </select>
+        <select value={product} onChange={(e) => setProduct(e.target.value)} className="rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]">
+          <option value="">Product: ทั้งหมด</option>
+          {summary.availableProducts.map((p) => (
+            <option key={p.code} value={p.code}>{p.title}</option>
+          ))}
+        </select>
+        <select value={status} onChange={(e) => setStatus(e.target.value)} className="rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]">
+          {STATUSES.map((s) => (
+            <option key={s.value} value={s.value}>{s.label}</option>
+          ))}
+        </select>
+      </div>
+
+      <div className="grid grid-cols-3 md:grid-cols-6 gap-4 mb-6">
+        {cards.map((c) => (
+          <div key={c.label} className="rounded-2xl p-5 border border-gray-200 bg-white">
+            <div className="text-[11.5px] text-muted">{c.label}</div>
+            <div
+              className="text-2xl font-bold mt-1"
+              style={{ color: c.tone === "red" ? "#B3261E" : c.tone === "amber" ? "#B45309" : c.tone === "teal" ? "#0F766E" : "#14213D" }}
+            >
+              {c.v}
+            </div>
+            {c.sub && <div className="text-[11px] text-muted mt-1">{c.sub}</div>}
+            <Trend value={c.trend} unit={c.unit ?? "%"} />
+          </div>
+        ))}
+      </div>
+
+      {/* Group Score (TEAM_GROUP_SCORING_DESIGN.md §5.3) — same shared
+          formula/settings the executive sees for this same team in
+          managerSummary[], computed by TeamService.getTeamDashboard. */}
+      <div className="rounded-2xl border border-gray-200 bg-white p-5 mb-6">
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div>
+            <div className="text-[13.5px] font-bold text-ink mb-2">Group Score ของทีม</div>
+            <GroupScoreDisplay
+              groupScore={summary.groupScore}
+              passedMemberCount={summary.passedMemberCount}
+              mandatoryMemberCount={summary.mandatoryMemberCount}
+              smallGroup={summary.mandatoryMemberCount > 0 && summary.mandatoryMemberCount <= 2}
+            />
+          </div>
+          <div className="flex-1 min-w-[220px]">
+            <AtRiskMembersList members={summary.atRiskMembers} />
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-5 mb-6">
+        <div className="rounded-2xl border border-gray-200 bg-white p-5">
+          <div className="flex items-center gap-2 mb-3">
+            <ShieldAlert size={16} className="text-amber" />
+            <span className="text-[13.5px] font-bold text-ink">การแจ้งเตือนของทีม</span>
+            {summary.alerts.length > 0 && <Pill tone="red">{summary.alerts.length}</Pill>}
+          </div>
+          {summary.alerts.length === 0 ? (
+            <div className="text-[12px] text-muted">ไม่มีการแจ้งเตือน</div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {summary.alerts.map((a, i) => (
+                <div
+                  key={i}
+                  className="flex items-center gap-2 rounded-lg px-3 py-2 text-[12px]"
+                  style={{ background: a.severity === "critical" ? "#FDECEA" : "#FBF1DC", color: a.severity === "critical" ? "#B3261E" : "#7A4A12" }}
+                >
+                  <AlertTriangle size={13} className="shrink-0" /> {a.message}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-gray-200 bg-white p-5">
+          <div className="text-[13.5px] font-bold text-ink mb-3">สรุปสุขภาพทีม</div>
+          <div className="grid grid-cols-4 gap-2">
+            {(Object.keys(HEALTH_META) as MemberHealth[]).map((h) => (
+              <button
+                key={h}
+                onClick={() => setHealthFilter(healthFilter === h ? null : h)}
+                className="rounded-xl p-3 text-center border"
+                style={{
+                  borderColor: healthFilter === h ? HEALTH_META[h].color : "#E5E7EB",
+                  background: healthFilter === h ? `${HEALTH_META[h].color}15` : "#fff",
+                }}
+              >
+                <div className="text-xl font-bold" style={{ color: HEALTH_META[h].color }}>{summary.healthSummary[h]}</div>
+                <div className="text-[10.5px] text-muted mt-0.5">{HEALTH_META[h].label}</div>
+              </button>
+            ))}
+          </div>
+          {healthFilter && (
+            <div className="text-[11px] text-muted mt-2">
+              กำลังกรองตารางด้านล่างเฉพาะสถานะ &quot;{HEALTH_META[healthFilter].label}&quot; —{" "}
+              <button onClick={() => setHealthFilter(null)} className="underline">
+                ล้างตัวกรอง
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-5 mb-6">
+        <div className="rounded-2xl border border-gray-200 bg-white p-5">
+          <div className="text-[13.5px] font-bold text-ink mb-3">แนวโน้มการเรียนรายเดือน</div>
+          <ResponsiveContainer width="100%" height={180}>
+            <LineChart data={summary.monthlyCompletion}>
+              <CartesianGrid stroke="#F0F0EC" />
+              <XAxis dataKey="month" tick={{ fontSize: 11 }} />
+              <YAxis tick={{ fontSize: 11 }} />
+              <Tooltip />
+              <Line type="monotone" dataKey="completionRate" stroke="#C88A00" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+
+        <div className="rounded-2xl border border-gray-200 bg-white p-5">
+          <div className="text-[13.5px] font-bold text-ink mb-3 flex items-center gap-1.5">
+            <TrendingUp size={15} className="text-teal" /> ขั้นตอนความคืบหน้าการเรียน
+          </div>
+          <div className="flex flex-col gap-2">
+            {funnelSteps.map((s) => (
+              <div key={s.label} className="flex items-center gap-3">
+                <div className="w-32 text-[11.5px] text-muted shrink-0">{s.label}</div>
+                <div className="flex-1 h-6 rounded-md bg-gray-100 overflow-hidden">
+                  <div
+                    className="h-full bg-amber rounded-md"
+                    style={{ width: `${Math.max(2, (s.value / funnelMax) * 100)}%` }}
+                  />
+                </div>
+                <div className="w-10 text-[11px] font-bold text-ink shrink-0 text-right">{s.value}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-5 mb-6">
+        <div className="rounded-2xl border border-gray-200 bg-white p-5">
+          <div className="text-[13.5px] font-bold text-ink mb-3">ความครอบคลุมทักษะของทีม</div>
+          {summary.skillCoverage.length === 0 ? (
+            <div className="text-[12px] text-muted">ยังไม่มีข้อมูลทักษะ (ต้องแท็ก skillTags ให้รายวิชาก่อน)</div>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {summary.skillCoverage.slice(0, 6).map((s) => (
+                <div key={s.skillTag}>
+                  <div className="flex justify-between text-[12px] mb-1">
+                    <span className="font-semibold text-ink">{s.skillTag}</span>
+                    <span className="text-muted">{s.membersCovered}/{summary.teamSize} คน · {s.coveragePct}%</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-gray-100 overflow-hidden">
+                    <div
+                      className="h-full rounded-full"
+                      style={{ width: `${s.coveragePct}%`, background: s.coveragePct < 40 ? "#B3261E" : s.coveragePct < 70 ? "#C88A00" : "#0F766E" }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-gray-200 bg-white p-5">
+          <div className="text-[13.5px] font-bold text-ink mb-3">ความพร้อมของ Product</div>
+          {summary.productReadiness.length === 0 ? (
+            <div className="text-[12px] text-muted">ยังไม่มีข้อมูล</div>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {summary.productReadiness.map((p) => (
+                <div key={p.tag}>
+                  <div className="flex justify-between text-[12px] mb-1">
+                    <span className="font-semibold text-ink">{p.tag}</span>
+                    <span className="text-muted">{p.passedCount} คนผ่าน · {p.completionRate}%</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-gray-100 overflow-hidden">
+                    <div className="h-full bg-teal rounded-full" style={{ width: `${p.completionRate}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-gray-200 bg-white overflow-hidden mb-6">
+        <div className="px-5 py-3 border-b border-gray-200 flex items-center justify-between gap-3 flex-wrap">
+          <div>
+            <span className="text-[13.5px] font-bold text-ink">ความคืบหน้ารายบุคคล</span>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              onClick={() => setOverdueOnly((v) => !v)}
+              className="rounded-lg px-3 py-1.5 text-[11.5px] font-semibold border"
+              style={{
+                borderColor: overdueOnly ? "#B3261E" : "#E5E7EB",
+                background: overdueOnly ? "#FDECEA" : "#fff",
+                color: overdueOnly ? "#B3261E" : "#6B7280",
+              }}
+            >
+              เกินกำหนด ({overdueCount})
+            </button>
+            <div className="flex items-center gap-1.5 rounded-lg border border-gray-200 px-2.5 py-1.5" style={{ width: 220 }}>
+              <Search size={13} className="text-muted shrink-0" />
+              <input
+                value={progressSearch}
+                onChange={(e) => setProgressSearch(e.target.value)}
+                placeholder="ค้นหาพนักงานหรือรหัสวิชา..."
+                className="text-[12px] outline-none flex-1 min-w-0"
+              />
+            </div>
+            <Link href="/manager/reports" className="flex items-center gap-1.5 text-[11.5px] font-semibold text-teal whitespace-nowrap">
+              <FileBarChart size={13} /> รายงานรายบุคคล/Export
+            </Link>
+          </div>
+        </div>
+        {summary.teamSize === 0 ? (
+          <div className="px-5 py-8 text-center text-[13px] text-muted">ยังไม่มีสมาชิกในทีม กรุณาติดต่อ Admin เพื่อกำหนดโครงสร้างทีม</div>
+        ) : filteredProgress.length === 0 ? (
+          <div className="px-5 py-8 text-center text-[13px] text-muted">ไม่มีข้อมูลตรงกับตัวกรองนี้</div>
+        ) : (
+          <div className="overflow-y-auto" style={{ maxHeight: 480 }}>
+          {filteredProgress.map((r, i) => (
+            <div key={r.enrollmentId} className={`px-5 py-3 ${i > 0 ? "border-t border-[#F0F0EC]" : ""}`} style={{ background: r.health === "urgent" ? "#FDECEA" : "transparent" }}>
+              <div className="flex items-center justify-between gap-4">
+                <div style={{ width: 160 }}>
+                  <div className="text-[13px] font-semibold text-ink">{r.userDisplayName ?? r.userId}</div>
+                  {r.position && <div className="text-[10.5px] text-muted">{r.position}</div>}
+                </div>
+                <div className="text-[11.5px] text-muted" style={{ width: 90 }}>{r.courseCode}</div>
+                <div className="flex-1">
+                  <div className="rounded-full h-1.5" style={{ background: "#EEF0F3" }}>
+                    <div
+                      className="rounded-full h-1.5"
+                      style={{ width: `${r.progressPercent}%`, background: r.status === "overdue" ? "#B83B3B" : r.progressPercent === 100 ? "#0F766E" : "#C88A00" }}
+                    />
+                  </div>
+                  {/* Workflow 27 ("Course Progress") — Overall Progress ถ่วงน้ำหนัก
+                      (Lesson/Assessment/Lab/Manager Assessment), แสดงคู่กับแถบด้านบน
+                      ไม่ได้แทนที่: เกณฑ์ผ่านวิชาจริงยังอิงจาก progressPercent/status เดิม */}
+                  <div className="text-[10px] text-muted mt-0.5" title="Overall Progress ถ่วงน้ำหนัก: Lesson/Assessment/Lab/ผลประเมินหัวหน้า">
+                    Overall {r.weightedOverallProgress}%
+                  </div>
+                </div>
+                <div className="text-[11.5px] text-muted" style={{ width: 50 }}>{r.latestScore != null ? `${r.latestScore}%` : "-"}</div>
+                <div className="text-[11.5px] text-muted" style={{ width: 60 }} title="จำนวนครั้งที่ทำแบบทดสอบทั้งหมด">
+                  ทำ {r.totalAttempts} ครั้ง
+                </div>
+                {r.resetCount > 0 && (
+                  <Pill tone="red">
+                    <span title="เฉลยข้อสอบแล้วและรีเซ็ตบทเรียนใหม่ (สอบไม่ผ่านครบ 3 ครั้ง)">รีเซ็ต {r.resetCount} ครั้ง</span>
+                  </Pill>
+                )}
+                {(() => {
+                  const meta = statusMeta(r);
+                  return <Pill tone={meta.tone}>{meta.label}</Pill>;
+                })()}
+                <Pill tone={HEALTH_META[r.health].tone}>{HEALTH_META[r.health].label}</Pill>
+                {/* "เกินกำหนด/สอบตกครั้งนี้ทำให้ทีมเสียไป N คะแนน" (design doc
+                    §5.3 point 3) — same per-member Group Score penalty
+                    formula, translated back into a concrete "because of you"
+                    number for this specific row. */}
+                {r.pointsLost != null && (
+                  <span className="text-[10.5px] font-semibold text-red whitespace-nowrap">เสียคะแนนทีม {r.pointsLost} แต้ม</span>
+                )}
+                {r.dueDate && r.status !== "passed" && (
+                  extendingId === r.enrollmentId ? (
+                    <div className="flex items-center gap-1">
+                      <input type="date" value={extendDate} onChange={(e) => setExtendDate(e.target.value)} className="rounded border border-gray-200 px-1.5 py-1 text-[11px]" />
+                      <button onClick={() => handleExtend(r.enrollmentId)} className="text-[11px] font-semibold text-teal">บันทึก</button>
+                      <button onClick={() => setExtendingId(null)} aria-label="ยกเลิกการขยายกำหนด"><X size={13} className="text-muted" /></button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => { setExtendingId(r.enrollmentId); setExtendDate(r.dueDate ?? ""); }}
+                      className="flex items-center gap-1 text-[11px] font-semibold text-ink"
+                    >
+                      <CalendarClock size={12} /> ขยายกำหนด
+                    </button>
+                  )
+                )}
+                <KebabMenu label="ตัวเลือกเพิ่มเติม">
+                  <KebabMenuItem onClick={() => openEvaluateForm(r.enrollmentId, r.courseId)}>
+                    <ThumbsUp size={12} /> ประเมินผลรายวิชา (Manager Assessment)
+                  </KebabMenuItem>
+                </KebabMenu>
+              </div>
+              {evaluatingKey === r.enrollmentId && (
+                <div className="mt-2 rounded-lg bg-[#F5F6F8] px-4 py-3">
+                  <div className="flex items-center justify-between mb-2.5">
+                    <span className="text-[12.5px] font-semibold text-ink">
+                      Manager Assessment — {r.userDisplayName ?? r.userId} · {r.courseCode}
+                    </span>
+                    <button onClick={() => setEvaluatingKey(null)} aria-label="ปิดฟอร์มประเมิน"><X size={14} className="text-muted" /></button>
+                  </div>
+                  {/* Workflow 28 ขั้นตอน 4-6 — 3 มิติจริง แยกกัน ไม่ใช่คะแนนรวมเดาเดียว */}
+                  <div className="grid grid-cols-3 gap-2.5 mb-2.5">
+                    <label className="text-[11px] text-muted">
+                      การนำไปใช้งานจริง
+                      <input type="number" min={0} max={100} value={evaluateApplication} onChange={(e) => setEvaluateApplication(e.target.value)}
+                        placeholder="0-100" className="mt-1 w-full rounded border border-gray-200 px-2 py-1.5 text-[12px]" />
+                    </label>
+                    <label className="text-[11px] text-muted">
+                      คุณภาพงาน
+                      <input type="number" min={0} max={100} value={evaluateQuality} onChange={(e) => setEvaluateQuality(e.target.value)}
+                        placeholder="0-100" className="mt-1 w-full rounded border border-gray-200 px-2 py-1.5 text-[12px]" />
+                    </label>
+                    <label className="text-[11px] text-muted">
+                      พฤติกรรม/การทำงาน
+                      <input type="number" min={0} max={100} value={evaluateBehavior} onChange={(e) => setEvaluateBehavior(e.target.value)}
+                        placeholder="0-100" className="mt-1 w-full rounded border border-gray-200 px-2 py-1.5 text-[12px]" />
+                    </label>
+                  </div>
+                  {/* Workflow 28 ขั้นตอน 7 "ให้คะแนน Skill" — ตาม skillTags จริงของวิชา, เขียนเข้า Skill Report (ManagerSkillEvaluation) */}
+                  {evaluateSkillTags.length > 0 && (
+                    <div className="mb-2.5">
+                      <div className="text-[11px] text-muted mb-1">ให้คะแนน Skill (ไม่บังคับทุกช่อง)</div>
+                      <div className="grid grid-cols-3 gap-2.5">
+                        {evaluateSkillTags.map((skill) => (
+                          <label key={skill} className="text-[10.5px] text-muted">
+                            {skill}
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={evaluateSkillScores[skill] ?? ""}
+                              onChange={(e) => setEvaluateSkillScores((cur) => ({ ...cur, [skill]: e.target.value }))}
+                              placeholder="0-100"
+                              className="mt-1 w-full rounded border border-gray-200 px-2 py-1.5 text-[12px]"
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {/* Workflow 28 ขั้นตอน 8 "เขียนข้อเสนอแนะ" */}
+                  <textarea
+                    value={evaluateComment}
+                    onChange={(e) => setEvaluateComment(e.target.value)}
+                    placeholder="ข้อเสนอแนะ (ถ้ามี)"
+                    rows={2}
+                    className="w-full rounded border border-gray-200 px-2.5 py-1.5 text-[12px] mb-2.5"
+                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => handleEvaluateCourse(r.userId, r.courseId)}
+                      disabled={evaluateSubmitting}
+                      className="rounded-lg px-3.5 py-1.5 bg-teal text-white text-[12px] font-semibold disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {evaluateSubmitting ? "กำลังบันทึก..." : "ส่งผลประเมิน"}
+                    </button>
+                    {evaluateError && <span className="text-[11px] text-red">{evaluateError}</span>}
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-2xl border border-gray-200 bg-white p-5 mt-6">
+        <div className="text-[13.5px] font-bold text-ink mb-3">ให้ Feedback / มอบหมายเป้าหมายพัฒนา</div>
+        <div className="flex gap-2 mb-3">
+          <button
+            onClick={() => setCoachMode("feedback")}
+            className={`rounded-full px-3 py-1 text-[11.5px] font-semibold ${coachMode === "feedback" ? "bg-ink text-white" : "bg-gray-100 text-gray-600"}`}
+          >
+            Feedback
+          </button>
+          <button
+            onClick={() => setCoachMode("goal")}
+            className={`rounded-full px-3 py-1 text-[11.5px] font-semibold ${coachMode === "goal" ? "bg-ink text-white" : "bg-gray-100 text-gray-600"}`}
+          >
+            เป้าหมายพัฒนา (Development Plan)
+          </button>
+        </div>
+        <div className="flex gap-2 flex-wrap items-end">
+          <div>
+            <label className="text-[11px] font-semibold text-ink block mb-1">พนักงาน</label>
+            <select
+              value={coachTargetId}
+              onChange={(e) => setCoachTargetId(e.target.value)}
+              className="rounded-lg border border-gray-200 px-2 py-1.5 text-[12.5px]"
+              style={{ width: 200 }}
+            >
+              <option value="">เลือกพนักงาน...</option>
+              {summary.members.map((m) => (
+                <option key={m.userId} value={m.userId}>
+                  {m.userDisplayName ?? m.userId}
+                </option>
+              ))}
+            </select>
+          </div>
+          {coachMode === "feedback" ? (
+            <div className="flex-1" style={{ minWidth: 240 }}>
+              <label className="text-[11px] font-semibold text-ink block mb-1">ข้อความ Feedback</label>
+              <input
+                value={feedbackText}
+                onChange={(e) => setFeedbackText(e.target.value)}
+                placeholder="เช่น ทำงานได้ดีในโปรเจกต์ล่าสุด ควรพัฒนาด้าน..."
+                className="w-full rounded-lg border border-gray-200 px-3 py-1.5 text-[12.5px]"
+              />
+            </div>
+          ) : (
+            <>
+              <div className="flex-1" style={{ minWidth: 200 }}>
+                <label className="text-[11px] font-semibold text-ink block mb-1">เป้าหมาย</label>
+                <input
+                  value={goalTitle}
+                  onChange={(e) => setGoalTitle(e.target.value)}
+                  placeholder="เช่น พัฒนาทักษะ Solution Design"
+                  className="w-full rounded-lg border border-gray-200 px-3 py-1.5 text-[12.5px]"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-ink block mb-1">กำหนดเวลา</label>
+                <input
+                  type="date"
+                  value={goalDeadline}
+                  onChange={(e) => setGoalDeadline(e.target.value)}
+                  className="rounded-lg border border-gray-200 px-3 py-1.5 text-[12.5px]"
+                />
+              </div>
+            </>
+          )}
+          <button
+            onClick={submitCoach}
+            disabled={coachSaving || !coachTargetId || (coachMode === "feedback" ? !feedbackText.trim() : !goalTitle.trim())}
+            className="rounded-lg px-4 py-2 bg-teal text-white text-[12.5px] font-bold disabled:opacity-50"
+          >
+            {coachSaving ? "กำลังบันทึก..." : "บันทึก"}
+          </button>
+        </div>
+        {coachResult && <p className="text-[12px] text-muted mt-2">{coachResult}</p>}
+      </div>
+    </div>
+  );
+}

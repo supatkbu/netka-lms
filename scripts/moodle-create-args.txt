@@ -1,0 +1,160 @@
+--data-urlencode
+courses[0][shortname]=NDPP-M01
+--data-urlencode
+courses[0][fullname]=NDPP: 01. Privacy Foundation
+--data-urlencode
+courses[0][categoryid]=1
+--data-urlencode
+courses[0][summary]=ปูพื้นฐานความเข้าใจเรื่องความเป็นส่วนตัวและข้อมูลส่วนบุคคล — ผู้เรียนจะเข้าใจนิยามที่เกี่ยวข้องและหลักการคุ้มครองข้อมูลเพื่อต่อยอดเข้าสู่เนื้อหาเชิงลึก
+--data-urlencode
+courses[1][shortname]=NDPP-M02
+--data-urlencode
+courses[1][fullname]=NDPP: 02. Privacy Law & Compliance
+--data-urlencode
+courses[1][categoryid]=1
+--data-urlencode
+courses[1][summary]=ทำความเข้าใจกฎหมายและมาตรฐานการคุ้มครองข้อมูลหลักที่เกี่ยวข้องทั่วโลก (PDPA, GDPR, ISO) และข้อกำหนดความสอดคล้องที่องค์กรต้องปฏิบัติตาม
+--data-urlencode
+courses[2][shortname]=NDPP-M03
+--data-urlencode
+courses[2][fullname]=NDPP: 03. Data Governance
+--data-urlencode
+courses[2][categoryid]=1
+--data-urlencode
+courses[2][summary]=วางกรอบการกำกับดูแลข้อมูลระดับองค์กร ทั้งเชิงนโยบายบทบาทหน้าที่ของเจ้าของข้อมูลจนถึงมาตรฐานคุณภาพและการจัดหมวดหมู่ข้อมูล
+--data-urlencode
+courses[3][shortname]=NDPP-M04
+--data-urlencode
+courses[3][fullname]=NDPP: 04. Product Foundation
+--data-urlencode
+courses[3][categoryid]=1
+--data-urlencode
+courses[3][summary]=ทำความรู้จักภาพรวมผลิตภัณฑ์ NDPP วิสัยทัศน์ รุ่นผลิตภัณฑ์ และคุณค่าทางธุรกิจที่นำเสนอให้ลูกค้า
+--data-urlencode
+courses[4][shortname]=NDPP-M05
+--data-urlencode
+courses[4][fullname]=NDPP: 05. Product Architecture
+--data-urlencode
+courses[4][categoryid]=1
+--data-urlencode
+courses[4][summary]=เจาะลึกสถาปัตยกรรมทางเทคนิคของระบบ NDPP ทั้งภาพรวมระบบย่อยจนถึงองค์ประกอบระดับอย่างเจาะและส่วน
+--data-urlencode
+courses[5][shortname]=NDPP-M06
+--data-urlencode
+courses[5][fullname]=NDPP: 06. Infrastructure
+--data-urlencode
+courses[5][categoryid]=1
+--data-urlencode
+courses[5][summary]=โครงสร้างพื้นฐานที่รองรับการติดตั้ง NDPP ระบบปฏิบัติการ คอนเทนเนอร์ เครือข่าย และความพร้อมใช้งานสูง
+--data-urlencode
+courses[6][shortname]=NDPP-M07
+--data-urlencode
+courses[6][fullname]=NDPP: 07. Installation
+--data-urlencode
+courses[6][categoryid]=1
+--data-urlencode
+courses[6][summary]=ขั้นตอนการติดตั้งระบบ NDPP ตั้งแต่เตรียมสภาพแวดล้อมจนถึงตรวจสอบความพร้อมก่อนใช้งานจริง
+--data-urlencode
+courses[7][shortname]=NDPP-M08
+--data-urlencode
+courses[7][fullname]=NDPP: 08. Configuration
+--data-urlencode
+courses[7][categoryid]=1
+--data-urlencode
+courses[7][summary]=การตั้งค่าระบบหลังติดตั้ง เช่น โครงสร้างองค์กร ผู้ใช้ สิทธิ์ การเชื่อมต่อเอกสารกรรมและการยืนยันตัวตน
+--data-urlencode
+courses[8][shortname]=NDPP-M09
+--data-urlencode
+courses[8][fullname]=NDPP: 09. Functional Modules
+--data-urlencode
+courses[8][categoryid]=1
+--data-urlencode
+courses[8][summary]=เนื้อหาการทำงานหลักของ NDPP ครอบคลุมตั้งแต่การค้นหาข้อมูล การจัดการความยินยอม การรายงานและการตรวจสอบ
+--data-urlencode
+courses[9][shortname]=NDPP-M10
+--data-urlencode
+courses[9][fullname]=NDPP: 10. Workflow Engine
+--data-urlencode
+courses[9][categoryid]=1
+--data-urlencode
+courses[9][summary]=กลไกสายงานอนุมัติภายในระบบ ทั้งแนวคิดพื้นฐานจนถึงการออกแบบสายงานที่ซับซ้อน
+--data-urlencode
+courses[10][shortname]=NDPP-M11
+--data-urlencode
+courses[10][fullname]=NDPP: 11. API & Integration
+--data-urlencode
+courses[10][categoryid]=1
+--data-urlencode
+courses[10][summary]=การเชื่อมต่อ NDPP เข้ากับระบบภายนอกผ่าน API และมาตรฐานการเชื่อมต่อต่างๆ
+--data-urlencode
+courses[11][shortname]=NDPP-M12
+--data-urlencode
+courses[11][fullname]=NDPP: 12. Security
+--data-urlencode
+courses[11][categoryid]=1
+--data-urlencode
+courses[11][summary]=มาตรการความมั่นคงปลอดภัยของระบบ ทั้งการควบคุมสิทธิ์เข้าถึงจนถึงการเข้ารหัสและการทดสอบเจาะระบบ
+--data-urlencode
+courses[12][shortname]=NDPP-M13
+--data-urlencode
+courses[12][fullname]=NDPP: 13. Database
+--data-urlencode
+courses[12][categoryid]=1
+--data-urlencode
+courses[12][summary]=ฐานข้อมูลที่ NDPP รองรับ การออกแบบโครงสร้าง และการดูแลรักษาระบบฐานข้อมูล
+--data-urlencode
+courses[13][shortname]=NDPP-M14
+--data-urlencode
+courses[13][fullname]=NDPP: 14. Monitoring
+--data-urlencode
+courses[13][categoryid]=1
+--data-urlencode
+courses[13][summary]=การเฝ้าติดตามสุขภาพและประสิทธิภาพของระบบเพื่อค้นหาปัญหาก่อนกระทบผู้ใช้
+--data-urlencode
+courses[14][shortname]=NDPP-M15
+--data-urlencode
+courses[14][fullname]=NDPP: 15. Troubleshooting
+--data-urlencode
+courses[14][categoryid]=1
+--data-urlencode
+courses[14][summary]=แนวทางวิเคราะห์และแก้ไขปัญหาที่พบบ่อยระหว่างการใช้งานระบบ NDPP
+--data-urlencode
+courses[15][shortname]=NDPP-M16
+--data-urlencode
+courses[15][fullname]=NDPP: 16. Administration
+--data-urlencode
+courses[15][categoryid]=1
+--data-urlencode
+courses[15][summary]=งานบริหารจัดการระบบประจำวัน ทั้งเช่าผู้เช่าระบบ ผู้ใช้ เก็บอนุญาต จนถึงการทำรุกรับรักษา
+--data-urlencode
+courses[16][shortname]=NDPP-M17
+--data-urlencode
+courses[16][fullname]=NDPP: 17. AI Features
+--data-urlencode
+courses[16][categoryid]=1
+--data-urlencode
+courses[16][summary]=ความสามารถด้านปัญญาประดิษฐ์ที่ฝังอยู่ใน NDPP เพื่อช่วยค้นหา จำแนก และวิเคราะห์ข้อมูลอัตโนมัติ
+--data-urlencode
+courses[17][shortname]=NDPP-M18
+--data-urlencode
+courses[17][fullname]=NDPP: 18. Implementation Methodology
+--data-urlencode
+courses[17][categoryid]=1
+--data-urlencode
+courses[17][summary]=ระเบียบวิธีดำเนินโครงการติดตั้งใช้งาน NDPP ตั้งแต่ค้นหาความต้องการจนถึงปิดโครงการ
+--data-urlencode
+courses[18][shortname]=NDPP-M19
+--data-urlencode
+courses[18][fullname]=NDPP: 19. Best Practice
+--data-urlencode
+courses[18][categoryid]=1
+--data-urlencode
+courses[18][summary]=แนวปฏิบัติที่ดีที่สุดสำหรับแต่ละด้าน ที่กลั่นกรองจากประสบการณ์ทำงานจริง
+--data-urlencode
+courses[19][shortname]=NDPP-M20
+--data-urlencode
+courses[19][fullname]=NDPP: 20. Certification
+--data-urlencode
+courses[19][categoryid]=1
+--data-urlencode
+courses[19][summary]=เส้นทางการสอบและรับรองสมรรถนะผู้เรียนเข้าใจและทักษะ ทั้งเชิงระเบียบถึงผู้เกี่ยวข้อง

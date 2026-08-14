@@ -1,0 +1,274 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { Award, AlertTriangle, ArrowRight } from "lucide-react";
+import { api, Certificate } from "@/lib/api";
+import { CertificateGapReasons, computeCertificateGap } from "@/lib/certificateGap";
+import CertificateCard from "@/components/CertificateCard";
+import { EmployeePreviewBanner } from "@/components/ui/EmployeePreviewBanner";
+import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
+
+type ViewMode = "grid" | "list";
+
+// Workflow 29 ขั้นตอน "แสดงสิ่งที่ยังขาด" — a course this learner has already
+// passed (Enrollment.status === "passed") but has no Certificate for yet.
+// gap is the same real per-condition breakdown course/[id]/page.tsx shows
+// (see lib/certificateGap.ts) — never a guess, only what's verifiable from
+// learner-permitted endpoints.
+interface PassedNoCertCourse {
+  courseId: string;
+  courseTitle: string;
+  courseCode?: string;
+  gap: CertificateGapReasons;
+}
+
+export default function CertificatesPage() {
+  const { userId, isPreviewing, employees, selected, setSelected } = useEffectiveUserId();
+  const [certificates, setCertificates] = useState<Certificate[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  const [passedNoCert, setPassedNoCert] = useState<PassedNoCertCourse[]>([]);
+
+  useEffect(() => {
+    if (!userId) return;
+    Promise.all([
+      api.certificates.forUser(userId),
+      api.enrollments.mine(userId).catch(() => []),
+      api.courses.list().catch(() => []),
+    ])
+      .then(async ([certs, enrollments, courses]) => {
+        setCertificates(certs);
+
+        // "รายวิชาที่เรียนจบแล้วแต่ยังไม่ได้ใบประกาศนียบัตร" — same real gate
+        // order as backend's maybeIssueCertificate()/submit() (see
+        // lib/certificateGap.ts). Fetched per missing course rather than
+        // guessed, so this section only ever lists a course + reasons it can
+        // actually back up from real data.
+        const passedCourseIds = enrollments.filter((e) => e.status === "passed").map((e) => e.courseId);
+        const missingIds = passedCourseIds.filter((id) => !certs.some((c) => c.courseId === id));
+        const details = await Promise.all(
+          missingIds.map(async (courseId) => {
+            const course = courses.find((c) => c.courseId === courseId);
+            const [assessments, attempts, evals] = await Promise.all([
+              api.practical.listForCourse(courseId).catch(() => []),
+              api.practical.myAttempts(courseId).catch(() => []),
+              api.progress.courseEvaluations(userId, courseId).catch(() => []),
+            ]);
+            const gap = computeCertificateGap(assessments.filter((a) => a.isRequired), attempts, evals.length > 0);
+            return { courseId, courseTitle: course?.titleTh || course?.title || courseId, courseCode: course?.code, gap };
+          })
+        );
+        setPassedNoCert(details);
+      })
+      .finally(() => setLoading(false));
+  }, [userId]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return certificates;
+    return certificates.filter(
+      (c) => c.courseTitle.toLowerCase().includes(q) || (c.courseCode ?? "").toLowerCase().includes(q)
+    );
+  }, [certificates, query]);
+
+  const expiringCount = useMemo(() => certificates.filter((c) => c.status === "expiring").length, [certificates]);
+  const expiredCount = useMemo(() => certificates.filter((c) => c.status === "expired").length, [certificates]);
+
+  // Certificate PDFs require a Bearer token (see backend's global
+  // KeycloakGuard), which a plain <a href target="_blank"> can't attach —
+  // that's what made downloading 401. Fetching it as an authenticated blob
+  // and opening THAT url instead keeps auth intact while still opening in a
+  // new tab like a normal PDF link.
+  const openPdf = async (certificateId: string) => {
+    setDownloadError(null);
+    setDownloadingId(certificateId);
+    try {
+      const blob = await api.certificates.downloadPdf(certificateId);
+      const blobUrl = URL.createObjectURL(blob);
+      window.open(blobUrl, "_blank");
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    } catch (err: any) {
+      setDownloadError(err.message);
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  if (loading) return <div className="p-8 text-sm text-muted">กำลังโหลด...</div>;
+
+  return (
+    <div className="p-8 max-w-6xl mx-auto">
+      {isPreviewing && <EmployeePreviewBanner employees={employees} selected={selected} onChange={setSelected} />}
+
+      {/* Hero header — same ink/amber palette as the certificate face below
+          and the real PDF, so the page reads as one cohesive "certificates"
+          system instead of a plain list under a plain heading. */}
+      <div
+        className="relative rounded-2xl overflow-hidden px-6 py-7 mb-6"
+        style={{ background: "linear-gradient(135deg, #182a52 0%, #14213D 60%, #101a30 100%)" }}
+      >
+        <div
+          className="absolute -top-16 -right-16 w-56 h-56 rounded-full opacity-20 pointer-events-none"
+          style={{ background: "radial-gradient(circle, #C88A00 0%, transparent 70%)" }}
+        />
+        <div className="relative flex items-center justify-between gap-4 flex-wrap">
+          <div>
+            <div className="flex items-center gap-2 mb-1.5">
+              <div className="flex items-center justify-center rounded-full bg-amber/15" style={{ width: 30, height: 30 }}>
+                <Award size={16} className="text-amber" />
+              </div>
+              <h1 className="font-bold text-2xl text-white">ใบประกาศนียบัตรของฉัน</h1>
+            </div>
+            <p className="text-[13px]" style={{ color: "#B8C0D4" }}>
+              ใบประกาศนียบัตรที่ได้รับจากการผ่านรายวิชาต่างๆ
+            </p>
+          </div>
+          {certificates.length > 0 && (
+            <div className="flex items-center gap-2.5 shrink-0">
+              <div className="rounded-xl bg-white/10 px-4 py-2.5 text-center min-w-[84px]">
+                <div className="text-white text-xl font-bold leading-none">{certificates.length}</div>
+                <div className="text-[10.5px] mt-1" style={{ color: "#8792AC" }}>
+                  ใบทั้งหมด
+                </div>
+              </div>
+              {expiringCount > 0 && (
+                <div className="rounded-xl bg-amber/15 px-4 py-2.5 text-center min-w-[84px]">
+                  <div className="text-amber text-xl font-bold leading-none">{expiringCount}</div>
+                  <div className="text-[10.5px] text-amber mt-1">ใกล้หมดอายุ</div>
+                </div>
+              )}
+              {expiredCount > 0 && (
+                <div className="rounded-xl bg-red/15 px-4 py-2.5 text-center min-w-[84px]">
+                  <div className="text-red text-xl font-bold leading-none">{expiredCount}</div>
+                  <div className="text-[10.5px] text-red mt-1">หมดอายุแล้ว</div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {expiringCount > 0 && (
+        <div className="rounded-xl p-3.5 mb-4 bg-amberbg text-amber text-[12.5px] flex items-center gap-2">
+          <AlertTriangle size={15} className="shrink-0" />
+          มี {expiringCount} ใบประกาศนียบัตรที่ใกล้หมดอายุ — ต่ออายุด้วยการทำแบบทดสอบซ้ำก่อนหมดเขต
+        </div>
+      )}
+
+      {downloadError && (
+        <div className="rounded-xl p-4 mb-4 bg-redbg text-red text-[13px]">
+          เปิดใบประกาศนียบัตรไม่สำเร็จ: {downloadError}
+        </div>
+      )}
+
+      {/* Workflow 29 ขั้นตอน "แสดงสิ่งที่ยังขาด" — courses already passed
+          (Enrollment.status === "passed") with no Certificate yet. Previously
+          this explanation existed only once, in the transient quiz-result
+          panel, then vanished for good the moment the learner navigated
+          away — this is the persistent version. */}
+      {passedNoCert.length > 0 && (
+        <div className="rounded-xl p-4 mb-4 bg-amberbg">
+          <div className="flex items-center gap-2 text-amber font-semibold text-[13px] mb-2.5">
+            <AlertTriangle size={15} className="shrink-0" />
+            รายวิชาที่เรียนจบแล้วแต่ยังไม่ได้ใบประกาศนียบัตร ({passedNoCert.length})
+          </div>
+          <div className="flex flex-col gap-2.5">
+            {passedNoCert.map((c) => (
+              <div key={c.courseId} className="rounded-lg bg-white/70 p-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[13px] font-semibold text-ink">
+                    {c.courseCode ? `${c.courseCode} — ` : ""}
+                    {c.courseTitle}
+                  </span>
+                  <a
+                    href={`/course/${c.courseId}`}
+                    className="inline-flex items-center gap-1 text-[12px] font-semibold text-teal hover:underline shrink-0"
+                  >
+                    ดูรายละเอียด <ArrowRight size={12} />
+                  </a>
+                </div>
+                {c.gap.outstandingPracticalTitles.length > 0 && (
+                  <ul className="list-disc list-inside text-[12.5px] text-muted mt-1.5 space-y-0.5">
+                    {c.gap.outstandingPracticalTitles.map((t) => (
+                      <li key={t}>ยังต้องทำงานปฏิบัติภาคบังคับให้ผ่าน: {t}</li>
+                    ))}
+                  </ul>
+                )}
+                {c.gap.managerApprovalUnknown && (
+                  <p className="text-[12.5px] text-muted mt-1.5">
+                    หากรายวิชานี้กำหนดให้ต้องมีการประเมินจากหัวหน้างานก่อนออกใบประกาศนียบัตร ยังไม่พบผลการประเมินของคุณในระบบ
+                  </p>
+                )}
+                {c.gap.outstandingPracticalTitles.length === 0 && !c.gap.managerApprovalUnknown && (
+                  <p className="text-[12.5px] text-muted mt-1.5">
+                    เงื่อนไขที่ตรวจสอบได้ทั้งหมดครบถ้วนแล้ว — หากคิดว่าควรได้รับใบประกาศนียบัตรแล้ว กรุณาติดต่อผู้ดูแลระบบ
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {certificates.length > 0 && (
+        <div className="flex items-center justify-between gap-3 flex-wrap mb-3.5">
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="🔍 ค้นหาชื่อวิชา หรือรหัสวิชา..."
+            className="flex-1 min-w-[220px] text-[13px] border border-gray-300 rounded-lg px-3 py-2"
+          />
+          <div className="flex border border-gray-300 rounded-lg overflow-hidden">
+            <button
+              onClick={() => setViewMode("grid")}
+              className={`px-3 py-1.5 text-[13px] transition-colors ${viewMode === "grid" ? "bg-ink text-white" : "bg-white text-gray-700 hover:bg-gray-50"}`}
+            >
+              ▦ กริด
+            </button>
+            <button
+              onClick={() => setViewMode("list")}
+              className={`px-3 py-1.5 text-[13px] transition-colors ${viewMode === "list" ? "bg-ink text-white" : "bg-white text-gray-700 hover:bg-gray-50"}`}
+            >
+              ☰ ลิสต์
+            </button>
+          </div>
+        </div>
+      )}
+
+      {filtered.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-gray-300 bg-white text-center text-muted text-[13px] py-16">
+          <Award size={28} className="mx-auto mb-3 text-gray-300" />
+          {certificates.length === 0 ? (
+            <>
+              ยังไม่มีใบประกาศนียบัตร — เรียนและผ่านรายวิชาใดรายวิชาหนึ่งให้ครบทุกเงื่อนไขของรายวิชานั้น (แบบทดสอบท้ายบท
+              งานปฏิบัติภาคบังคับถ้ามี และการประเมินจากหัวหน้างานถ้ากำหนด) เพื่อรับใบประกาศนียบัตรใบแรก — การผ่านแบบทดสอบเพียงอย่างเดียวอาจยังไม่พอสำหรับบางรายวิชา
+            </>
+          ) : (
+            <>ไม่พบใบประกาศนียบัตรที่ตรงกับคำค้นหา</>
+          )}
+        </div>
+      ) : (
+        <div className={viewMode === "grid" ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" : "flex flex-col gap-4"}>
+          {filtered.map((cert) => (
+            <CertificateCard
+              key={cert.certificateId}
+              cert={cert}
+              downloading={downloadingId === cert.certificateId}
+              onDownload={openPdf}
+            />
+          ))}
+        </div>
+      )}
+
+      <div className="rounded-2xl border border-dashed border-gray-300 text-center p-4 mt-4.5">
+        <div className="text-[13px] text-muted mb-2">อยากได้ใบประกาศนียบัตรเพิ่ม? เลือกเรียนรายวิชาใหม่ได้เลย</div>
+        <a href="/catalog" className="inline-block rounded-xl bg-ink text-white text-[14.5px] font-semibold px-7 py-3 transition-colors hover:bg-[#1c2d54]">
+          ไปเลือกรายวิชา →
+        </a>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,87 @@
+import { Body, Controller, ForbiddenException, Get, Param, Post, Put, Query, Req } from "@nestjs/common";
+import { IsArray, IsNotEmpty, IsNumber, IsOptional, IsString, Max, Min } from "class-validator";
+import { Roles } from "../auth/roles.guard";
+import { Permission } from "../permissions/permission.guard";
+import { SkillWorkspaceService } from "./skill-workspace.service";
+import { SkillEvaluationService } from "../skill-evaluation/skill-evaluation.service";
+import { SKILL_PERM } from "./skill-permissions";
+
+class RecordAssessmentDto {
+  @IsString() @IsNotEmpty() skillName: string;
+  @IsNumber() @Min(0) @Max(100) score: number;
+  @IsOptional() @IsString() comment?: string;
+}
+
+class UpsertRuleDto {
+  @IsOptional() @IsNumber() @Min(0) @Max(100) passScore?: number;
+  @IsOptional() @IsNumber() @Min(0) requiredCovered?: number;
+  @IsOptional() @IsNumber() @Min(1) reassessMonths?: number;
+  @IsOptional() @IsNumber() @Min(0) @Max(100) managerWeight?: number;
+  @IsOptional() @IsArray() @IsString({ each: true }) mustHave?: string[];
+  @IsOptional() @IsString() note?: string;
+}
+
+// Skill Workspace (/admin/skill-workspace) — API หลังบ้านตัวจริง แทนที่
+// "app/api/skills/route.ts" ที่เอกสารออกแบบต้นฉบับเสนอ (ไม่มีอยู่จริงในสถาปัตยกรรม
+// ของระบบนี้ — frontend ไม่มี route handler ของตัวเอง, /api/* ทั้งหมด proxy ไป
+// backend นี้ตาม next.config.js rewrites เดียวกันทุก endpoint) ดู
+// frontend/lib/skills/* + frontend/app/(app)/admin/skill-workspace/page.tsx
+//
+// GET  /skill-workspace/:employeeId              — ข้อมูลจริง (evidence/history,
+//                                                    isMock=true ถ้า evidence ว่าง)
+// POST /skill-workspace/:employeeId/assessments   — หัวหน้าบันทึกผลประเมินทักษะ
+//                                                    (skill.assess) — เขียนลง
+//                                                    manager_skill_evaluations
+//                                                    ตารางเดิมที่มีอยู่แล้ว
+//                                                    (skill-evaluation module)
+//                                                    ไม่สร้างตาราง manager_
+//                                                    assessments ใหม่ซ้ำซ้อน
+//                                                    ตามที่เอกสารต้นฉบับเสนอ
+// GET  /skill-workspace/rules                     — เกณฑ์รายแผนกทั้งหมด
+// PUT  /skill-workspace/rules/:department         — แก้เกณฑ์รายแผนก (skill.manage_rules, admin)
+@Controller("skill-workspace")
+export class SkillWorkspaceController {
+  constructor(private readonly service: SkillWorkspaceService, private readonly evaluations: SkillEvaluationService) {}
+
+  @Get(":employeeId")
+  async getWorkspace(@Param("employeeId") employeeId: string, @Req() req: any) {
+    if (!(await this.service.canView(req.user?.sub, req.user?.roles, employeeId))) {
+      throw new ForbiddenException("ดู Skill Profile ได้เฉพาะของตัวเอง, ของทีม (หัวหน้างาน), หรือ admin เท่านั้น");
+    }
+    return this.service.getWorkspace(employeeId);
+  }
+
+  @Post(":employeeId/assessments")
+  @Permission(SKILL_PERM.ASSESS)
+  async recordAssessment(@Param("employeeId") employeeId: string, @Body() dto: RecordAssessmentDto, @Req() req: any) {
+    if (!(await this.service.canManageEvidence(req.user?.sub, req.user?.roles, employeeId))) {
+      throw new ForbiddenException("ประเมินทักษะได้เฉพาะหัวหน้าของสมาชิกในทีมคุณ (หรือ admin) เท่านั้น");
+    }
+    // เขียนลง manager_skill_evaluations ตัวจริง (skill-evaluation module) —
+    // ดูคอมเมนต์ด้านบน class นี้ว่าทำไมไม่สร้าง manager_assessments ใหม่
+    const evaluation = await this.evaluations.create({
+      userId: employeeId,
+      evaluatorId: req.user?.sub,
+      evaluatorDisplayName: req.user?.name,
+      skillName: dto.skillName,
+      score: dto.score,
+      comment: dto.comment,
+    });
+    await this.service.recordHistory(employeeId, dto.skillName, dto.score, "manager_assessment");
+    return evaluation;
+  }
+
+  @Get("rules")
+  @Roles("admin")
+  @Permission(SKILL_PERM.MANAGE_RULES)
+  listRules() {
+    return this.service.listRules();
+  }
+
+  @Put("rules/:department")
+  @Roles("admin")
+  @Permission(SKILL_PERM.MANAGE_RULES)
+  upsertRule(@Param("department") department: string, @Body() dto: UpsertRuleDto, @Req() req: any) {
+    return this.service.upsertRule(department, dto, req.user?.sub);
+  }
+}

@@ -1,0 +1,336 @@
+/* Skill Workspace (/admin/skill-workspace) — plain CSS, no Tailwind classes
+   used inside this file on purpose (per the original design doc: this page's
+   chart/panels shouldn't depend on any external chart library or on Tailwind
+   utility composition for the SVG-specific bits like cursor/stroke states
+   that don't map cleanly onto utility classes). Page chrome (layout, spacing
+   around this feature) still uses this app's normal Tailwind classes inline
+   in page.tsx — this file only owns what's under .sw-root. */
+
+.sw-root {
+  --sw-teal: #0f8f83;
+  --sw-teal-soft: rgba(15, 143, 131, 0.18);
+  --sw-ink: #1f2a2e;
+  --sw-muted: #6b7a7d;
+  --sw-border: #e3e7e5;
+  --sw-amber-bg: #fff7e0;
+  --sw-amber-border: #f0d78c;
+  --sw-amber-text: #7a5c00;
+}
+
+.sw-root * {
+  box-sizing: border-box;
+}
+
+.sw-mock-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: var(--sw-amber-bg);
+  border: 1px solid var(--sw-amber-border);
+  color: var(--sw-amber-text);
+  border-radius: 12px;
+  padding: 12px 16px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  margin-bottom: 20px;
+}
+
+.sw-mock-banner strong {
+  font-weight: 700;
+}
+
+.sw-card {
+  background: #fff;
+  border: 1px solid var(--sw-border);
+  border-radius: 16px;
+  padding: 20px;
+}
+
+.sw-radar-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.sw-radar-svg {
+  width: 100%;
+  max-width: 400px;
+  height: auto;
+  touch-action: none;
+  user-select: none;
+}
+
+.sw-radar-ring {
+  fill: none;
+  stroke: var(--sw-border);
+  stroke-width: 1;
+}
+
+.sw-radar-axis {
+  stroke: var(--sw-border);
+  stroke-width: 1;
+}
+
+.sw-radar-label {
+  font-size: 9.5px;
+  fill: var(--sw-muted);
+}
+
+.sw-radar-target {
+  fill: none;
+  stroke: #c9863a;
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.sw-radar-score {
+  fill: var(--sw-teal-soft);
+  stroke: var(--sw-teal);
+  stroke-width: 2;
+  transition: opacity 0.15s ease;
+}
+
+.sw-radar-score--simulating {
+  stroke: #b5541f;
+  fill: rgba(181, 84, 31, 0.14);
+}
+
+.sw-radar-handle {
+  fill: var(--sw-teal);
+  stroke: #fff;
+  stroke-width: 2;
+  cursor: grab;
+}
+
+.sw-radar-handle:active {
+  cursor: grabbing;
+}
+
+.sw-radar-empty {
+  padding: 40px 0;
+  text-align: center;
+  color: var(--sw-muted);
+  font-size: 13px;
+}
+
+.sw-radar-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  max-width: 400px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sw-radar-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--sw-muted);
+}
+
+.sw-radar-legend-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-left: 8px;
+  margin-right: 2px;
+}
+
+.sw-radar-legend-dot--score {
+  background: var(--sw-teal);
+  margin-left: 0;
+}
+
+.sw-radar-legend-dot--target {
+  background: #c9863a;
+}
+
+.sw-radar-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #b5541f;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+}
+
+.sw-radar-sim-badge {
+  font-size: 11px;
+  color: #b5541f;
+  background: rgba(181, 84, 31, 0.1);
+  border-radius: 8px;
+  padding: 4px 10px;
+}
+
+.sw-panels {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+@media (max-width: 860px) {
+  .sw-panels {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sw-panel {
+  background: #fff;
+  border: 1px solid var(--sw-border);
+  border-radius: 16px;
+  padding: 16px;
+}
+
+.sw-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--sw-ink);
+  margin-bottom: 10px;
+}
+
+.sw-panel-empty {
+  font-size: 12.5px;
+  color: var(--sw-muted);
+  padding: 12px 0;
+}
+
+.sw-priority-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sw-priority-item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  border-bottom: 1px solid #f2f4f3;
+  padding-bottom: 10px;
+}
+
+.sw-priority-item:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.sw-priority-rank {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--sw-teal-soft);
+  color: var(--sw-teal);
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sw-priority-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.sw-priority-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sw-priority-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--sw-ink);
+}
+
+.sw-priority-score {
+  font-size: 11.5px;
+  color: var(--sw-muted);
+  white-space: nowrap;
+}
+
+.sw-priority-reason {
+  font-size: 11.5px;
+  color: var(--sw-muted);
+  margin-top: 2px;
+}
+
+.sw-priority-action {
+  font-size: 11.5px;
+  color: var(--sw-teal);
+  font-weight: 600;
+  margin-top: 3px;
+}
+
+.sw-unlock-note {
+  font-size: 10.5px;
+  color: var(--sw-muted);
+  margin-bottom: 10px;
+}
+
+.sw-unlock-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sw-unlock-item {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #f7f8f7;
+  color: var(--sw-muted);
+}
+
+.sw-unlock-item--unlocked {
+  background: var(--sw-teal-soft);
+  color: var(--sw-ink);
+}
+
+.sw-unlock-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.sw-unlock-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sw-unlock-name {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.sw-unlock-threshold {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.sw-unlock-label {
+  font-size: 11px;
+  margin-top: 2px;
+}

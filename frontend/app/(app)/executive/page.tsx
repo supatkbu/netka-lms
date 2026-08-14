@@ -1,0 +1,629 @@
+"use client";
+
+import { Fragment, useEffect, useState } from "react";
+import {
+  Bar, BarChart, CartesianGrid, LabelList, Line, LineChart, PolarAngleAxis, PolarGrid, Radar, RadarChart,
+  ResponsiveContainer, Tooltip, XAxis, YAxis,
+} from "recharts";
+import {
+  AlertTriangle, Award, Briefcase, CheckCircle2, Clock, Download, ShieldAlert, ShieldCheck, Sparkles, TrendingDown, TrendingUp, Users,
+} from "lucide-react";
+import { api, CourseCategory, DEPARTMENTS, ExecutiveSummary } from "@/lib/api";
+import { Pill } from "@/components/ui/Pill";
+import { AtRiskMembersList, GroupScoreDisplay } from "@/components/ui/GroupScorePanel";
+
+const COMPLIANCE_META: Record<
+  ExecutiveSummary["employeeResults"][number]["complianceStatus"],
+  { label: string; tone: "teal" | "red" | "neutral" }
+> = {
+  compliant: { label: "ตรงตามกำหนด", tone: "teal" },
+  overdue: { label: "เกินกำหนด", tone: "red" },
+  "no-mandatory": { label: "ไม่มีรายวิชาบังคับ", tone: "neutral" },
+};
+
+const DATE_RANGES = [
+  { value: "last-month", label: "เดือนล่าสุด" },
+  { value: "last-quarter", label: "ไตรมาสล่าสุด" },
+  { value: "last-year", label: "ปีล่าสุด" },
+  { value: "all", label: "ทั้งหมด" },
+];
+const CATEGORIES: CourseCategory[] = ["Product", "Technical", "Sales", "Support", "Management"];
+
+function downloadCsv(filename: string, rows: (string | number)[][]) {
+  const csv = rows.map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
+  const blob = new Blob([`﻿${csv}`], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// Trend arrow — real "เทียบช่วงก่อน" delta (see dashboard.module.ts's
+// summarizeScalars/prevCutoff), not a hardcoded number. Hidden entirely
+// when dateRange="all" (no previous period to compare against) or the
+// metric has no trend entry.
+function Trend({ value, unit }: { value?: number; unit: "%" | "" }) {
+  if (value === undefined) return null;
+  const up = value >= 0;
+  return (
+    <div className={`flex items-center gap-1 mt-1 text-[11px] font-semibold ${up ? "text-teal" : "text-red"}`}>
+      {up ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
+      {up ? "+" : ""}
+      {value}
+      {unit} เทียบช่วงก่อน
+    </div>
+  );
+}
+
+function TeamKpi({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl bg-[#F5F6F8] px-2.5 py-2 text-center">
+      <div className="text-[14px] font-bold text-ink">{value}</div>
+      <div className="text-[10px] text-muted mt-0.5">{label}</div>
+    </div>
+  );
+}
+
+export default function ExecutivePage() {
+  const [dateRange, setDateRange] = useState("last-quarter");
+  const [department, setDepartment] = useState("");
+  const [product, setProduct] = useState("");
+  const [category, setCategory] = useState("");
+  const [summary, setSummary] = useState<ExecutiveSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [deptCompetency, setDeptCompetency] = useState<
+    { competencyName: string; category: string; avgReadiness: number; employeeCount: number }[]
+  >([]);
+  const [competencyLoading, setCompetencyLoading] = useState(false);
+
+  useEffect(() => {
+    setLoading(true);
+    api.dashboard
+      .executive(dateRange, department || undefined, product || undefined, category || undefined)
+      .then(setSummary)
+      .catch((err) => setError(err.message))
+      .finally(() => setLoading(false));
+  }, [dateRange, department, product, category]);
+
+  // Competency Framework / Skill Gap — real per-department rollup (same
+  // source as the manager/employee views, see SkillGapService.
+  // getDepartmentCompetencySummary), scoped by the same department filter
+  // as the rest of this dashboard. Needs one specific department picked,
+  // same reasoning as Department Insights' equivalent report.
+  useEffect(() => {
+    if (!department) {
+      setDeptCompetency([]);
+      return;
+    }
+    setCompetencyLoading(true);
+    api.skillGap
+      .departmentSummary(department)
+      .then(setDeptCompetency)
+      .finally(() => setCompetencyLoading(false));
+  }, [department]);
+
+  const radarData = deptCompetency.map((c) => ({ skill: c.competencyName, readiness: c.avgReadiness }));
+
+  // Real grouping key from the backend (SkillGapService.resolveCategory) —
+  // same admin-authored CompetencySkill catalog category the "แท็กทักษะ"
+  // step uses, so this reads as sections instead of one long mixed list.
+  const deptCompetencyByCategory = new Map<string, typeof deptCompetency>();
+  for (const c of deptCompetency) {
+    const key = c.category ?? "อื่นๆ";
+    if (!deptCompetencyByCategory.has(key)) deptCompetencyByCategory.set(key, []);
+    deptCompetencyByCategory.get(key)!.push(c);
+  }
+
+  if (loading && !summary) return <div className="p-8 text-sm text-muted">กำลังโหลด...</div>;
+  if (error) return <div className="p-8 text-sm text-red">โหลดข้อมูลไม่สำเร็จ: {error}</div>;
+  if (!summary) return null;
+
+  const cards = [
+    {
+      label: "อัตราเรียนจบ", v: `${summary.completionRate}%`, icon: TrendingUp, bg: "#EEF2FF", color: "#4F46E5",
+      trend: summary.trends?.completionRate,
+    },
+    {
+      label: "ผู้เรียนที่ใช้งานอยู่", v: `${summary.activeLearners.active}/${summary.activeLearners.total}`, icon: Users, bg: "#EFF6FF", color: "#2563EB",
+      trend: summary.trends?.activeLearners, unit: "" as const,
+    },
+    {
+      label: "ชั่วโมงการเรียน", v: summary.learningHours.toLocaleString(), icon: Clock, bg: "#FBF1DC", color: "#C88A00",
+      trend: summary.trends?.learningHours, unit: "" as const,
+    },
+    {
+      label: "การปฏิบัติตามรายวิชาบังคับ", v: `${summary.mandatoryCompliance.rate}%`, icon: ShieldCheck, bg: "#E6F4F2", color: "#0F766E",
+      trend: summary.trends?.mandatoryComplianceRate, sub: `เหลือ ${summary.mandatoryCompliance.notPassed} คนยังไม่ผ่าน`,
+    },
+    {
+      label: "อัตราสอบผ่าน", v: `${summary.assessmentPassRate}%`, icon: CheckCircle2, bg: "#CCFBF1", color: "#0D9488",
+      trend: summary.trends?.assessmentPassRate, sub: "ผ่านตั้งแต่ครั้งแรก",
+    },
+    {
+      label: "ผู้เรียนที่เกินกำหนด", v: `${summary.overdueLearners} คน`, icon: AlertTriangle, bg: "#FDECEA", color: "#B3261E",
+    },
+  ];
+
+  const funnelSteps = [
+    { label: "มอบหมายแล้ว", value: summary.learningFunnel.assigned },
+    { label: "พยายามทำแบบทดสอบ", value: summary.learningFunnel.attempted },
+    { label: "ผ่านแล้ว", value: summary.learningFunnel.passed },
+  ];
+  const funnelMax = Math.max(1, funnelSteps[0]?.value ?? 1);
+
+  const exportReport = () =>
+    downloadCsv(`executive-summary-${dateRange}.csv`, [
+      ["ตัวชี้วัด", "ค่า"],
+      ["อัตราเรียนจบ", `${summary.completionRate}%`],
+      ["ผู้เรียนที่ใช้งานอยู่", `${summary.activeLearners.active}/${summary.activeLearners.total}`],
+      ["ชั่วโมงการเรียน", summary.learningHours],
+      ["การปฏิบัติตามรายวิชาบังคับ", `${summary.mandatoryCompliance.rate}%`],
+      ["อัตราสอบผ่าน", `${summary.assessmentPassRate}%`],
+      ["ผู้เรียนที่เกินกำหนด", summary.overdueLearners],
+      ...summary.departmentPerformance.map((d) => [`Department: ${d.department}`, `${d.completionRate}%`]),
+      ...summary.coursePerformance.map((c) => [`Course: ${c.code}`, `${c.completionRate}%`]),
+      [],
+      ["หัวหน้างาน", "แผนก", "จำนวนทีม", "อัตราเรียนจบทีม", "ปฏิบัติตามบังคับทีม", "คะแนนเฉลี่ยทีม", "ชั่วโมงเรียนทีม", "เกินกำหนด"],
+      ...summary.managerSummary.map((m) => [
+        m.name,
+        m.department ?? "-",
+        m.teamSize,
+        `${m.teamCompletionRate}%`,
+        `${m.teamComplianceRate}%`,
+        m.teamAvgScore,
+        m.teamLearningHours,
+        m.teamOverdue,
+      ]),
+      [],
+      ["พนักงาน", "แผนก", "หัวหน้างาน", "มอบหมาย", "ผ่านแล้ว", "คะแนนเฉลี่ย", "สถานะ"],
+      ...summary.employeeResults.map((e) => [
+        e.name,
+        e.department ?? "-",
+        e.managerName ?? "-",
+        e.coursesAssigned,
+        e.coursesPassed,
+        e.avgScore,
+        COMPLIANCE_META[e.complianceStatus].label,
+      ]),
+    ]);
+
+  return (
+    <div className="p-8 max-w-6xl mx-auto">
+      <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
+        <div>
+          <h1 className="font-bold text-2xl text-ink">แดชบอร์ดผู้บริหาร</h1>
+          <p className="text-[13px] text-muted">ภาพรวมการเรียนรู้ทั้งองค์กร</p>
+        </div>
+        <button
+          onClick={exportReport}
+          className="flex items-center gap-2 rounded-lg px-4 py-2 border border-gray-200 text-[12.5px] font-semibold"
+        >
+          <Download size={14} /> ส่งออกรายงาน
+        </button>
+      </div>
+
+      <div className="flex items-center gap-2 mb-6 flex-wrap">
+        <select value={dateRange} onChange={(e) => setDateRange(e.target.value)} className="rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]">
+          {DATE_RANGES.map((r) => (
+            <option key={r.value} value={r.value}>ช่วงเวลา: {r.label}</option>
+          ))}
+        </select>
+        <select value={department} onChange={(e) => setDepartment(e.target.value)} className="rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]">
+          <option value="">แผนก: ทั้งหมด</option>
+          {DEPARTMENTS.map((d) => (
+            <option key={d} value={d}>{d}</option>
+          ))}
+        </select>
+        <select value={product} onChange={(e) => setProduct(e.target.value)} className="rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]">
+          <option value="">Product: ทั้งหมด</option>
+          {summary.availableProducts.map((p) => (
+            <option key={p} value={p}>{p}</option>
+          ))}
+        </select>
+        <select value={category} onChange={(e) => setCategory(e.target.value)} className="rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]">
+          <option value="">หมวดหมู่รายวิชา: ทั้งหมด</option>
+          {CATEGORIES.map((c) => (
+            <option key={c} value={c}>{c}</option>
+          ))}
+        </select>
+      </div>
+
+      <div className="grid grid-cols-3 md:grid-cols-6 gap-4 mb-6">
+        {cards.map((c) => (
+          <div key={c.label} className="rounded-2xl p-5 border border-gray-200 bg-white">
+            <div className="rounded-xl w-8 h-8 flex items-center justify-center mb-2" style={{ background: c.bg }}>
+              <c.icon size={16} color={c.color} />
+            </div>
+            <div className="text-[11.5px] text-muted">{c.label}</div>
+            <div className="text-2xl font-bold text-ink mt-1">{c.v}</div>
+            {c.sub && <div className="text-[11px] text-muted mt-1">{c.sub}</div>}
+            <Trend value={c.trend} unit={c.unit ?? "%"} />
+          </div>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-3 gap-5 mb-6">
+        <div className="rounded-2xl p-5 border border-gray-200 bg-white">
+          <div className="text-[13.5px] font-bold text-ink mb-3">อัตราเรียนจบรายเดือน</div>
+          <ResponsiveContainer width="100%" height={200}>
+            <LineChart data={summary.monthlyCompletion}>
+              <CartesianGrid stroke="#F0F0EC" />
+              <XAxis dataKey="month" tick={{ fontSize: 11 }} />
+              <YAxis tick={{ fontSize: 11 }} />
+              <Tooltip />
+              <Line type="monotone" dataKey="completionRate" stroke="#C88A00" strokeWidth={2.5} dot={{ r: 3 }} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+
+        <div className="rounded-2xl p-5 border border-gray-200 bg-white">
+          <div className="text-[13.5px] font-bold text-ink mb-3">อัตราเรียนจบแยกแผนก</div>
+          {summary.departmentPerformance.length === 0 ? (
+            <div className="text-[12px] text-muted flex items-center justify-center" style={{ height: 200 }}>ยังไม่มีข้อมูล</div>
+          ) : (
+            <ResponsiveContainer width="100%" height={200}>
+              <BarChart data={summary.departmentPerformance}>
+                <CartesianGrid stroke="#F0F0EC" />
+                <XAxis dataKey="department" tick={{ fontSize: 11 }} />
+                <YAxis tick={{ fontSize: 11 }} />
+                <Tooltip />
+                {/* completionRate can legitimately be 0 for a department with
+                    no enrollments in the selected range — a 0-height bar
+                    reads as "missing" rather than "zero", so always label
+                    the real value on top regardless of bar height. */}
+                <Bar dataKey="completionRate" fill="#0F766E" radius={[6, 6, 0, 0]}>
+                  <LabelList dataKey="completionRate" position="top" style={{ fontSize: 11, fill: "#6B7280" }} formatter={(v) => `${v ?? 0}%`} />
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-gray-200 bg-white p-5">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <ShieldAlert size={16} className="text-amber" />
+              <span className="text-[13.5px] font-bold text-ink">การแจ้งเตือนผู้บริหาร</span>
+            </div>
+            {summary.alerts.length > 0 && <Pill tone="red">{summary.alerts.length}</Pill>}
+          </div>
+          {summary.alerts.length === 0 ? (
+            <div className="text-[12px] text-muted">ไม่มีการแจ้งเตือน</div>
+          ) : (
+            <div className="flex flex-col gap-2 overflow-y-auto pr-1" style={{ maxHeight: 320 }}>
+              {summary.alerts.map((a, i) => (
+                <div
+                  key={i}
+                  className="flex items-start gap-2 rounded-lg px-3 py-2 text-[12px]"
+                  style={{ background: a.severity === "critical" ? "#FDECEA" : "#FBF1DC", color: a.severity === "critical" ? "#B3261E" : "#7A4A12" }}
+                >
+                  <AlertTriangle size={13} className="mt-0.5 shrink-0" />
+                  <div className="flex-1">{a.message}</div>
+                  <span className="text-[9.5px] font-bold uppercase shrink-0">{a.severity === "critical" ? "เร่งด่วน" : "สำคัญ"}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-gray-200 bg-white p-5 mb-6">
+        <div className="flex items-center gap-2 mb-1">
+          <Sparkles size={16} className="text-teal" />
+          <span className="text-[13.5px] font-bold text-ink">Competency Framework / Skill Gap</span>
+        </div>
+        <p className="text-[12px] text-muted mb-3">
+          ความพร้อมด้านทักษะเฉลี่ยของทั้งแผนก (รวมจากช่องว่างทักษะจริงของพนักงานทุกคนในแผนกที่เลือก)
+        </p>
+        {!department ? (
+          <div className="text-[12px] text-muted py-8 text-center">เลือกแผนกด้านบนเพื่อดูรายงาน Competency Framework / Skill Gap</div>
+        ) : competencyLoading ? (
+          <div className="text-[12px] text-muted py-8 text-center">กำลังโหลด...</div>
+        ) : deptCompetency.length === 0 ? (
+          <div className="text-[12px] text-muted py-8 text-center">
+            ยังไม่มีข้อมูลจริง — พนักงานในแผนก {department} ยังไม่มีใครลงทะเบียนรายวิชาที่ผูกกับ Competency Framework
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-4 items-center">
+            <div style={{ height: 220 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <RadarChart data={radarData}>
+                  <PolarGrid />
+                  <PolarAngleAxis dataKey="skill" tick={{ fontSize: 10 }} />
+                  <Radar dataKey="readiness" stroke="#0F766E" fill="#0F766E" fillOpacity={0.35} />
+                </RadarChart>
+              </ResponsiveContainer>
+            </div>
+            <div className="overflow-y-auto" style={{ maxHeight: 220 }}>
+              <table className="w-full text-[12px]">
+                <thead className="sticky top-0 bg-white">
+                  <tr className="text-left text-muted border-b border-gray-100">
+                    <th className="pb-1.5 font-medium">ทักษะ</th>
+                    <th className="pb-1.5 font-medium">ความพร้อม</th>
+                    <th className="pb-1.5 font-medium">ช่องว่าง</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Array.from(deptCompetencyByCategory.entries()).map(([category, items]) => (
+                    <Fragment key={category}>
+                      <tr>
+                        <td colSpan={3} className="pt-2.5 pb-1 text-[10.5px] font-bold uppercase tracking-wide text-teal">
+                          {category}
+                        </td>
+                      </tr>
+                      {items.map((c) => (
+                        <tr key={c.competencyName} className="border-b border-gray-50">
+                          <td className="py-1.5">{c.competencyName}</td>
+                          <td className="py-1.5">{c.avgReadiness}%</td>
+                          <td className="py-1.5">
+                            <span className={100 - c.avgReadiness > 40 ? "text-red font-semibold" : "text-muted"}>
+                              {100 - c.avgReadiness}%
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-5 mb-6">
+        <div className="rounded-2xl p-5 border border-gray-200 bg-white">
+          <div className="text-[13.5px] font-bold text-ink mb-3">ความพร้อมของ Product</div>
+          {summary.productReadiness.length === 0 ? (
+            <div className="text-[12px] text-muted">ยังไม่มีข้อมูล</div>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {summary.productReadiness.map((p) => (
+                <div key={p.tag}>
+                  <div className="flex justify-between text-[12px] mb-1">
+                    <span className="font-semibold text-ink">{p.tag}</span>
+                    <span className="text-muted">{p.passedCount} คนผ่าน · {p.completionRate}%</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-gray-100 overflow-hidden">
+                    <div className="h-full bg-teal rounded-full" style={{ width: `${p.completionRate}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl p-5 border border-gray-200 bg-white">
+          <div className="text-[13.5px] font-bold text-ink mb-3 flex items-center gap-1.5">
+            <TrendingUp size={15} className="text-teal" /> ขั้นตอนความคืบหน้าการเรียน
+          </div>
+          <div className="flex flex-col gap-2">
+            {funnelSteps.map((s) => (
+              <div key={s.label} className="flex items-center gap-3">
+                <div className="w-32 text-[11.5px] text-muted shrink-0">{s.label}</div>
+                <div className="flex-1 h-6 rounded-md bg-gray-100 overflow-hidden">
+                  <div
+                    className="h-full bg-amber rounded-md"
+                    style={{ width: `${Math.max(2, (s.value / funnelMax) * 100)}%` }}
+                  />
+                </div>
+                {/* ตัวเลขแยกออกมานอกหลอดเสมอ — เดิมวางไว้ในหลอดสีที่มีความ
+                    กว้างขั้นต่ำ 6% ทำให้ค่า 0 ถูก overflow-hidden ตัดจนมองไม่
+                    เห็นตัวเลข แยกออกมาแก้ปัญหานี้ถาวรไม่ว่าหลอดจะแคบแค่ไหน */}
+                <div className="w-10 text-[11px] font-bold text-ink shrink-0 text-right">{s.value}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-3 gap-5">
+        <div className="col-span-2 rounded-2xl p-5 border border-gray-200 bg-white">
+          <div className="text-[13.5px] font-bold text-ink mb-3">Course Performance</div>
+          {summary.coursePerformance.length === 0 ? (
+            <div className="text-[12px] text-muted">ยังไม่มีข้อมูล</div>
+          ) : (
+            <div className="overflow-y-auto" style={{ maxHeight: 360 }}>
+            <table className="w-full text-[12px]">
+              <thead className="sticky top-0 bg-white">
+                <tr className="text-left text-muted border-b border-gray-100">
+                  <th className="pb-2">รายวิชา</th>
+                  <th className="pb-2">ผู้เรียน</th>
+                  <th className="pb-2">อัตราเรียนจบ</th>
+                  <th className="pb-2">อัตราผ่าน</th>
+                  <th className="pb-2">สถานะ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {summary.coursePerformance.map((c) => {
+                  const status =
+                    c.passRate >= 80 ? { label: "ดีที่สุด", tone: "teal" as const }
+                    : c.passRate >= 60 ? { label: "ดี", tone: "teal" as const }
+                    : c.passRate >= 40 ? { label: "ควรปรับปรุง", tone: "amber" as const }
+                    : { label: "เสี่ยง", tone: "red" as const };
+                  return (
+                    <tr key={c.courseId} className="border-b border-gray-50 last:border-0">
+                      <td className="py-1.5">
+                        <div className="font-semibold text-ink">{c.code}</div>
+                        <div className="text-[11px] text-muted">{c.title}</div>
+                      </td>
+                      <td className="py-1.5">{c.learners}</td>
+                      <td className="py-1.5">
+                        <div className="flex items-center gap-2">
+                          <div className="w-16 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+                            <div className="h-full bg-teal rounded-full" style={{ width: `${c.completionRate}%` }} />
+                          </div>
+                          <span className="text-teal font-semibold">{c.completionRate}%</span>
+                        </div>
+                      </td>
+                      <td className="py-1.5">
+                        <div className="flex items-center gap-2">
+                          <div className="w-16 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+                            <div className="h-full bg-amber rounded-full" style={{ width: `${c.passRate}%` }} />
+                          </div>
+                          <span>{c.passRate}%</span>
+                        </div>
+                      </td>
+                      <td className="py-1.5">
+                        <Pill tone={status.tone}>{status.label}</Pill>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl p-5 border border-gray-200 bg-white">
+          <div className="text-[13.5px] font-bold text-ink mb-3 flex items-center gap-1.5">
+            <Award size={15} className="text-teal" /> สถานะใบประกาศนียบัตร
+          </div>
+          <div className="grid grid-cols-3 gap-3 text-center">
+            <div>
+              <div className="text-xl font-bold text-teal">{summary.certification.active}</div>
+              <div className="text-[11px] text-muted">ยังไม่หมดอายุ</div>
+            </div>
+            <div>
+              <div className="text-xl font-bold text-amber">{summary.certification.expiring}</div>
+              <div className="text-[11px] text-muted">ใกล้หมดอายุ (≤30 วัน)</div>
+            </div>
+            <div>
+              <div className="text-xl font-bold text-red">{summary.certification.expired}</div>
+              <div className="text-[11px] text-muted">หมดอายุแล้ว</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="rounded-2xl p-5 border border-gray-200 bg-white mb-6">
+        <div className="text-[13.5px] font-bold text-ink mb-3">ภาพรวมแต่ละแผนก</div>
+        {summary.departmentPerformance.length === 0 ? (
+          <div className="text-[12px] text-muted py-4 text-center">ยังไม่มีข้อมูล</div>
+        ) : (
+          <table className="w-full text-[12px]">
+            <thead>
+              <tr className="text-left text-muted border-b border-gray-100">
+                <th className="pb-2">แผนก</th>
+                <th className="pb-2">พนักงาน</th>
+                <th className="pb-2">อัตราเรียนจบ</th>
+                <th className="pb-2">คะแนนเฉลี่ย</th>
+                <th className="pb-2">ชั่วโมงเรียนรวม</th>
+                <th className="pb-2">ปฏิบัติตามรายวิชาบังคับ</th>
+                <th className="pb-2">Group Score</th>
+              </tr>
+            </thead>
+            <tbody>
+              {summary.departmentPerformance.map((d) => (
+                <tr key={d.department} className="border-b border-gray-50 last:border-0">
+                  <td className="py-1.5 font-semibold text-ink">{d.department}</td>
+                  <td className="py-1.5">{d.employeeCount} คน</td>
+                  <td className="py-1.5">{d.completionRate}%</td>
+                  <td className="py-1.5">{d.avgScore}</td>
+                  <td className="py-1.5">{d.learningHours} ชม.</td>
+                  <td className="py-1.5">{d.mandatoryComplianceRate}%</td>
+                  <td className="py-1.5">
+                    <GroupScoreDisplay
+                      compact
+                      groupScore={d.groupScore}
+                      passedMemberCount={d.passedMemberCount}
+                      mandatoryMemberCount={d.mandatoryMemberCount}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <div className="mb-6">
+        <div className="text-[13.5px] font-bold text-ink mb-3 flex items-center gap-1.5">
+          <Briefcase size={15} className="text-teal" /> Dashboard KPI รายทีม
+        </div>
+        {summary.managerSummary.length === 0 ? (
+          <div className="rounded-2xl p-5 border border-gray-200 bg-white text-[12px] text-muted py-4 text-center">
+            ยังไม่มีหัวหน้างานในระบบ
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-4">
+            {summary.managerSummary.map((m) => (
+              <div key={m.managerId} className="rounded-2xl p-5 border border-gray-200 bg-white">
+                <div className="flex items-center justify-between mb-3">
+                  <div>
+                    <div className="text-[13.5px] font-bold text-ink">{m.name}</div>
+                    <div className="text-[11px] text-muted">{m.department ?? "-"} · ทีม {m.teamSize} คน</div>
+                  </div>
+                  {m.atRiskMembers.length > 0 && <Pill tone="red">{m.atRiskMembers.length} คนต้องติดตาม</Pill>}
+                </div>
+                {m.teamSize === 0 ? (
+                  <div className="text-[12px] text-muted py-2">ยังไม่มีสมาชิกในทีม</div>
+                ) : (
+                  <>
+                    <div className="mb-3">
+                      <GroupScoreDisplay
+                        groupScore={m.groupScore}
+                        passedMemberCount={m.passedMemberCount}
+                        mandatoryMemberCount={m.mandatoryMemberCount}
+                        smallGroup={m.mandatoryMemberCount > 0 && m.mandatoryMemberCount <= 2}
+                      />
+                      <AtRiskMembersList members={m.atRiskMembers} />
+                    </div>
+                    <div className="grid grid-cols-4 gap-2">
+                      <TeamKpi label="Completion" value={`${m.teamCompletionRate}%`} />
+                      <TeamKpi label="ปฏิบัติตามบังคับ" value={`${m.teamComplianceRate}%`} />
+                      <TeamKpi label="คะแนนเฉลี่ย" value={`${m.teamAvgScore}`} />
+                      <TeamKpi label="ชั่วโมงเรียน" value={`${m.teamLearningHours}`} />
+                    </div>
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-2xl p-5 border border-gray-200 bg-white mb-6">
+        <div className="text-[13.5px] font-bold text-ink mb-3">ผลการเรียนและสอบรายบุคคล</div>
+        {summary.employeeResults.length === 0 ? (
+          <div className="text-[12px] text-muted py-4 text-center">ยังไม่มีข้อมูลพนักงาน</div>
+        ) : (
+          <div className="max-h-[420px] overflow-y-auto">
+            <table className="w-full text-[12px]">
+              <thead className="sticky top-0 bg-white">
+                <tr className="text-left text-muted border-b border-gray-100">
+                  <th className="pb-2">พนักงาน</th>
+                  <th className="pb-2">แผนก</th>
+                  <th className="pb-2">หัวหน้างาน</th>
+                  <th className="pb-2">มอบหมาย</th>
+                  <th className="pb-2">ผ่านแล้ว</th>
+                  <th className="pb-2">คะแนนเฉลี่ย</th>
+                  <th className="pb-2">สถานะ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {summary.employeeResults.map((e) => (
+                  <tr key={e.userId} className="border-b border-gray-50 last:border-0">
+                    <td className="py-1.5 font-semibold text-ink">{e.name}</td>
+                    <td className="py-1.5">{e.department ?? "-"}</td>
+                    <td className="py-1.5">{e.managerName ?? "-"}</td>
+                    <td className="py-1.5">{e.coursesAssigned}</td>
+                    <td className="py-1.5">{e.coursesPassed}</td>
+                    <td className="py-1.5">{e.avgScore}</td>
+                    <td className="py-1.5">
+                      <Pill tone={COMPLIANCE_META[e.complianceStatus].tone}>{COMPLIANCE_META[e.complianceStatus].label}</Pill>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

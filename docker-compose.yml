@@ -1,0 +1,362 @@
+# ============================================================================
+# Netka Academy — LMS On-Prem Stack (matches LMS_Architecture_v2.png)
+#
+# Start with:  docker compose up -d
+# First run:   Moodle install wizard at http://localhost:8080
+#
+# This file has been through several rounds of real debugging. Summary of
+# fixes baked in, so nobody re-introduces the same bugs later:
+#   1. bitnami/moodle was discontinued from the free tier (Aug 2025) —
+#      `moodle` service now BUILDS from moodle-plugin/moodle-docker/Dockerfile
+#      (official Moodle HQ source) instead of pulling a Bitnami image.
+#   2. All build `context:` paths are relative to THIS file (./backend,
+#      ./frontend, ./moodle-plugin/...) — this file lives at the project
+#      root alongside those folders, NOT in a subfolder.
+#   3. Runtime credentials live only under the git-ignored .secrets directory
+#      and are loaded via env_file; committed files contain examples only.
+#   4. Keycloak needs KC_HOSTNAME=localhost so browser redirects and the
+#      "iss" claim in tokens stay consistent with what the browser can
+#      actually reach, even though frontend/backend reach Keycloak
+#      internally via http://keycloak:8080.
+#   5. Every DB has a real healthcheck, and dependent services wait on
+#      `condition: service_healthy` — not just "container started" — to
+#      avoid ECONNREFUSED races on first boot.
+#   6. All services sit on one explicit custom network (netka-network) so
+#      every container can resolve every other container by service name
+#      (moodle, backend, frontend, reporting-db, minio, redis,
+#      keycloak, moodle-db), and depends_on reflects every real relationship
+#      between them, not just the minimum needed to avoid crashes.
+#   7. Keycloak's `start-dev` command uses a local H2 database with no
+#      volume by default — without keycloak_data below, every container
+#      recreate silently wipes the realm/clients/users/roles.
+#   8. Keycloak 25 defaults to the hostname:v2 provider, which has no
+#      separate "port" setting (KC_HOSTNAME_PORT is a v1-only option and is
+#      silently ignored) — the port must be embedded directly in KC_HOSTNAME
+#      as a full URL instead, or every redirect/token "iss" claim ends up
+#      pointing at the wrong port.
+#   9. Moodle's config.php sets $CFG->wwwroot to the browser-facing address
+#      (http://localhost:8080). Moodle 303-redirects ("X-Redirect-By:
+#      Moodle") any request whose Host header doesn't match that, straight
+#      back to localhost:8080 — unreachable from inside another container.
+#      backend/src/common/moodle/moodle.client.ts works around this by
+#      connecting to MOODLE_URL but sending a Host header that matches
+#      wwwroot (MOODLE_WWWROOT_HOST in .secrets/backend.env).
+#  10. IMPORTANT: after editing files under .secrets, use
+#      `docker compose up -d <service>` — NOT `docker compose restart
+#      <service>`. A plain restart reuses the container's original
+#      environment snapshot and does not re-read env_file changes; only
+#      recreating the container does.
+#  11. `backend` now has a real healthcheck (wget against its own health
+#      endpoint), and `frontend` waits on `condition: service_healthy` for
+#      it — previously frontend only waited for the backend PROCESS to
+#      start, not for Nest to finish booting (TypeORM sync + module init
+#      takes a few seconds), so hitting the site right after `docker
+#      compose up`/a restart could hit the frontend before the backend was
+#      actually listening, producing a real "Unable to connect to API
+#      (ConnectionRefused)" error.
+# ============================================================================
+
+networks:
+  netka-network:
+    driver: bridge
+    name: netka-network
+
+services:
+  # ---------- Core LMS Engine ----------
+  moodle:
+    container_name: netka-moodle
+    build:
+      context: ./moodle-plugin/moodle-docker
+      args:
+        MOODLE_COMMIT: 0837868db2e9781436f38110ba45071d86e1f06c
+    restart: unless-stopped
+    networks:
+      - netka-network
+    ports:
+      - "127.0.0.1:8080:80"
+    environment:
+      MOODLE_DOCKER_DBTYPE: mariadb
+      MOODLE_DOCKER_DBHOST: moodle-db
+    volumes:
+      - moodle_data:/var/www/html
+      - moodledata_data:/var/www/moodledata
+    depends_on:
+      moodle-db:
+        condition: service_healthy
+    healthcheck:
+      # Moodle boots slower than the other services (real install/upgrade
+      # steps run on first boot) — long start_period so `service_healthy`
+      # doesn't flap false while that's still in progress. Fixes the
+      # documented-but-previously-unaddressed race in
+      # SYSTEM_STATUS_REPORT.md: backend only waited for the process to
+      # start, not for Moodle to actually be serving requests. Uses curl,
+      # not wget — this image (official Moodle HQ, unlike backend's own
+      # node:alpine image) has no wget binary.
+      test: ["CMD", "curl", "-f", "http://localhost/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+
+  moodle-db:
+    container_name: netka-moodle-db
+    image: mariadb@sha256:a794d9eb009e20de605858a11f32f63b4075cbd197c650436f0e3b457e4caed7
+    restart: unless-stopped
+    networks:
+      - netka-network
+    env_file:
+      - ./.secrets/moodle-db.env
+    volumes:
+      - moodle_db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ---------- Custom Service Layer ----------
+  # backend talks to: reporting-db (its own data), moodle (course/enrollment
+  # data via Web Service API), redis (notification/escalation queue),
+  # keycloak (verifying login tokens)
+  backend:
+    container_name: netka-backend
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    networks:
+      - netka-network
+    env_file:
+      - ./.secrets/backend.env
+      - ./.secrets/vector-db.env
+    environment:
+      VECTOR_DB_HOST: vector-db
+      VECTOR_DB_PORT: "5432"
+    healthcheck:
+      # Without this, `frontend` (see its depends_on below) only waited for
+      # this container's PROCESS to start, not for Nest to actually finish
+      # booting (TypeORM sync + module init can take several seconds) and
+      # bind port 4000 — hitting the frontend during that window produced a
+      # real "Unable to connect to API (ConnectionRefused)" error, most
+      # visible right after `docker compose up`/a full restart.
+      test: ["CMD", "wget", "-qO-", "http://localhost:4000/"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    depends_on:
+      reporting-db:
+        condition: service_healthy
+      vector-db:
+        condition: service_healthy
+      moodle:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+  # frontend talks to: backend (all app data via /api/* rewrite), keycloak
+  # (NextAuth login flow)
+  frontend:
+    container_name: netka-frontend
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://backend:4000
+        # Same value the browser already uses for KEYCLOAK_ISSUER (see
+        # .env.local) — must come in as a build ARG like NEXT_PUBLIC_API_URL
+        # above, not env_file, for the same reason (inlined into the client
+        # bundle at `next build` time).
+        #
+        # 2026-08-14: reverted back to localhost-only at the user's explicit
+        # request (the 2026-08-07 ZeroTier exposure below was undone). If
+        # this needs to be re-opened again later, see
+        # docker-compose.yml.bak-20260814-before-zerotier-revert for the
+        # exact prior values (172.24.109.228).
+        NEXT_PUBLIC_KEYCLOAK_ISSUER: http://localhost:8081/realms/netka-academy
+    restart: unless-stopped
+    networks:
+      - netka-network
+    ports:
+      - "127.0.0.1:3000:3000"
+    env_file:
+      - ./.secrets/frontend.env
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/login"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    depends_on:
+      backend:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+
+  # ---------- Data Layer ----------
+  reporting-db:
+    container_name: netka-reporting-db
+    image: postgres@sha256:fe03a7605299a34ddf5e4f285dff78c3d7190a576b3c6b46f2fcff69f4bffd54
+    restart: unless-stopped
+    networks:
+      - netka-network
+    env_file:
+      - ./.secrets/reporting-db.env
+    volumes:
+      - reporting_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lms -d lms_reporting"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Dedicated PostgreSQL instance with pgvector for vector/RAG workloads.
+  # Keep this definition in Compose so the existing persistent volume and
+  # container are managed with the rest of the LMS stack.
+  vector-db:
+    container_name: netka-vector-db
+    image: pgvector/pgvector@sha256:ad2e18408bf447f62092a8a5259e7df10505c5a0360bd1a1853ac8b8b0763da2
+    restart: unless-stopped
+    networks:
+      - netka-network
+    env_file:
+      - ./.secrets/vector-db.env
+    volumes:
+      - vector_db_data:/var/lib/postgresql/data
+      - ./backend/src/vector/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lms -d lms_vectors"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    container_name: netka-minio
+    image: minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+    restart: unless-stopped
+    networks:
+      - netka-network
+    command: server /data --console-address ":9001"
+    ports:
+      - "127.0.0.1:9001:9001"
+    env_file:
+      - ./.secrets/minio.env
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    container_name: netka-redis
+    image: redis@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
+    restart: unless-stopped
+    networks:
+      - netka-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ---------- Identity ----------
+  keycloak-db:
+    container_name: netka-keycloak-db
+    image: postgres@sha256:fe03a7605299a34ddf5e4f285dff78c3d7190a576b3c6b46f2fcff69f4bffd54
+    restart: unless-stopped
+    networks:
+      - netka-network
+    env_file:
+      - ./.secrets/keycloak.env
+    volumes:
+      - keycloak_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  keycloak:
+    container_name: netka-keycloak
+    image: quay.io/keycloak/keycloak@sha256:82c5b7a110456dbd42b86ea572e728878549954cc8bd03cd65410d75328095d2
+    restart: unless-stopped
+    networks:
+      - netka-network
+    command: start
+    ports:
+      - "127.0.0.1:8081:8080"
+    env_file:
+      - ./.secrets/keycloak.env
+      - ./.secrets/keycloak-admin.env
+    environment:
+      # Forces every login redirect Keycloak issues (and the "iss" claim in
+      # every token) to say http://localhost:8081 — the address the BROWSER
+      # can actually reach — even though frontend/backend reach this same
+      # container internally via http://keycloak:8080. Without this, the
+      # browser gets redirected to an internal-only hostname and the login
+      # page fails to load.
+      #
+      # 2026-08-07: was switched to this host's ZeroTier IP (172.24.109.228)
+      # so other machines on the ZeroTier network could log in too. 2026-08-14:
+      # reverted back to localhost-only at the user's explicit request —
+      # NEXTAUTH_URL/KEYCLOAK_ISSUER in .secrets/frontend.env need the same
+      # revert (must be done manually — this repo's own rule forbids editing
+      # .env* files). A single Keycloak instance can only claim one canonical
+      # browser-facing hostname at a time (KC_HOSTNAME_STRICT would need
+      # per-request rewriting to serve more than one, not configured here).
+      # If ZeroTier/LAN access is wanted again later, see
+      # docker-compose.yml.bak-20260814-before-zerotier-revert for the exact
+      # prior values — ask before re-exposing further than localhost.
+      #
+      # Keycloak 25 defaults to the hostname:v2 provider, which has no
+      # separate "port" option — KC_HOSTNAME_PORT (a v1-only setting) is
+      # silently ignored by v2, so the port must be embedded directly in
+      # KC_HOSTNAME as a full URL instead.
+      KC_HOSTNAME: http://localhost:8081
+      KC_HOSTNAME_STRICT: "false"
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000;
+          printf 'GET /health/ready HTTP/1.0\r\n\r\n' >&3;
+          grep -q '200 OK' <&3
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+    depends_on:
+      keycloak-db:
+        condition: service_healthy
+    volumes:
+      # start-dev uses a local H2 database with no volume by default — without
+      # this, every container recreate (docker compose up -d --build, or any
+      # change to this file) silently wipes the realm/clients/users/roles.
+      - ../backups/keycloak-migration-2026-08-06_112843/realm-export:/opt/keycloak/data/import:ro
+      # Netka Academy login-page skin (CSS-only, see keycloak/themes/netka/
+      # login) — bind-mounted read-only so editing the CSS on the host and
+      # restarting this container is enough to see changes, no image rebuild.
+      # start-dev disables theme caching by default, so even a plain restart
+      # (no recreate) picks up CSS edits on next page load.
+      - ./keycloak/themes/netka:/opt/keycloak/themes/netka:ro
+
+volumes:
+  moodle_data:
+  moodledata_data:
+  moodle_db_data:
+  reporting_db_data:
+  vector_db_data:
+  minio_data:
+  keycloak_db_data:
+  # Retained for rollback to the pre-migration H2-backed Keycloak container.
+  keycloak_data:

@@ -1,0 +1,141 @@
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req } from "@nestjs/common";
+import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Min } from "class-validator";
+import { TrainingSessionsService } from "./training-sessions.service";
+import { Roles } from "../auth/roles.guard";
+
+// §6 API table (ONSITE_TRAINING_SESSION_DESIGN.md):
+//   POST   /training-sessions                                admin
+//   PATCH  /training-sessions/:id                             admin
+//   GET    /training-sessions?lessonId=                       any logged-in user
+//   POST   /training-sessions/:id/book                        employee
+//   DELETE /training-sessions/:id/book                        employee (own booking only)
+//   GET    /training-sessions/:id/bookings                    admin
+//   PATCH  /training-sessions/:id/bookings/:bookingId/attendance  admin
+class CreateSessionDto {
+  @IsString()
+  @IsNotEmpty()
+  courseId: string;
+
+  @IsString()
+  @IsNotEmpty()
+  lessonId: string;
+
+  @IsString()
+  @IsNotEmpty()
+  title: string;
+
+  @IsString()
+  @IsNotEmpty()
+  startAt: string;
+
+  @IsOptional()
+  @IsString()
+  endAt?: string;
+
+  @IsString()
+  @IsNotEmpty()
+  location: string;
+
+  // §8 "ที่นั่งกรอกเป็น 0 หรือติดลบ" — validated here, not just at the
+  // frontend form.
+  @IsInt()
+  @Min(1)
+  capacity: number;
+
+  @IsOptional()
+  @IsString()
+  createdByDisplayName?: string;
+}
+
+class UpdateSessionDto {
+  @IsOptional()
+  @IsString()
+  title?: string;
+
+  @IsOptional()
+  @IsString()
+  startAt?: string;
+
+  @IsOptional()
+  @IsString()
+  endAt?: string;
+
+  @IsOptional()
+  @IsString()
+  location?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  capacity?: number;
+
+  @IsOptional()
+  @IsIn(["cancelled"])
+  status?: "cancelled";
+}
+
+class BookSessionDto {
+  @IsOptional()
+  @IsString()
+  userDisplayName?: string;
+}
+
+class MarkAttendanceDto {
+  @IsIn(["attended", "no_show"])
+  status: "attended" | "no_show";
+}
+
+@Controller("training-sessions")
+export class TrainingSessionsController {
+  constructor(private readonly service: TrainingSessionsService) {}
+
+  @Post()
+  @Roles("admin")
+  create(@Body() dto: CreateSessionDto, @Req() req: any) {
+    return this.service.create({ ...dto, createdBy: req.user.sub, createdByDisplayName: dto.createdByDisplayName ?? req.user?.name });
+  }
+
+  @Patch(":id")
+  @Roles("admin")
+  update(@Param("id") id: string, @Body() dto: UpdateSessionDto) {
+    return this.service.update(id, dto);
+  }
+
+  // Open to any logged-in user (no @Roles(...) — matches §6's "ทุกคนที่
+  // login") since every role needs to be able to see open rounds for a
+  // Workshop Lesson they're taking, not just employees.
+  @Get()
+  listForLesson(@Query("lessonId") lessonId: string, @Req() req: any) {
+    return this.service.listForLesson(lessonId, req.user?.sub);
+  }
+
+  // No @Roles(...) — open to any logged-in user, same convention as
+  // quiz.controller.ts's start/submit and enrollments.controller.ts's
+  // create/withdraw: whoever is actually enrolled and taking this Workshop
+  // Lesson can book/cancel their own seat, regardless of which role tab
+  // they normally work from. userId always comes from the verified JWT
+  // (req.user.sub), never a body field a caller could set to someone
+  // else's id — same pattern as enrollments.controller.ts's
+  // withdraw/updateExamTargetDate.
+  @Post(":id/book")
+  book(@Param("id") id: string, @Body() dto: BookSessionDto, @Req() req: any) {
+    return this.service.book(id, req.user.sub, dto.userDisplayName ?? req.user?.name);
+  }
+
+  @Delete(":id/book")
+  cancelOwnBooking(@Param("id") id: string, @Req() req: any) {
+    return this.service.cancel(id, req.user.sub);
+  }
+
+  @Get(":id/bookings")
+  @Roles("admin")
+  listBookings(@Param("id") id: string) {
+    return this.service.listBookings(id);
+  }
+
+  @Patch(":id/bookings/:bookingId/attendance")
+  @Roles("admin")
+  markAttendance(@Param("id") id: string, @Param("bookingId") bookingId: string, @Body() dto: MarkAttendanceDto) {
+    return this.service.markAttendance(id, bookingId, dto.status);
+  }
+}

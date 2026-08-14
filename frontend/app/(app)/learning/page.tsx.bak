@@ -1,0 +1,168 @@
+// RETIRED — renamed from page.tsx to page.tsx.bak so it's out of Next.js
+// routing (no page.tsx = /learning bare route now 404s) and out of the TS
+// build (tsc's include is **/*.ts,**/*.tsx only). This was only ever a
+// scratch route pinned to course "72" while the CourseDetailDemo visual
+// design was being built/tested; it has been fully superseded by
+// app/(app)/course/[id]/page.tsx, which now renders the same design for
+// ANY courseId with full feature parity (preview/locking-request/rating).
+// Kept here (not deleted) purely for history — safe to delete for real once
+// confirmed unneeded. /learning/[id]/page.tsx (the actual Lesson Player,
+// separate route) is untouched and still live.
+"use client";
+
+import { useEffect, useState } from "react";
+import { useSession } from "next-auth/react";
+import { useRouter } from "next/navigation";
+import { AlertCircle } from "lucide-react";
+import { api, Chapter, ContentFile, Course, CourseRating, CourseRatingSummary, Enrollment, Lesson, PracticalAssessment } from "@/lib/api";
+import CourseDetailDemo from "@/components/CourseDetailDemo";
+
+// Real-data version of the CourseDetailDemo visual design (hero, learning
+// outcomes, audience tags, content accordion, reviews) — pinned to course
+// "72" (Moodle NDPP100 / "01. Privacy Foundation") per explicit instruction.
+// Fetches the same way course/[id]/page.tsx does (same api.* client, same
+// useSession/loading/loadError pattern) rather than reinventing fetching.
+const COURSE_ID = "72";
+
+export default function LearningPage() {
+  const { data: session } = useSession();
+  const router = useRouter();
+  const userId = session?.userId;
+
+  const [course, setCourse] = useState<Course | null>(null);
+  const [chapters, setChapters] = useState<Chapter[]>([]);
+  const [lessonsByChapter, setLessonsByChapter] = useState<Record<string, Lesson[]>>({});
+  const [ratingSummary, setRatingSummary] = useState<CourseRatingSummary | null>(null);
+  const [myRating, setMyRating] = useState<CourseRating | null>(null);
+  const [contentFiles, setContentFiles] = useState<ContentFile[]>([]);
+  const [practicalAssessments, setPracticalAssessments] = useState<PracticalAssessment[]>([]);
+  const [allEnrollments, setAllEnrollments] = useState<Enrollment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Same enroll/withdraw logic as course/[id]/page.tsx, pinned to COURSE_ID —
+  // no prerequisite is set on course 72 so the "locked" branch there is
+  // intentionally not ported here.
+  const [enrolling, setEnrolling] = useState(false);
+  const [enrollError, setEnrollError] = useState<string | null>(null);
+  const [withdrawing, setWithdrawing] = useState(false);
+  const [withdrawError, setWithdrawError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!userId) return;
+    setLoadError(null);
+    let courseLoadFailed: string | null = null;
+    Promise.all([
+      api.courses.get(COURSE_ID).catch((err: any) => {
+        courseLoadFailed = err.message;
+        return null;
+      }),
+      api.content.listChapters(COURSE_ID).catch(() => []),
+      api.ratings.summary(COURSE_ID).catch(() => null),
+      api.ratings.mine(COURSE_ID).catch(() => null),
+      api.content.listFilesForCourse(COURSE_ID).catch(() => []),
+      api.practical.listForCourse(COURSE_ID).catch(() => []),
+      api.enrollments.mine(userId).catch(() => []),
+    ])
+      .then(async ([c, chapterList, summary, mine, files, practical, enrollments]) => {
+        if (courseLoadFailed) setLoadError(courseLoadFailed);
+        setCourse(c);
+        setRatingSummary(summary);
+        setMyRating(mine);
+        setContentFiles(files);
+        setPracticalAssessments(practical);
+        setAllEnrollments(enrollments);
+
+        const sorted = [...chapterList].sort((a, b) => a.order - b.order);
+        setChapters(sorted);
+        const lessonsPerChapter = await Promise.all(
+          sorted.map((ch) => api.content.listLessons(ch.chapterId).catch(() => []))
+        );
+        const byChapter: Record<string, Lesson[]> = {};
+        sorted.forEach((ch, i) => {
+          byChapter[ch.chapterId] = lessonsPerChapter[i];
+        });
+        setLessonsByChapter(byChapter);
+      })
+      .finally(() => setLoading(false));
+  }, [userId]);
+
+  const enrollment = allEnrollments.find((e) => e.courseId === COURSE_ID) ?? null;
+
+  const handleEnroll = async () => {
+    if (!userId) return;
+    setEnrolling(true);
+    setEnrollError(null);
+    try {
+      await api.enrollments.create({
+        userId,
+        userDisplayName: session?.user?.name ?? undefined,
+        courseId: COURSE_ID,
+        type: "self",
+      });
+      router.push(`/learning/${COURSE_ID}`);
+    } catch (err: any) {
+      setEnrollError(err.message);
+    } finally {
+      setEnrolling(false);
+    }
+  };
+
+  const handleWithdraw = async () => {
+    if (!enrollment) return;
+    if (!window.confirm("ยืนยันยกเลิกการลงทะเบียนรายวิชานี้?")) return;
+    setWithdrawing(true);
+    setWithdrawError(null);
+    try {
+      const updated = await api.enrollments.withdraw(enrollment.enrollmentId);
+      setAllEnrollments((cur) => cur.map((e) => (e.enrollmentId === updated.enrollmentId ? updated : e)));
+    } catch (err: any) {
+      setWithdrawError(err.message);
+    } finally {
+      setWithdrawing(false);
+    }
+  };
+
+  if (loading) return <div className="p-8 text-sm text-muted">กำลังโหลด...</div>;
+  if (loadError) {
+    return (
+      <div className="p-8 max-w-md">
+        <div className="flex items-center gap-2 text-sm text-red mb-2">
+          <AlertCircle size={16} />
+          <span>ไม่สามารถโหลดข้อมูลรายวิชาได้ ({loadError})</span>
+        </div>
+        <p className="text-[12.5px] text-muted mb-3">อาจเกิดจากระบบขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง</p>
+        <button
+          onClick={() => window.location.reload()}
+          className="rounded-lg px-4 py-2 bg-teal text-white text-[12.5px] font-semibold"
+        >
+          ลองใหม่อีกครั้ง
+        </button>
+      </div>
+    );
+  }
+  if (!course) return <div className="p-8 text-sm text-red">ไม่พบรายวิชานี้</div>;
+
+  return (
+    <CourseDetailDemo
+      course={course}
+      chapters={chapters}
+      lessonsByChapter={lessonsByChapter}
+      ratingSummary={ratingSummary}
+      myRating={myRating}
+      contentFiles={contentFiles}
+      practicalAssessments={practicalAssessments}
+      enrollment={enrollment}
+      enrolling={enrolling}
+      enrollError={enrollError}
+      withdrawing={withdrawing}
+      withdrawError={withdrawError}
+      onEnroll={
+        enrollment && enrollment.status !== "withdrawn"
+          ? () => router.push(`/learning/${COURSE_ID}`)
+          : handleEnroll
+      }
+      onWithdraw={handleWithdraw}
+    />
+  );
+}

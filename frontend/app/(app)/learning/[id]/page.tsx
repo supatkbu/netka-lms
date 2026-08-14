@@ -1,0 +1,1807 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { useSession } from "next-auth/react";
+import { useParams } from "next/navigation";
+import { renderAsync as renderDocxAsync } from "docx-preview";
+import { marked } from "marked";
+import {
+  Award, ClipboardCheck, CheckCircle2, Download, FileText, Lock, Play, RefreshCw, RotateCcw,
+  TrendingUp, AlertTriangle, X, ChevronDown, ChevronRight, ChevronLeft, SkipBack, SkipForward,
+  Target, Sparkles, NotebookPen, Clock, ArrowRight, BookOpen, Calendar,
+} from "lucide-react";
+import { api, Chapter, ContentFile, Course, Enrollment, Lesson, QuizQuestion, ResetGate, SkillBreakdownEntry, VideoWatchProgress } from "@/lib/api";
+import { LoopBanner } from "@/components/ui/LoopBanner";
+import { PracticalAssessmentsPanel } from "@/components/learning/PracticalAssessmentsPanel";
+import { KnowledgeCheckPanel } from "@/components/learning/KnowledgeCheckPanel";
+import { TrainingSessionPicker } from "@/components/learning/TrainingSessionPicker";
+
+// Reading countdown pace for the document popup — see docSecondsRemaining below.
+const READING_CHARS_PER_MINUTE = 500;
+
+// Browsers have no built-in inline renderer for Office formats — pointing an
+// <iframe> at a blob: URL for one of these just triggers a download instead
+// of displaying anything (this is what "กดแล้วมันก็เป็นการ download" was:
+// the file was a .docx). PDF is the only office-adjacent format every
+// browser renders natively in an iframe, so it keeps that path; Word docs
+// get rendered client-side via docx-preview instead (see docViewerBlob
+// below); anything else (PPTX/XLSX) has no in-browser preview here, so the
+// popup shows an honest "download to open" fallback rather than a blank frame.
+const WORD_MIME_TYPES = [
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document", // .docx
+  "application/msword", // legacy .doc
+];
+const PDF_MIME = "application/pdf";
+// Content-pipeline-authored lesson files (see the "lms-content-author"
+// agent's lesson.md output) land here as plain Markdown — same "no in-browser
+// preview" gap as Word docs used to be, just for a different format. Rendered
+// client-side via `marked` into the same Word-document-like typography as
+// docx-preview (see .markdown-preview in globals.css), not left as a
+// download-only fallback.
+const MARKDOWN_MIME_TYPES = ["text/markdown", "text/x-markdown"];
+
+// Small SVG watch-progress ring for the video header — purely presentational
+// (reads `percent`, draws an arc), no tracking logic of its own. Rotated -90deg
+// so the arc starts at 12 o'clock like every other progress-ring convention.
+function ProgressRing({
+  percent,
+  size = 40,
+  strokeWidth = 4,
+  trackColor = "#E7F5F3",
+  color = "#0F766E",
+}: {
+  percent: number;
+  size?: number;
+  strokeWidth?: number;
+  trackColor?: string;
+  color?: string;
+}) {
+  const radius = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const clamped = Math.max(0, Math.min(100, percent));
+  const offset = circumference - (clamped / 100) * circumference;
+  return (
+    <svg width={size} height={size} className="shrink-0" style={{ transform: "rotate(-90deg)" }}>
+      <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke={trackColor} strokeWidth={strokeWidth} />
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={radius}
+        fill="none"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeDasharray={circumference}
+        strokeDashoffset={offset}
+        strokeLinecap="round"
+        style={{ transition: "stroke-dashoffset 0.3s ease" }}
+      />
+    </svg>
+  );
+}
+
+export default function LearningPage() {
+  const params = useParams<{ id: string }>();
+  const { data: session } = useSession();
+  const userId = session?.userId;
+
+  const [course, setCourse] = useState<Course | null>(null);
+  const [allCourses, setAllCourses] = useState<Course[]>([]);
+  const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
+  const [contentFiles, setContentFiles] = useState<ContentFile[]>([]);
+  // Workflow 13 ข้อ 8 — เอกสารไหนที่ผู้เรียนคนนี้เคยกดยืนยันว่าอ่านแล้ว
+  const [acknowledgedFileIds, setAcknowledgedFileIds] = useState<Set<string>>(new Set());
+  const [acknowledging, setAcknowledging] = useState<string | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [openingFileId, setOpeningFileId] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  // Surfaces the "courses.get/courses.list/enrollments.mine rejected" case
+  // below — previously those three had no .catch() (unlike every sibling
+  // promise in the same Promise.all), so a transient failure (e.g. a Moodle
+  // WS write error — seen for real in backend logs) rejected the whole
+  // load silently: course stayed null forever with no loading/error guard,
+  // so the learner just saw a blank page after enrolling with zero
+  // indication anything had gone wrong.
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Workflow 26 (การอ่านเอกสาร) — Document/Slide files open in an embedded
+  // viewer (not window.open) so this page's JS can actually see "opened" and
+  // "still open + focused", same reason VideoWatchProgress needs an in-page
+  // <video> instead of an external tab. docViewerFileRef mirrors docViewerFile
+  // synchronously so flush logic never reads a stale closure.
+  const [docViewerFile, setDocViewerFile] = useState<ContentFile | null>(null);
+  const [docViewerUrl, setDocViewerUrl] = useState<string | null>(null);
+  const docViewerFileRef = useRef<ContentFile | null>(null);
+  // Reading countdown — estimated from the file's admin-entered characterCount
+  // (UploadContentStep) at this many characters/minute. Null when the file has
+  // no characterCount set (older uploads, or types this wasn't filled in for),
+  // in which case no countdown renders at all rather than showing a fake one.
+  // 500 chars/min is a rough "reading study material carefully" pace, not a
+  // measured constant — revisit with real data if it feels off in practice.
+  const [docSecondsRemaining, setDocSecondsRemaining] = useState<number | null>(null);
+  // Set only for Word docs (see WORD_MIME_TYPES) — presence of this blob is
+  // what tells the modal to render via docx-preview instead of an iframe.
+  const [docViewerBlob, setDocViewerBlob] = useState<Blob | null>(null);
+  // Set only for Markdown files (see MARKDOWN_MIME_TYPES) — already-converted
+  // HTML string, not raw markdown, so the render path below is a plain
+  // dangerouslySetInnerHTML with no re-parsing on every render.
+  const [docViewerMarkdownHtml, setDocViewerMarkdownHtml] = useState<string | null>(null);
+  const docxContainerRef = useRef<HTMLDivElement>(null);
+  const docAccumulatedRef = useRef(0);
+  const docLastBeaconAtRef = useRef(0);
+
+  // Sequential Lesson Player state — chapters, which lesson belongs to
+  // which chapter (to group contentFiles per chapter), and which chapters
+  // this user has actually marked complete (real, see ChapterProgress).
+  const [chapters, setChapters] = useState<Chapter[]>([]);
+  const [lessonChapterMap, setLessonChapterMap] = useState<Record<string, string>>({});
+  const [completedChapterIds, setCompletedChapterIds] = useState<string[]>([]);
+  const [selectedChapterId, setSelectedChapterId] = useState<string | null>(null);
+  const [markingComplete, setMarkingComplete] = useState(false);
+  const [chapterCompleteError, setChapterCompleteError] = useState<string | null>(null);
+
+  // Workflow 11's Completion Rule, applied per-Lesson (one level below the
+  // Chapter list on the left) — allLessons is every Lesson across every
+  // Chapter of this course, fetched once up front (same request that
+  // already builds lessonChapterMap below), so switching chapters doesn't
+  // need its own network round-trip.
+  const [allLessons, setAllLessons] = useState<Lesson[]>([]);
+  const [completedLessonIds, setCompletedLessonIds] = useState<string[]>([]);
+  const [selectedLessonId, setSelectedLessonId] = useState<string | null>(null);
+  const [markingLessonComplete, setMarkingLessonComplete] = useState(false);
+  const [quiz, setQuiz] = useState<{
+    title?: string;
+    passScore: number;
+    timeLimitMinutes?: number;
+    maxAttempts?: number;
+    attemptsUsed?: number;
+    showScoreImmediately: boolean;
+    isScenarioBased: boolean;
+    requireLessonComplete: boolean;
+    questionOrder: number[];
+    questions: QuizQuestion[];
+    draftId?: string;
+  } | null>(null);
+  const [answers, setAnswers] = useState<number[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [result, setResult] = useState<{
+    score: number;
+    passed: boolean;
+    certificateId?: string;
+    // Workflow 29 (การออก Certificate) ขั้นตอน "แสดงสิ่งที่ยังขาด"
+    certificatePending?: boolean;
+    certificateBlockedReasons?: string[];
+    correctAnswers?: number[];
+    explanations?: (string | undefined)[];
+    skillBreakdown?: SkillBreakdownEntry[];
+    quizAttemptId?: string;
+  } | null>(null);
+
+  // Counts down from quiz.timeLimitMinutes once the quiz modal is opened;
+  // null means either no limit was set or the modal isn't open, so no timer
+  // UI shows at all. Deliberately NOT started on page load (see the load
+  // effect's comment) — only handleOpenQuiz below arms it, so the countdown
+  // and its auto-submit-at-zero effect are only ever live while the quiz UI
+  // that lets someone actually answer is visibly on screen.
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  // Soft anti-cheat signal — counts how many times this browser tab/window
+  // lost focus while the quiz modal was open and unsubmitted (e.g. switching
+  // to ChatGPT in another tab to look up an answer). Recorded and shown to
+  // the learner transparently, not used to block/fail the attempt — a real
+  // person can legitimately alt-tab once for an unrelated reason, so this is
+  // a review signal for a manager/admin, not an automatic penalty.
+  const [tabSwitchCount, setTabSwitchCount] = useState(0);
+  // Popup shown once the whole course's Lessons are done (Workflow: "แบบ
+  // ทดสอบจะแสดงผลหลังจากพนักงานได้เรียนเนื้อหาบทสุดท้ายไปแล้ว") — separate
+  // from the doc-viewer popup above, same modal-overlay pattern.
+  const [quizModalOpen, setQuizModalOpen] = useState(false);
+
+  const [openingCert, setOpeningCert] = useState(false);
+  const [certError, setCertError] = useState<string | null>(null);
+
+  // Real self-service reset loop: the learner can reset their own progress
+  // for THIS course up to resetGate.limit times in a row; once used up, the
+  // gate blocks further self-resets until their manager performs one (see
+  // content.controller.ts's resetChapterProgress + getSelfServiceResetGate).
+  const [resetGate, setResetGate] = useState<ResetGate | null>(null);
+  const [selfResetting, setSelfResetting] = useState(false);
+  const [selfResetError, setSelfResetError] = useState<string | null>(null);
+
+  // "กำหนดวันครบกำหนดของใบรับรอง" widget (top of the sidebar) — a
+  // learner-owned planning date on THIS enrollment (see
+  // enrollment.entity.ts's examTargetDate), not a real enforced deadline.
+  // Saves immediately on change, same "no separate save button" pattern as
+  // the personal notes textarea above.
+  const [examDateSaving, setExamDateSaving] = useState(false);
+  const [examDateError, setExamDateError] = useState<string | null>(null);
+  const handleExamTargetDateChange = async (value: string) => {
+    if (!enrollment) return;
+    setExamDateSaving(true);
+    setExamDateError(null);
+    try {
+      const updated = await api.enrollments.updateExamTargetDate(enrollment.enrollmentId, value || null);
+      setEnrollment(updated);
+    } catch (err: any) {
+      setExamDateError(err.message);
+    } finally {
+      setExamDateSaving(false);
+    }
+  };
+
+  // Content-area redesign — purely presentational state, none of it feeds
+  // any progress/completion logic above. activeTab just switches which
+  // panel renders under the video (defaults back to "overview" whenever the
+  // learner moves to a different Lesson, same as docSecondsRemaining etc.
+  // resetting per-Lesson elsewhere in this file). playbackRate drives the
+  // lightweight custom speed/skip toolbar next to the native <video controls>
+  // — it never touches watch-percent tracking, which stays keyed off
+  // currentTime/duration exactly as before regardless of speed.
+  const [activeTab, setActiveTab] = useState<"overview" | "docs" | "notes">("overview");
+  const [playbackRate, setPlaybackRate] = useState(1);
+  useEffect(() => {
+    setActiveTab("overview");
+    setPlaybackRate(1);
+    if (videoElRef.current) videoElRef.current.playbackRate = 1;
+  }, [selectedLessonId]);
+
+  // Personal notes — deliberately localStorage-only, not a backend endpoint:
+  // there's no "lesson notes" table/API in this system, and the ask was
+  // explicit not to invent one just for this. Scoped per user+lesson so
+  // switching Lessons (or accounts, on a shared machine) never shows the
+  // wrong note. Best-effort only — clearing browser storage loses it, same
+  // tradeoff as any localStorage-backed feature.
+  const [noteText, setNoteText] = useState("");
+  const noteStorageKey = (lessonId: string) => `netka:lesson-notes:${userId ?? "anon"}:${lessonId}`;
+  useEffect(() => {
+    if (!selectedLessonId || typeof window === "undefined") {
+      setNoteText("");
+      return;
+    }
+    setNoteText(window.localStorage.getItem(noteStorageKey(selectedLessonId)) ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedLessonId, userId]);
+  const handleNoteChange = (value: string) => {
+    setNoteText(value);
+    if (!selectedLessonId || typeof window === "undefined") return;
+    window.localStorage.setItem(noteStorageKey(selectedLessonId), value);
+  };
+
+  // Scrolled to top on submit (see submitQuiz) so the result banner and
+  // per-question explanations — both rendered at/near the top of this
+  // scrollable pane — are actually visible instead of leaving the learner
+  // wherever they scrolled to while answering the last question.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // Separate from scrollRef above (that one's the main pane, still needed by
+  // submitQuiz's scroll-to-top) — the quiz modal is its own scroll container.
+  const quizModalRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!userId) return;
+    setLoadError(null);
+    Promise.all([
+      // These three previously had no .catch() — a transient failure (e.g.
+      // Moodle briefly erroring on core_course_get_courses, which happens
+      // for real: see moodle.client.ts's "Moodle WS error") rejected the
+      // whole Promise.all below, so `course` never got set and nothing
+      // after this ran. There was no loading/error guard on `course` before
+      // the main render either, so the learner landed on what looked like a
+      // blank page right after enrolling, with no error shown anywhere —
+      // this is the fix for that "กดลงทะเบียนแล้วไม่ขึ้นว่าลงทะเบียน" report.
+      api.courses.get(params.id).catch(() => null),
+      api.courses.list().catch(() => []),
+      api.enrollments.mine(userId).catch(() => []),
+      // Previously uncaught, unlike every sibling call in this Promise.all —
+      // a real 403 (e.g. this enrollment record isn't in sync yet) rejected
+      // the WHOLE Promise.all, silently blocking chapters/content-files/
+      // everything else on this page from ever loading, not just the quiz
+      // section. Falls back to null, same as "no quiz configured for this
+      // course" already does — the rest of the page (which doesn't need a
+      // quiz to render) keeps working either way.
+      api.quiz.start(params.id, userId).catch(() => null),
+      api.content.listFilesForCourse(params.id, userId).catch(() => []),
+      api.content.listChapters(params.id).catch(() => []),
+      api.content.getChapterProgress(userId, params.id).catch(() => [] as string[]),
+      api.content.getLessonProgress(userId, params.id).catch(() => [] as string[]),
+    ]).then(async ([c, courses, enrollments, q, files, chapterList, progress, lessonProgress]) => {
+      if (!c) {
+        setLoadError("ไม่สามารถโหลดข้อมูลรายวิชาได้ อาจเกิดจากระบบ Moodle ขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง");
+        return;
+      }
+      setCourse(c);
+      setAllCourses(courses);
+      setEnrollment(enrollments.find((e) => e.courseId === params.id) ?? null);
+      setQuiz(q);
+      setContentFiles(files);
+      const needAck = files.filter((f) => f.requireReadAcknowledgment);
+      if (needAck.length > 0) {
+        Promise.all(needAck.map((f) => api.content.getAcknowledgment(f.contentFileId).catch(() => null))).then(
+          (results) => {
+            const ackedIds = needAck.filter((_, i) => !!results[i]).map((f) => f.contentFileId);
+            setAcknowledgedFileIds(new Set(ackedIds));
+          }
+        );
+      }
+      if (q) {
+        // q.answers already reflects anything autosaved from a prior
+        // session (start() resumes the same in-progress draft rather than
+        // reshuffling a fresh one), so a refresh never loses picks already
+        // made.
+        setAnswers(q.answers);
+        // Not starting the countdown here (was: setSecondsLeft(...)) — the
+        // quiz-taking UI that used to display it and let a learner answer
+        // was removed from this page, but the auto-submit effect below still
+        // fired the moment secondsLeft ticked down. With nothing on screen
+        // to answer, that silently burned one of the learner's 3 quiz
+        // attempts on every page load, invisibly. Leaving secondsLeft null
+        // keeps that effect permanently inert.
+      }
+
+      const sorted = [...chapterList].sort((a, b) => a.order - b.order);
+      setChapters(sorted);
+      setCompletedChapterIds(progress);
+      setCompletedLessonIds(lessonProgress);
+
+      const lessonsPerChapter = await Promise.all(sorted.map((ch) => api.content.listLessons(ch.chapterId)));
+      const map: Record<string, string> = {};
+      const flatLessons: Lesson[] = [];
+      sorted.forEach((ch, i) =>
+        lessonsPerChapter[i].forEach((l) => {
+          map[l.lessonId] = ch.chapterId;
+          flatLessons.push(l);
+        })
+      );
+      setLessonChapterMap(map);
+      setAllLessons(flatLessons);
+
+      // Default to the first chapter that's unlocked and not yet done —
+      // real, computed from real completion state, not hardcoded to chapter 1.
+      const firstOpen = sorted.find((ch, i) => {
+        const locked = i > 0 && !progress.includes(sorted[i - 1].chapterId);
+        return !locked && !progress.includes(ch.chapterId);
+      });
+      const openChapterId = firstOpen?.chapterId ?? sorted[0]?.chapterId ?? null;
+      setSelectedChapterId(openChapterId);
+      const lessonsInOpenChapter = flatLessons.filter((l) => l.chapterId === openChapterId).sort((a, b) => a.order - b.order);
+      const firstOpenLesson = lessonsInOpenChapter.find((l) => !lessonProgress.includes(l.lessonId));
+      setSelectedLessonId(firstOpenLesson?.lessonId ?? lessonsInOpenChapter[0]?.lessonId ?? null);
+    });
+  }, [userId, params.id]);
+
+  // Re-derive the selected Lesson whenever the learner switches Chapter in
+  // the left nav — same "first not-yet-done" default as the initial load.
+  useEffect(() => {
+    if (!selectedChapterId) return;
+    const inChapter = allLessons.filter((l) => l.chapterId === selectedChapterId).sort((a, b) => a.order - b.order);
+    if (inChapter.length === 0) {
+      setSelectedLessonId(null);
+      return;
+    }
+    if (inChapter.some((l) => l.lessonId === selectedLessonId)) return;
+    const firstOpen = inChapter.find((l) => !completedLessonIds.includes(l.lessonId));
+    setSelectedLessonId(firstOpen?.lessonId ?? inChapter[0].lessonId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedChapterId, allLessons]);
+
+  useEffect(() => {
+    if (!userId) return;
+    api.content.getResetStatus(userId, params.id).then(setResetGate);
+  }, [userId, params.id]);
+
+  const isChapterLocked = (index: number) => index > 0 && !completedChapterIds.includes(chapters[index - 1].chapterId);
+  const allChaptersComplete = chapters.length > 0 && chapters.every((ch) => completedChapterIds.includes(ch.chapterId));
+
+  const lessonsInChapter = allLessons.filter((l) => l.chapterId === selectedChapterId).sort((a, b) => a.order - b.order);
+
+  // Workflow 24 ข้อ "ปลดล็อก Lesson ถัดไป" — a Lesson stays locked only when
+  // the PREVIOUS Lesson in this Chapter both (a) isn't done yet and (b) has
+  // at least one ContentFile with requireSequential set — that flag existed
+  // on ContentFile already (see UploadContentStep.tsx's admin toggle) but
+  // nothing ever read it before, so every course defaulted to every Lesson
+  // in a Chapter being freely jumpable regardless of order. Defaulting to
+  // false (the entity's own default) means existing courses that never set
+  // it keep behaving exactly as before — this only locks a Lesson when an
+  // admin actually opted a prior one into sequential viewing.
+  const isLessonLocked = (index: number) => {
+    if (index === 0) return false;
+    const prev = lessonsInChapter[index - 1];
+    if (completedLessonIds.includes(prev.lessonId)) return false;
+    return contentFiles.some((f) => f.lessonId === prev.lessonId && f.requireSequential);
+  };
+  const selectedLesson = lessonsInChapter.find((l) => l.lessonId === selectedLessonId) ?? null;
+  const allLessonsInChapterComplete = lessonsInChapter.length === 0 || lessonsInChapter.every((l) => completedLessonIds.includes(l.lessonId));
+  // Content shown in the main pane is now scoped to the SELECTED LESSON
+  // (was the whole chapter before Workflow 11's per-Lesson structure existed).
+  const chapterFiles = contentFiles.filter((f) => f.lessonId === selectedLessonId);
+
+  // Prev/Next Lesson navigation footer — reuses the exact same lock rules
+  // as the sidebar (isLessonLocked/isChapterLocked) so this can never jump
+  // the learner into content the sidebar itself would refuse to open.
+  // Deliberately scoped to "next Lesson in this Chapter, then first Lesson
+  // of the next Chapter" rather than a flattened whole-course sequence —
+  // crossing a Chapter boundary already has its own real gate (the Chapter
+  // must be marked complete first), so this must respect that too, not
+  // just Lesson-level locking.
+  const selectedChapterObj = chapters.find((c) => c.chapterId === selectedChapterId) ?? null;
+  const selectedChapterIndex = chapters.findIndex((c) => c.chapterId === selectedChapterId);
+  const currentLessonIndex = lessonsInChapter.findIndex((l) => l.lessonId === selectedLessonId);
+  const prevLessonInChapter = currentLessonIndex > 0 ? lessonsInChapter[currentLessonIndex - 1] : null;
+  const isLastLessonOfChapter = currentLessonIndex >= 0 && currentLessonIndex === lessonsInChapter.length - 1;
+  const nextLessonInChapter =
+    currentLessonIndex >= 0 && currentLessonIndex < lessonsInChapter.length - 1
+      ? lessonsInChapter[currentLessonIndex + 1]
+      : null;
+  const nextLessonLocked = currentLessonIndex >= 0 ? isLessonLocked(currentLessonIndex + 1) : false;
+  const nextChapter = selectedChapterIndex >= 0 ? chapters[selectedChapterIndex + 1] : null;
+  const nextChapterLocked = selectedChapterIndex >= 0 ? isChapterLocked(selectedChapterIndex + 1) : true;
+
+  // Skip ±10s / playback speed — a light custom toolbar next to the native
+  // <video controls>, acting directly on the same videoElRef the real
+  // watch-percent tracking (handleVideoTimeUpdate/handleVideoProgressTick)
+  // already reads currentTime/duration from. Neither of these touches that
+  // tracking: seeking still goes through the existing onTimeUpdate handler
+  // (a >2s jump is already excluded from "watched seconds" there), and
+  // playbackRate has no effect on currentTime/duration at all.
+  const seekBy = (deltaSeconds: number) => {
+    const video = videoElRef.current;
+    if (!video || !isFinite(video.duration)) return;
+    video.currentTime = Math.min(Math.max(0, video.currentTime + deltaSeconds), video.duration);
+  };
+  const changeSpeed = (rate: number) => {
+    setPlaybackRate(rate);
+    if (videoElRef.current) videoElRef.current.playbackRate = rate;
+  };
+
+  // Full reload afterward rather than patching individual pieces of state —
+  // a self-reset touches chapters, quiz attempts-used, AND enrollment
+  // status all at once, and re-fetching every one of those correctly is
+  // exactly what the page's own initial load effects already do.
+  const handleSelfReset = async () => {
+    if (!userId) return;
+    if (!window.confirm("ต้องการรีเซ็ตบทเรียนและสิทธิ์ทำแบบทดสอบของรายวิชานี้ใช่หรือไม่? คุณต้องเริ่มเรียนใหม่ตั้งแต่บทที่ 1")) return;
+    setSelfResetting(true);
+    setSelfResetError(null);
+    try {
+      await api.content.resetChapterProgress(userId, params.id);
+      window.location.reload();
+    } catch (err: any) {
+      setSelfResetError(err.message);
+      setSelfResetting(false);
+    }
+  };
+
+  const handleAcknowledge = async (contentFileId: string) => {
+    setAcknowledging(contentFileId);
+    try {
+      await api.content.acknowledge(contentFileId);
+      setAcknowledgedFileIds((cur) => new Set(cur).add(contentFileId));
+    } finally {
+      setAcknowledging(null);
+    }
+  };
+
+  const handleMarkChapterComplete = async () => {
+    if (!userId || !selectedChapterId) return;
+    setMarkingComplete(true);
+    setChapterCompleteError(null);
+    try {
+      await api.content.markChapterComplete(selectedChapterId, userId, params.id);
+      const progress = await api.content.getChapterProgress(userId, params.id);
+      setCompletedChapterIds(progress);
+      const idx = chapters.findIndex((c) => c.chapterId === selectedChapterId);
+      const next = chapters[idx + 1];
+      if (next) setSelectedChapterId(next.chapterId);
+    } catch (err: any) {
+      // Real gate now (see content.service.ts's markChapterComplete) — every
+      // Lesson in this Chapter needs its own LessonProgress row first, per
+      // that Lesson's own completionRule (Workflow 11), not just this one
+      // Chapter-level button.
+      setChapterCompleteError(err.message);
+    } finally {
+      setMarkingComplete(false);
+    }
+  };
+
+  // completionRule "manual" / "submit_required" (Workflow 11) — the
+  // learner's own explicit action is enough to satisfy either rule; see
+  // content.service.ts's updateLessonProgress for why both are
+  // self-attested here rather than needing a real grading/review step.
+  const handleMarkLessonComplete = async () => {
+    if (!userId || !selectedLessonId) return;
+    setMarkingLessonComplete(true);
+    try {
+      await api.content.updateLessonProgress(selectedLessonId, userId, params.id);
+      const progress = await api.content.getLessonProgress(userId, params.id);
+      setCompletedLessonIds(progress);
+      const idx = lessonsInChapter.findIndex((l) => l.lessonId === selectedLessonId);
+      const next = lessonsInChapter[idx + 1];
+      if (next) setSelectedLessonId(next.lessonId);
+    } finally {
+      setMarkingLessonComplete(false);
+    }
+  };
+
+  // completionRule "watch_percent" — fires once per crossing of the
+  // threshold (the `firedRef` guard on the caller side keeps a fast
+  // <video> timeupdate loop from POSTing repeatedly once already complete).
+  const handleVideoWatchProgress = async (percent: number) => {
+    if (!userId || !selectedLessonId) return;
+    const res = await api.content.updateLessonProgress(selectedLessonId, userId, params.id, percent);
+    if (res.completed) {
+      setCompletedLessonIds((ids) => (ids.includes(selectedLessonId) ? ids : [...ids, selectedLessonId]));
+    }
+  };
+
+  // The main video area shows the SELECTED CHAPTER's first real
+  // uploaded/linked Video file — an external link is used directly; an
+  // uploaded file needs a real authenticated blob fetch first (same
+  // pattern as openCertificate below), since a plain <video src> can't
+  // attach the Bearer token the backend's global guard requires.
+  const primaryVideo = chapterFiles.find((f) => f.contentType === "Video");
+  const otherFiles = chapterFiles.filter((f) => f !== primaryVideo);
+
+  // Guards the watch_percent POST to firing once per Lesson, not on every
+  // <video> timeupdate tick (several per second) once the threshold's
+  // already been crossed.
+  const watchCompleteFiredRef = useRef<string | null>(null);
+  useEffect(() => {
+    watchCompleteFiredRef.current = null;
+  }, [selectedLessonId]);
+
+  const handleVideoTimeUpdate = (e: React.SyntheticEvent<HTMLVideoElement>) => {
+    if (!selectedLesson || selectedLesson.completionRule !== "watch_percent") return;
+    if (!selectedLessonId || completedLessonIds.includes(selectedLessonId)) return;
+    if (watchCompleteFiredRef.current === selectedLessonId) return;
+    const video = e.currentTarget;
+    if (!video.duration) return;
+    const percent = (video.currentTime / video.duration) * 100;
+    const threshold = selectedLesson.completionThreshold ?? 90;
+    if (percent >= threshold) {
+      watchCompleteFiredRef.current = selectedLessonId;
+      handleVideoWatchProgress(percent);
+    }
+  };
+
+  // Workflow 25 (การติดตามวิดีโอ) — ตำแหน่งล่าสุด/เวลาที่ดูจริงสะสม แยกจาก
+  // handleVideoTimeUpdate ข้างบน (ซึ่งมีหน้าที่แค่เช็ค completion threshold
+  // ครั้งเดียว) ตัวนี้รายงานเป็นช่วงๆ ทุก ~5 วินาทีระหว่างเล่น + ตอนหยุด/ปิด
+  // เพื่อให้ resume ตำแหน่งเดิมได้จริงเวลากลับมาเปิดซ้ำ
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const lastPositionRef = useRef(0);
+  const accumulatedWatchedRef = useRef(0);
+  const lastBeaconAtRef = useRef(0);
+  const [watchProgress, setWatchProgress] = useState<VideoWatchProgress | null>(null);
+  const resumedLessonRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    // Lesson เปลี่ยน — รีเซ็ต tracker ในตัว แล้วโหลดความคืบหน้าเดิม (ถ้ามี)
+    // สำหรับ resume ตำแหน่งล่าสุดตอน metadata โหลดเสร็จ (onLoadedMetadata)
+    lastPositionRef.current = 0;
+    accumulatedWatchedRef.current = 0;
+    lastBeaconAtRef.current = 0;
+    resumedLessonRef.current = null;
+    setWatchProgress(null);
+    if (!userId || !selectedLessonId) return;
+    const video = videoElRef.current;
+    api.content.getWatchProgress(selectedLessonId, userId, params.id).then(setWatchProgress);
+
+    // ออกจาก Lesson นี้ (สลับบท/ออกจากหน้า) — flush ตำแหน่งล่าสุดที่ค้างอยู่
+    // ก่อนสลับ (best-effort, ครอบคลุมการนำทางปกติภายในแอป ไม่ครอบคลุม
+    // ปิดแท็บ/รีเฟรชตรงๆ ซึ่งต้องใช้ navigator.sendBeacon ที่แนบ auth
+    // header ไม่ได้ในสถาปัตยกรรมนี้)
+    return () => {
+      if (video && accumulatedWatchedRef.current > 0) {
+        flushWatchProgress(video.currentTime, video.duration || undefined);
+      }
+      // สลับ Lesson ระหว่างเอกสารเปิดค้างอยู่ — flush เวลาอ่านที่สะสมไว้แล้ว
+      // ปิด viewer (Workflow 26 ใช้ contentFileId/lessonId ของ Lesson เดิม
+      // เท่านั้น ค้างไว้ต่อจะบันทึกผิด Lesson)
+      if (docViewerFileRef.current) {
+        flushReadProgress();
+        docViewerFileRef.current = null;
+        setDocViewerFile(null);
+        setDocSecondsRemaining(null);
+        setDocViewerBlob(null);
+        setDocViewerUrl((url) => {
+          if (url) URL.revokeObjectURL(url);
+          return null;
+        });
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedLessonId, userId, params.id]);
+
+  const flushWatchProgress = (position: number, duration?: number) => {
+    if (!userId || !selectedLessonId || !primaryVideo) return;
+    const delta = accumulatedWatchedRef.current;
+    accumulatedWatchedRef.current = 0;
+    lastBeaconAtRef.current = Date.now();
+    if (delta <= 0 && position === lastPositionRef.current) return;
+    api.content
+      .recordWatchProgress(selectedLessonId, userId, params.id, position, delta, duration)
+      .then(setWatchProgress)
+      .catch(() => {});
+  };
+
+  // Workflow 26 (การอ่านเอกสาร) "บันทึก Progress การอ่าน" — periodic beacon,
+  // same shape as flushWatchProgress above. deltaSeconds is capped at 30s by
+  // the backend (see ContentService.recordReadProgress) so a throttled
+  // background tab waking up can't inflate readSeconds in one report.
+  const flushReadProgress = () => {
+    const file = docViewerFileRef.current;
+    const delta = docAccumulatedRef.current;
+    docAccumulatedRef.current = 0;
+    docLastBeaconAtRef.current = Date.now();
+    if (!file || !userId || !selectedLessonId || delta <= 0) return;
+    api.content.recordReadProgress(file.contentFileId, userId, selectedLessonId, params.id, delta).catch(() => {});
+  };
+
+  const closeDocViewer = () => {
+    flushReadProgress();
+    docViewerFileRef.current = null;
+    setDocViewerFile(null);
+    setDocSecondsRemaining(null);
+    setDocViewerBlob(null);
+    setDocViewerMarkdownHtml(null);
+    setDocViewerUrl((url) => {
+      if (url) URL.revokeObjectURL(url);
+      return null;
+    });
+  };
+
+  // สะสมเวลาที่แท็บอยู่ในโฟกัสจริงทุกวินาทีระหว่างเปิด viewer ค้างไว้ (ไม่นับ
+  // ตอนสลับแท็บ/ย่อหน้าต่างไปทำอย่างอื่น เหมือน readSeconds ของ
+  // VideoWatchProgress) ส่งขึ้น server ทุก ~5 วินาที
+  useEffect(() => {
+    if (!docViewerFile) return;
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible" && document.hasFocus()) {
+        docAccumulatedRef.current += 1;
+        // Same focus-only gate as the read-progress accumulator above — the
+        // countdown shouldn't keep draining while the learner has tabbed away.
+        setDocSecondsRemaining((s) => (s === null ? null : Math.max(0, s - 1)));
+      }
+      if (Date.now() - docLastBeaconAtRef.current >= 5000) {
+        flushReadProgress();
+      }
+    }, 1000);
+    return () => {
+      clearInterval(id);
+      flushReadProgress();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docViewerFile]);
+
+  // Renders a Word doc client-side into docxContainerRef once the modal
+  // (and thus the container div) has actually mounted — docViewerBlob is
+  // only ever set together with docViewerFile, so by the time this effect
+  // runs post-commit, the ref is populated. Clears any previous render
+  // first so switching between two Word docs back-to-back doesn't stack
+  // output from both.
+  useEffect(() => {
+    if (!docViewerBlob || !docxContainerRef.current) return;
+    docxContainerRef.current.innerHTML = "";
+    renderDocxAsync(docViewerBlob, docxContainerRef.current).catch(() => {
+      setFileError("ไม่สามารถแสดงเอกสาร Word นี้ในหน้าเว็บได้ กรุณากดดาวน์โหลดแทน");
+    });
+  }, [docViewerBlob]);
+
+  const handleVideoProgressTick = (e: React.SyntheticEvent<HTMLVideoElement>) => {
+    const video = e.currentTarget;
+    const step = video.currentTime - lastPositionRef.current;
+    // ก้าวหน้าเล็กน้อยแบบต่อเนื่อง = กำลังเล่นจริง (ไม่ใช่ seek กระโดดข้าม) —
+    // seek ไปข้างหน้า/ถอยหลังไม่นับเป็นเวลาที่ดูจริง
+    if (step > 0 && step < 2) accumulatedWatchedRef.current += step;
+    lastPositionRef.current = video.currentTime;
+    if (Date.now() - lastBeaconAtRef.current >= 5000) {
+      flushWatchProgress(video.currentTime, video.duration || undefined);
+    }
+  };
+
+  const handleVideoLoadedMetadata = (e: React.SyntheticEvent<HTMLVideoElement>) => {
+    const video = e.currentTarget;
+    if (
+      watchProgress &&
+      watchProgress.status !== "completed" &&
+      watchProgress.lastPositionSeconds > 0 &&
+      resumedLessonRef.current !== selectedLessonId
+    ) {
+      video.currentTime = watchProgress.lastPositionSeconds;
+      lastPositionRef.current = watchProgress.lastPositionSeconds;
+      resumedLessonRef.current = selectedLessonId;
+    }
+  };
+
+  const handleVideoPauseOrEnd = (e: React.SyntheticEvent<HTMLVideoElement>) => {
+    const video = e.currentTarget;
+    flushWatchProgress(video.currentTime, video.duration || undefined);
+  };
+
+  useEffect(() => {
+    if (!primaryVideo) return;
+    if (primaryVideo.externalLink) {
+      setVideoUrl(primaryVideo.externalLink);
+      return;
+    }
+    let revoke: string | null = null;
+    api.content.download(primaryVideo.contentFileId).then((blob) => {
+      const url = URL.createObjectURL(blob);
+      revoke = url;
+      setVideoUrl(url);
+    });
+    return () => {
+      if (revoke) URL.revokeObjectURL(revoke);
+    };
+  }, [primaryVideo]);
+
+  const openContentFile = async (file: ContentFile) => {
+    if (file.externalLink) {
+      window.open(file.externalLink, "_blank");
+      return;
+    }
+    setFileError(null);
+    setOpeningFileId(file.contentFileId);
+    try {
+      const blob = await api.content.download(file.contentFileId);
+      const blobUrl = URL.createObjectURL(blob);
+      // Workflow 26 (การอ่านเอกสาร) — Document/Slide เปิดใน embedded viewer
+      // แทน window.open เพื่อให้ track เวลาเปิด/เวลาอ่านได้จริง (ดูคอมเมนต์ที่
+      // docViewerFileRef ด้านบน) ไฟล์ประเภทอื่น (เช่น Lab) ยังเปิดแท็บใหม่
+      // เหมือนเดิมเพราะไม่มี read-tracking ผูกอยู่
+      if (file.contentType === "Document" || file.contentType === "Slide") {
+        docViewerFileRef.current = file;
+        docAccumulatedRef.current = 0;
+        docLastBeaconAtRef.current = Date.now();
+        setDocViewerFile(file);
+        setDocViewerUrl(blobUrl);
+        setDocViewerBlob(file.mimeType && WORD_MIME_TYPES.includes(file.mimeType) ? blob : null);
+        setDocViewerMarkdownHtml(
+          file.mimeType && MARKDOWN_MIME_TYPES.includes(file.mimeType) ? await marked.parse(await blob.text()) : null
+        );
+        setDocSecondsRemaining(
+          file.characterCount ? Math.ceil((file.characterCount / READING_CHARS_PER_MINUTE) * 60) : null
+        );
+        if (userId && selectedLessonId) {
+          api.content.recordDocumentOpen(file.contentFileId, userId, selectedLessonId, params.id).catch(() => {});
+        }
+      } else {
+        window.open(blobUrl, "_blank");
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+      }
+    } catch (err: any) {
+      setFileError(err.message);
+    } finally {
+      setOpeningFileId(null);
+    }
+  };
+
+  // Real countdown, not decorative — reaching 0 auto-submits whatever's
+  // answered so far, same as a proctored exam timing out.
+  useEffect(() => {
+    if (secondsLeft === null || result) return;
+    if (secondsLeft <= 0) {
+      submitQuiz();
+      return;
+    }
+    const t = setTimeout(() => setSecondsLeft((s) => (s === null ? null : s - 1)), 1000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [secondsLeft, result]);
+
+  // Armed only while the quiz is actually open and being answered (not
+  // during the result view). visibilitychange alone (not also window
+  // "blur") — switching tabs fires BOTH events in most browsers, since the
+  // previously-active tab's window loses focus too, so listening to both
+  // double-counted every real switch. visibilitychange is the correct,
+  // standard signal for "the user went somewhere else" (tab switch,
+  // minimize, switch app) on its own.
+  useEffect(() => {
+    if (!quizModalOpen || result) return;
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") setTabSwitchCount((n) => n + 1);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [quizModalOpen, result]);
+
+  const nextUnlockedCourse = allCourses.find((c) => c.prerequisiteCourseId === params.id);
+
+  const submitQuiz = async () => {
+    // Previously a silent no-op whenever `enrollment` was missing (e.g. this
+    // user was never actually enrolled in this course) — clicking "ส่งคำตอบ"
+    // did visibly nothing at all, with no error and nothing in the console,
+    // which is indistinguishable from the button being broken.
+    if (!course || !quiz) return;
+    if (!enrollment) {
+      setSubmitError("ไม่พบการลงทะเบียนเรียนรายวิชานี้ของคุณ — กรุณาลงทะเบียนรายวิชานี้ก่อนทำแบบทดสอบ");
+      return;
+    }
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      // getForLearner may have shuffled both question order (questionOrder)
+      // and, per question, choice order (choiceOrder) for display —
+      // answers must be translated back through BOTH before submit() (which
+      // scores against the quiz's stored, unshuffled order): first the
+      // selected choice's displayed position back to its original choice
+      // index, then that value placed at the question's original index.
+      // questionOrder holds indices into the FULL stored question pool (up
+      // to 59 for a 60-question, 3-set course) — sizing this array to just
+      // answers.length (the PRESENTED count, e.g. 20) would leave sparse
+      // holes past index 19 whenever a non-first set gets picked, which
+      // JSON.stringify turns into `null` and fails the backend's
+      // "each value in answers must be an integer" validation.
+      const orderedAnswers = new Array(Math.max(0, ...quiz.questionOrder) + 1).fill(-1);
+      quiz.questionOrder.forEach((originalQuestionIndex, displayIndex) => {
+        const selectedDisplayChoice = answers[displayIndex];
+        if (selectedDisplayChoice === -1) return;
+        const originalChoiceIndex = quiz.questions[displayIndex].choiceOrder[selectedDisplayChoice];
+        orderedAnswers[originalQuestionIndex] = originalChoiceIndex;
+      });
+
+      const res = await api.quiz.submit(params.id, {
+        userId: userId!,
+        userDisplayName: session?.user?.name ?? "",
+        courseTitle: course.title,
+        enrollmentId: enrollment.enrollmentId,
+        answers: orderedAnswers,
+        presentedIndices: quiz.questionOrder,
+        tabSwitchCount,
+      });
+      setResult(res);
+      setSecondsLeft(null);
+      scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+      quizModalRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+
+      // completionRule "quiz_score" (Workflow 11) — this course's quiz may
+      // be tagged (Quiz.lessonId) against one or more Lessons; re-check all
+      // of them now that a fresh QuizAttempt exists. Harmless no-op for any
+      // Lesson not actually linked to this quiz (checkQuizScoreSatisfied
+      // just returns false, not an error).
+      const quizScoreLessons = allLessons.filter((l) => l.completionRule === "quiz_score");
+      if (quizScoreLessons.length > 0 && userId) {
+        await Promise.all(quizScoreLessons.map((l) => api.content.updateLessonProgress(l.lessonId, userId, params.id)));
+        const progress = await api.content.getLessonProgress(userId, params.id);
+        setCompletedLessonIds(progress);
+      }
+
+      // Refresh attemptsUsed so the "ใช้สิทธิ์ทำแบบทดสอบครบแล้ว" message
+      // (below) shows up as soon as this submission was actually the last
+      // one allowed — without this, quiz.attemptsUsed stays stale at its
+      // pre-submission value.
+      if (userId) {
+        setQuiz((prev) => (prev ? { ...prev, attemptsUsed: (prev.attemptsUsed ?? 0) + 1 } : prev));
+      }
+    } catch (err: any) {
+      setSubmitError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Opens the quiz popup and — only now, with the timer actually visible on
+  // screen — arms the countdown. Also used for "ทำแบบทดสอบอีกครั้ง" (retake):
+  // re-calling start() gets a freshly shuffled question/choice order and
+  // resumes/creates the right draft server-side, same as the very first open.
+  const handleOpenQuiz = async () => {
+    if (!userId) return;
+    setSubmitError(null);
+    setResult(null);
+    const q = await api.quiz.start(params.id, userId);
+    if (!q) return;
+    setQuiz(q);
+    setAnswers(q.answers);
+    setSecondsLeft(q.timeLimitMinutes ? q.timeLimitMinutes * 60 : null);
+    setTabSwitchCount(0);
+    setQuizModalOpen(true);
+  };
+
+  const handleAnswerSelect = (displayIndex: number, choiceIndex: number) => {
+    setAnswers((prev) => {
+      const next = [...prev];
+      next[displayIndex] = choiceIndex;
+      return next;
+    });
+    if (userId) api.quiz.saveDraftAnswer(params.id, userId, displayIndex, choiceIndex).catch(() => {});
+  };
+
+  const closeQuizModal = () => {
+    // Closing mid-attempt (no result yet) = "I'm abandoning this attempt" —
+    // discards the in-progress draft server-side so the next open draws a
+    // fresh shuffle instead of resuming the same frozen question order.
+    // Closing AFTER seeing a result is a no-op on the backend (submit()
+    // already deleted that draft), so no need to gate this call on it, but
+    // skipping it there avoids a pointless request.
+    if (!result && userId) api.quiz.abandon(params.id, userId).catch(() => {});
+    setQuizModalOpen(false);
+    setSecondsLeft(null);
+  };
+
+  // Same fix as certificates/page.tsx: every API route requires a Bearer
+  // token (backend's global KeycloakGuard), which a plain <a href
+  // target="_blank"> can't attach — that's what made this 401. Fetching the
+  // PDF as an authenticated blob and opening THAT url keeps auth intact.
+  const openCertificate = async (certificateId: string) => {
+    setCertError(null);
+    setOpeningCert(true);
+    try {
+      const blob = await api.certificates.downloadPdf(certificateId);
+      const blobUrl = URL.createObjectURL(blob);
+      window.open(blobUrl, "_blank");
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    } catch (err: any) {
+      setCertError(err.message);
+    } finally {
+      setOpeningCert(false);
+    }
+  };
+
+  if (loadError) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-3 p-10 text-center" style={{ height: "100%" }}>
+        <AlertTriangle size={28} className="text-red-500" />
+        <div className="text-[13px] font-semibold text-ink">{loadError}</div>
+        <button
+          onClick={() => window.location.reload()}
+          className="rounded-lg px-4 py-2 bg-teal text-white text-[12.5px] font-semibold"
+        >
+          ลองใหม่อีกครั้ง
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex overflow-x-auto" style={{ height: "100%" }}>
+      <div ref={scrollRef} className="flex-1 min-w-[480px] p-8 overflow-y-auto">
+        <div className="text-[11px] text-amber font-bold">{course?.code ?? params.id}</div>
+
+        {resetGate && (
+          <LoopBanner tone={resetGate.canSelfReset ? "amber" : "red"} icon={RefreshCw}>
+            <span className="flex flex-1 min-w-0 items-center justify-between gap-3 flex-wrap font-normal">
+              <span>
+                {resetGate.canSelfReset
+                  ? `รีเซ็ตบทเรียนรายวิชานี้ได้เอง (เหลือ ${resetGate.limit - resetGate.selfResetsUsed} จาก ${resetGate.limit} ครั้ง)`
+                  : `ใช้สิทธิ์รีเซ็ตด้วยตัวเองครบ ${resetGate.limit} ครั้งแล้ว — กรุณาให้หัวหน้างานเป็นผู้รีเซ็ตให้ในครั้งถัดไป`}
+              </span>
+              <button
+                onClick={handleSelfReset}
+                disabled={!resetGate.canSelfReset || selfResetting}
+                className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-red text-white text-[12px] font-semibold disabled:opacity-40 disabled:bg-gray-300 shrink-0"
+              >
+                <RefreshCw size={13} /> {selfResetting ? "กำลังรีเซ็ต..." : "รีเซ็ตบทเรียนของฉัน"}
+              </button>
+            </span>
+          </LoopBanner>
+        )}
+        {selfResetError && <div className="text-[12px] text-red mb-4">รีเซ็ตไม่สำเร็จ: {selfResetError}</div>}
+
+        {chapters.length > 0 && selectedChapterId && (
+          <div className="mb-3">
+            <div className="flex items-center justify-between mb-2">
+              <div className="text-[14px] font-semibold text-ink">{selectedChapterObj?.title}</div>
+              {completedChapterIds.includes(selectedChapterId) ? (
+                <span className="flex items-center gap-1 text-[12px] font-semibold text-teal">
+                  <CheckCircle2 size={14} /> เรียนจบบทนี้แล้ว
+                </span>
+              ) : (
+                <button
+                  onClick={handleMarkChapterComplete}
+                  disabled={markingComplete || !allLessonsInChapterComplete}
+                  title={!allLessonsInChapterComplete ? "ต้องเรียนให้ครบทุก Lesson ในบทนี้ก่อน" : undefined}
+                  className="rounded-lg px-3 py-1.5 bg-teal text-white text-[12px] font-bold disabled:opacity-50"
+                >
+                  {markingComplete ? "กำลังบันทึก..." : "ทำเครื่องหมายว่าเรียนจบบทนี้"}
+                </button>
+              )}
+            </div>
+            {/* Lesson-level heading — the block above is the CHAPTER title and
+                never changes as you click between Lessons within it, which on
+                its own reads as "clicking a Lesson did nothing" even though
+                chapterFiles below IS correctly re-filtered per selectedLessonId.
+                This makes the actual selection visible. Meta badges (position/
+                duration) are new, purely derived from data already on screen
+                (lessonsInChapter/selectedLesson.durationMinutes) — no new fetch. */}
+            {selectedLesson && (
+              <div className="flex items-center gap-2 mb-2 flex-wrap">
+                <span className="text-[13.5px] font-bold text-ink">{selectedLesson.title}</span>
+                {currentLessonIndex >= 0 && (
+                  <span className="flex items-center gap-1 text-[10.5px] font-semibold text-muted bg-gray-100 rounded-full px-2 py-0.5">
+                    <TrendingUp size={11} /> บทเรียนที่ {currentLessonIndex + 1} จาก {lessonsInChapter.length}
+                  </span>
+                )}
+                {selectedLesson.durationMinutes ? (
+                  <span className="flex items-center gap-1 text-[10.5px] font-semibold text-muted bg-gray-100 rounded-full px-2 py-0.5">
+                    <Clock size={11} /> {selectedLesson.durationMinutes} นาที
+                  </span>
+                ) : null}
+                {completedLessonIds.includes(selectedLesson.lessonId) && (
+                  <span className="flex items-center gap-1 text-[10.5px] font-semibold text-teal bg-tealbg rounded-full px-2 py-0.5">
+                    <CheckCircle2 size={11} /> เรียนจบแล้ว
+                  </span>
+                )}
+              </div>
+            )}
+            {chapterCompleteError && <div className="text-[11.5px] text-red mb-2">{chapterCompleteError}</div>}
+
+            {/* Per-Lesson completion action — driven by that Lesson's own
+                completionRule (Workflow 11), not just the Chapter button above. */}
+            {selectedLesson && !completedLessonIds.includes(selectedLesson.lessonId) && (
+              <div className="rounded-xl border border-dashed border-gray-300 px-3 py-2.5 mb-3 flex items-center justify-between gap-3">
+                {selectedLesson.completionRule === "manual" && (
+                  <>
+                    <span className="text-[11.5px] text-muted">Lesson นี้ต้องกดยืนยันด้วยตัวเองว่าเรียนจบแล้ว</span>
+                    <button
+                      onClick={handleMarkLessonComplete}
+                      disabled={markingLessonComplete}
+                      className="rounded-lg px-3 py-1.5 bg-ink text-white text-[11.5px] font-bold disabled:opacity-50 shrink-0"
+                    >
+                      {markingLessonComplete ? "กำลังบันทึก..." : "ทำเครื่องหมายว่าเรียนจบ Lesson นี้"}
+                    </button>
+                  </>
+                )}
+                {selectedLesson.completionRule === "submit_required" && (
+                  <>
+                    <span className="text-[11.5px] text-muted">Lesson นี้ต้องส่งงาน/แลปก่อนจึงจะถือว่าเรียนจบ</span>
+                    <button
+                      onClick={handleMarkLessonComplete}
+                      disabled={markingLessonComplete}
+                      className="rounded-lg px-3 py-1.5 bg-ink text-white text-[11.5px] font-bold disabled:opacity-50 shrink-0"
+                    >
+                      {markingLessonComplete ? "กำลังบันทึก..." : "ยืนยันว่าส่งงานแล้ว"}
+                    </button>
+                  </>
+                )}
+                {selectedLesson.completionRule === "watch_percent" && (
+                  <span className="text-[11.5px] text-muted">
+                    ต้องดูวิดีโอให้ครบอย่างน้อย {selectedLesson.completionThreshold ?? 90}% ระบบจะทำเครื่องหมายให้อัตโนมัติ
+                  </span>
+                )}
+                {selectedLesson.completionRule === "quiz_score" && (
+                  <span className="text-[11.5px] text-muted">
+                    Lesson นี้จะถือว่าเรียนจบอัตโนมัติเมื่อทำแบบทดสอบท้ายรายวิชาผ่านตามเกณฑ์ที่กำหนด
+                  </span>
+                )}
+                {/* Onsite Training Sessions (ONSITE_TRAINING_SESSION_DESIGN.md
+                    §5.4) — no self-attest button here at all, unlike manual/
+                    submit_required above: completion is entirely in the
+                    admin's hands (mark attended after the real session date),
+                    not something the learner can click their way past. */}
+                {selectedLesson.completionRule === "session_attendance" && (
+                  <span className="text-[11.5px] text-muted">
+                    Lesson นี้ต้องเข้าร่วมรอบอบรมจริงและถูก Admin เช็คชื่อว่าเข้าร่วมแล้ว ระบบจะทำเครื่องหมายว่าเรียนจบให้อัตโนมัติหลังเช็คชื่อ
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Onsite Training Sessions (ONSITE_TRAINING_SESSION_DESIGN.md §7.2)
+            — takes priority over the normal video/placeholder area below:
+            a Workshop lesson gated on real session attendance has nothing
+            to "watch", it has rounds to book. */}
+        {selectedLesson && selectedLesson.type === "Workshop" && selectedLesson.completionRule === "session_attendance" ? (
+          <TrainingSessionPicker lessonId={selectedLesson.lessonId} />
+        ) : primaryVideo && videoUrl ? (
+          <div className="rounded-2xl overflow-hidden mb-4 shadow-sm" style={{ background: "#0B1220" }}>
+            <video
+              ref={videoElRef}
+              controls
+              src={videoUrl}
+              onTimeUpdate={(e) => {
+                handleVideoTimeUpdate(e);
+                handleVideoProgressTick(e);
+              }}
+              onLoadedMetadata={handleVideoLoadedMetadata}
+              onPause={handleVideoPauseOrEnd}
+              onEnded={handleVideoPauseOrEnd}
+              style={{ width: "100%", height: 320, background: "#000" }}
+            />
+            {/* Light custom toolbar — skip ±10s / playback speed. Acts only on
+                the <video> element directly (currentTime/playbackRate); the
+                real watch-percent tracking above (onTimeUpdate handlers) reads
+                the same element so nothing here bypasses it. */}
+            <div className="px-4 py-2 flex items-center gap-3 border-t border-white/10 flex-wrap">
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => seekBy(-10)}
+                  title="ถอยหลัง 10 วินาที"
+                  className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-white/80 hover:bg-white/10"
+                >
+                  <SkipBack size={13} /> 10 วิ
+                </button>
+                <button
+                  onClick={() => seekBy(10)}
+                  title="ข้ามไปข้างหน้า 10 วินาที"
+                  className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-white/80 hover:bg-white/10"
+                >
+                  10 วิ <SkipForward size={13} />
+                </button>
+              </div>
+              <div className="flex items-center gap-1 border-l border-white/10 pl-3">
+                {[0.75, 1, 1.25, 1.5, 2].map((rate) => (
+                  <button
+                    key={rate}
+                    onClick={() => changeSpeed(rate)}
+                    className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                      playbackRate === rate ? "bg-teal text-white" : "text-white/70 hover:bg-white/10"
+                    }`}
+                  >
+                    {rate}x
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="px-4 py-2.5 border-t border-white/10">
+              <div className="flex items-center justify-between gap-3 mb-1.5">
+                <span className="text-[12px] text-white/90 font-semibold truncate">{primaryVideo.title}</span>
+                {watchProgress && (
+                  <span
+                    className={`flex items-center gap-1 text-[11px] font-semibold shrink-0 ${
+                      watchProgress.status === "completed" ? "text-teal" : "text-white/60"
+                    }`}
+                  >
+                    {watchProgress.status === "completed" ? (
+                      <>
+                        <CheckCircle2 size={12} /> ดูจบแล้ว
+                      </>
+                    ) : (
+                      `ดูแล้ว ${Math.round(watchProgress.watchPercent)}%`
+                    )}
+                  </span>
+                )}
+              </div>
+              {/* Slim progress bar — same watchProgress.watchPercent the plain-text
+                  version above used to show alone, just with a visual bar added. */}
+              <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-teal transition-all duration-300"
+                  style={{ width: `${Math.max(0, Math.min(100, watchProgress?.watchPercent ?? 0))}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        ) : selectedLesson && selectedLesson.type !== "Workshop" && selectedLesson.type !== "Quiz" ? (
+          // Workshop/Quiz lessons are never expected to have a lecture video
+          // (Workshop is a written exercise, Quiz is a checkpoint that pulls
+          // from the question bank) — showing "ยังไม่มีวิดีโอ..." there reads
+          // as a missing-content bug rather than the intentional absence it
+          // is, so this placeholder only renders for lesson types that
+          // genuinely might get a video later.
+          <div className="rounded-2xl flex flex-col items-center justify-center gap-2 mb-4" style={{ background: "#0B1220", height: 320 }}>
+            <div className="rounded-full flex items-center justify-center bg-white/10" style={{ width: 56, height: 56 }}>
+              <Play size={22} color="#fff" fill="#fff" />
+            </div>
+            <span className="text-[11.5px] text-white/60">ยังไม่มีวิดีโอบทเรียนอัปโหลดสำหรับบทนี้</span>
+          </div>
+        ) : null}
+
+        {/* Tab bar — replaces the previously always-visible, always-empty-
+            looking-if-no-docs "เอกสารประกอบการเรียน" card with three panels:
+            overview (objective/description, drawn from real Chapter.objective
+            / ContentFile.description — nothing invented if neither is set),
+            the original document list (moved here verbatim, same acknowledge
+            flow), and a localStorage-only personal notes pad. */}
+        {selectedLesson && (
+          <div className="rounded-2xl border border-gray-200 mb-4 overflow-hidden">
+            <div className="flex border-b border-gray-100">
+              {(
+                [
+                  { key: "overview", label: "ภาพรวม", icon: BookOpen },
+                  { key: "docs", label: `เอกสารประกอบ${otherFiles.length > 0 ? ` (${otherFiles.length})` : ""}`, icon: FileText },
+                  { key: "notes", label: "โน้ตของฉัน", icon: NotebookPen },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.key}
+                  onClick={() => setActiveTab(tab.key)}
+                  className={`flex items-center gap-1.5 px-4 py-2.5 text-[12.5px] font-semibold border-b-2 -mb-px ${
+                    activeTab === tab.key
+                      ? "border-teal text-teal"
+                      : "border-transparent text-muted hover:text-ink"
+                  }`}
+                >
+                  <tab.icon size={14} /> {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="p-5">
+              {activeTab === "overview" && (
+                <div className="flex flex-col gap-4">
+                  {selectedChapterObj?.objective && (
+                    <div className="rounded-xl bg-tealbg px-4 py-3">
+                      <div className="flex items-center gap-1.5 text-[12px] font-bold text-teal mb-1.5">
+                        <Target size={14} /> วัตถุประสงค์ของบทนี้
+                      </div>
+                      <p className="text-[12.5px] text-ink leading-relaxed">{selectedChapterObj.objective}</p>
+                    </div>
+                  )}
+                  {primaryVideo?.description && (
+                    <div>
+                      <div className="flex items-center gap-1.5 text-[12px] font-bold text-ink mb-2">
+                        <Sparkles size={14} className="text-amber" /> สิ่งสำคัญในบทนี้
+                      </div>
+                      <ul className="flex flex-col gap-1.5">
+                        {primaryVideo.description
+                          .split("\n")
+                          .map((line) => line.trim())
+                          .filter(Boolean)
+                          .map((line, i) => (
+                            <li key={i} className="flex items-start gap-2 text-[12.5px] text-ink">
+                              <CheckCircle2 size={13} className="text-teal shrink-0 mt-0.5" />
+                              <span>{line}</span>
+                            </li>
+                          ))}
+                      </ul>
+                    </div>
+                  )}
+                  {!selectedChapterObj?.objective && !primaryVideo?.description && (
+                    <p className="text-[12.5px] text-muted">ยังไม่มีคำอธิบายเพิ่มเติมสำหรับบทเรียนนี้</p>
+                  )}
+                </div>
+              )}
+
+              {activeTab === "docs" && (
+                <div className="flex flex-col gap-2">
+                  {otherFiles.length === 0 ? (
+                    <p className="text-[12.5px] text-muted">ยังไม่มีเอกสารประกอบสำหรับบทเรียนนี้</p>
+                  ) : (
+                    otherFiles.map((f) => {
+                      const needsAck = f.requireReadAcknowledgment;
+                      const acked = acknowledgedFileIds.has(f.contentFileId);
+                      return (
+                        <div key={f.contentFileId} className="rounded-lg border border-gray-100 px-3 py-2">
+                          <button
+                            onClick={() => openContentFile(f)}
+                            disabled={openingFileId === f.contentFileId}
+                            className="flex items-center justify-between w-full text-left disabled:opacity-50"
+                          >
+                            <span className="flex flex-col min-w-0">
+                              <span className="flex items-center gap-2 text-[12.5px] text-ink">
+                                <FileText size={14} className="text-teal shrink-0" /> {f.title}
+                              </span>
+                              {f.description && (
+                                <span className="text-[11px] text-muted mt-0.5 ml-[22px] truncate">{f.description}</span>
+                              )}
+                            </span>
+                            <Download size={14} className="text-muted shrink-0" />
+                          </button>
+                          {needsAck && (
+                            <div className="mt-2 pt-2 border-t border-gray-50 flex items-center justify-between">
+                              <span className="text-[11px] text-muted">ต้องยืนยันว่าอ่านเอกสารนี้แล้ว</span>
+                              {acked ? (
+                                <span className="flex items-center gap-1 text-[11px] font-semibold text-teal">
+                                  <CheckCircle2 size={12} /> ยืนยันแล้ว
+                                </span>
+                              ) : (
+                                <button
+                                  onClick={() => handleAcknowledge(f.contentFileId)}
+                                  disabled={acknowledging === f.contentFileId}
+                                  className="rounded-lg px-2.5 py-1 bg-amber text-white text-[11px] font-semibold disabled:opacity-50"
+                                >
+                                  {acknowledging === f.contentFileId ? "กำลังบันทึก..." : "ยืนยันว่าอ่านแล้ว"}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                  {fileError && <div className="text-[11.5px] text-red mt-2">เปิดไฟล์ไม่สำเร็จ: {fileError}</div>}
+                </div>
+              )}
+
+              {activeTab === "notes" && (
+                <div className="flex flex-col gap-2">
+                  <textarea
+                    value={noteText}
+                    onChange={(e) => handleNoteChange(e.target.value)}
+                    placeholder="จดบันทึกส่วนตัวระหว่างเรียนบทนี้..."
+                    rows={6}
+                    className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-[12.5px] text-ink resize-y focus:outline-none focus:ring-2 focus:ring-teal/30 focus:border-teal"
+                  />
+                  <span className="text-[10.5px] text-muted">
+                    โน้ตนี้บันทึกไว้เฉพาะในเบราว์เซอร์นี้เท่านั้น (ไม่ซิงก์ข้ามอุปกรณ์)
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Knowledge Check — สั้นๆ ระหว่างเนื้อหา (ไม่ใช่ท้ายบท/ท้ายรายวิชาแบบ
+            Quiz/Exam ด้านล่าง) แสดงต่อจากเนื้อหาหลักของ Lesson ที่กำลังดูอยู่
+            เสมอเมื่อมีข้อมูลจริง (ไม่ผูกกับ allChaptersComplete/completion
+            เหมือนแบบทดสอบท้ายรายวิชา) — self-check ไม่มีคะแนน ไม่บังคับ */}
+        {selectedLessonId && <KnowledgeCheckPanel lessonId={selectedLessonId} />}
+
+        {/* บทเรียนก่อนหน้า / ถัดไป — ใช้กติกาล็อกเดียวกับ sidebar ทุกประการ
+            (isLessonLocked/isChapterLocked) ปุ่มจะไม่มีทางพาไปยังเนื้อหาที่
+            sidebar เองยังล็อกอยู่ */}
+        {selectedLesson && (
+          <div className="rounded-2xl border border-gray-200 px-4 py-3 mb-4 flex items-center justify-between gap-3">
+            <button
+              onClick={() => prevLessonInChapter && setSelectedLessonId(prevLessonInChapter.lessonId)}
+              disabled={!prevLessonInChapter}
+              className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-[12px] font-semibold text-ink disabled:opacity-30 disabled:cursor-not-allowed hover:bg-gray-50"
+            >
+              <ChevronLeft size={15} /> บทเรียนก่อนหน้า
+            </button>
+
+            {nextLessonInChapter ? (
+              <button
+                onClick={() => !nextLessonLocked && setSelectedLessonId(nextLessonInChapter.lessonId)}
+                disabled={nextLessonLocked}
+                title={nextLessonLocked ? "ต้องเรียน Lesson นี้ให้จบก่อน" : undefined}
+                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-[12px] font-bold disabled:opacity-40 disabled:cursor-not-allowed ${
+                  completedLessonIds.includes(selectedLesson.lessonId)
+                    ? "bg-teal text-white"
+                    : "bg-gray-100 text-ink hover:bg-gray-200"
+                }`}
+              >
+                บทเรียนถัดไป <ArrowRight size={14} />
+              </button>
+            ) : nextChapter ? (
+              <button
+                onClick={() => !nextChapterLocked && setSelectedChapterId(nextChapter.chapterId)}
+                disabled={nextChapterLocked}
+                title={nextChapterLocked ? "ต้องกดว่าเรียนจบบทนี้ก่อน" : undefined}
+                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-[12px] font-bold disabled:opacity-40 disabled:cursor-not-allowed ${
+                  completedChapterIds.includes(selectedChapterId!)
+                    ? "bg-teal text-white"
+                    : "bg-gray-100 text-ink hover:bg-gray-200"
+                }`}
+              >
+                ไปบทถัดไป: {nextChapter.title} <ArrowRight size={14} />
+              </button>
+            ) : isLastLessonOfChapter ? (
+              <span className="flex items-center gap-1.5 text-[12px] font-semibold text-muted">
+                <CheckCircle2 size={14} className="text-teal" /> นี่คือบทเรียนสุดท้ายของรายวิชานี้
+              </span>
+            ) : null}
+          </div>
+        )}
+
+        {/* งานปฏิบัติ (Lab/Assignment) — shown only on the Workshop lesson
+            (01-15) it's actually meant for, not repeated on every Lesson in
+            the course. PracticalAssessment has no per-Lesson link in the
+            data model (courseId only), so this is a title-based gate rather
+            than a real relational filter — matches what was asked for
+            without inventing a schema column no other course uses yet. */}
+        {selectedLesson?.title?.startsWith("01-15") && <PracticalAssessmentsPanel courseId={params.id} />}
+
+        {/* แบบทดสอบท้ายรายวิชา — แสดงเฉพาะหลังเรียนครบทุก Lesson ในคอร์สแล้ว
+            (allChaptersComplete: ทุก Chapter ถูกกดว่าเรียนจบ ซึ่งกดได้ก็ต่อ
+            เมื่อ Lesson ข้างในครบทุกอันแล้วเท่านั้น — ดู allLessonsInChapterComplete
+            ด้านบน) ตรงตามที่ขอ: "เรียนจบบทสุดท้ายแล้วให้แสดงหน้าแบบทดสอบ" — และ
+            เฉพาะบน Lesson ที่ type เป็น "Quiz" เท่านั้น (เช่น 01-16 Quiz) ไม่ใช่
+            ทุก Lesson ในคอร์ส: allChaptersComplete ค้างเป็น true ตลอดไม่ว่ากำลัง
+            ดู Lesson ไหนอยู่ ถ้าไม่เช็ค selectedLesson.type ด้วย บล็อกนี้จะโผล่ซ้ำ
+            บนทุกบทหลังเรียนจบ ไม่ใช่แค่บทแบบทดสอบบทเดียว */}
+        {allChaptersComplete && quiz && selectedLesson?.type === "Quiz" && (
+          <div className="rounded-2xl border border-gray-200 p-5 mt-4">
+            <div className="flex items-center gap-2 mb-1">
+              <ClipboardCheck size={16} className="text-teal" />
+              <span className="text-[13.5px] font-bold text-ink">แบบทดสอบท้ายรายวิชา</span>
+            </div>
+            <p className="text-[12px] text-muted mb-3">
+              เรียนครบทุกบทเรียนแล้ว — ทำแบบทดสอบเพื่อผ่านรายวิชานี้ (เกณฑ์ผ่าน {quiz.passScore}%)
+              {quiz.maxAttempts && (
+                <> · ทำได้ {quiz.maxAttempts} ครั้ง (ใช้ไปแล้ว {quiz.attemptsUsed ?? 0} ครั้ง)</>
+              )}
+            </p>
+            {result ? (
+              <div
+                className="rounded-xl p-4 flex items-center justify-between gap-3 flex-wrap"
+                style={{ background: result.passed ? "#E6F4F2" : "#FDECEA" }}
+              >
+                <span className="text-[13px] font-semibold" style={{ color: result.passed ? "#0F766E" : "#B3261E" }}>
+                  {result.passed ? "ผ่านแบบทดสอบแล้ว" : "ยังไม่ผ่านเกณฑ์"} — คะแนน {result.score}%
+                </span>
+                <div className="flex items-center gap-2">
+                  {result.passed && result.certificateId && (
+                    <button
+                      onClick={() => openCertificate(result.certificateId!)}
+                      disabled={openingCert}
+                      className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-teal text-white text-[12px] font-semibold disabled:opacity-50"
+                    >
+                      <Award size={13} /> {openingCert ? "กำลังเปิด..." : "ดูใบประกาศนียบัตร"}
+                    </button>
+                  )}
+                  {!result.passed && (!quiz.maxAttempts || (quiz.attemptsUsed ?? 0) < quiz.maxAttempts) && (
+                    <button
+                      onClick={handleOpenQuiz}
+                      className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-ink text-white text-[12px] font-semibold"
+                    >
+                      <RotateCcw size={13} /> ทำแบบทดสอบอีกครั้ง
+                    </button>
+                  )}
+                  <button onClick={() => setQuizModalOpen(true)} className="text-[12px] font-semibold text-teal underline">
+                    ดูรายละเอียด
+                  </button>
+                </div>
+              </div>
+            ) : quiz.maxAttempts && (quiz.attemptsUsed ?? 0) >= quiz.maxAttempts ? (
+              <div className="rounded-xl p-3 bg-redbg text-red text-[12.5px]">ใช้สิทธิ์ทำแบบทดสอบครบแล้ว — กรุณาติดต่อหัวหน้างานหรือแอดมิน</div>
+            ) : (
+              <button onClick={handleOpenQuiz} className="rounded-lg px-4 py-2.5 bg-teal text-white text-[13px] font-bold">
+                เริ่มทำแบบทดสอบ
+              </button>
+            )}
+            {certError && <div className="text-[11.5px] text-red mt-2">เปิดใบประกาศนียบัตรไม่สำเร็จ: {certError}</div>}
+          </div>
+        )}
+      </div>
+
+      {/* Course-content sidebar — moved to the right of the video/content
+          column (was on the left) to match the reference layout. Same
+          accordion content/behavior as before (see the "Section header"
+          comment inside), just relocated: border-r -> border-l since it's
+          now the trailing column. */}
+      {chapters.length > 0 && (
+        <div className="w-80 border-l border-gray-200 bg-white overflow-y-auto shrink-0">
+          {/* "กำหนดวันครบกำหนดของใบรับรอง" widget — only renders once we have
+              a real enrollment row to store the date on (self-service, see
+              EnrollmentsService.updateExamTargetDate). course?.title/code is
+              real data from this course (NDPP100's actual title from
+              Moodle), never a placeholder cert name. */}
+          {enrollment && (
+            <div className="m-3 rounded-xl border border-gray-200 bg-tealbg p-3.5">
+              <div className="flex items-center gap-2 mb-2">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-teal text-white">
+                  <Award size={14} />
+                </span>
+                <span className="text-[11.5px] font-bold text-ink truncate">
+                  {course?.code ? `${course.code} · ` : ""}
+                  {course?.title ?? "รายวิชานี้"}
+                </span>
+              </div>
+              <div className="text-[12.5px] font-bold text-ink mb-0.5">กำหนดวันครบกำหนดของใบรับรอง</div>
+              <div className="text-[11px] text-muted mb-2.5">คุณจะพร้อมสำหรับการสอบเมื่อไหร่</div>
+              <div className="relative">
+                <input
+                  type="date"
+                  value={enrollment.examTargetDate ?? ""}
+                  onChange={(e) => handleExamTargetDateChange(e.target.value)}
+                  disabled={examDateSaving}
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 pr-9 text-[12.5px] text-ink focus:outline-none focus:ring-2 focus:ring-teal/30 focus:border-teal disabled:opacity-60"
+                />
+                <Calendar size={15} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted" />
+              </div>
+              {examDateSaving && <div className="text-[10.5px] text-muted mt-1.5">กำลังบันทึก...</div>}
+              {examDateError && <div className="text-[10.5px] text-red mt-1.5">บันทึกไม่สำเร็จ: {examDateError}</div>}
+            </div>
+          )}
+
+          <div className="px-4 py-3 text-[12.5px] font-bold text-ink border-b border-gray-100">
+            บทเรียน ({chapters.length} บท)
+          </div>
+          <div className="flex flex-col">
+            {chapters.map((ch, i) => {
+              const locked = isChapterLocked(i);
+              const completed = completedChapterIds.includes(ch.chapterId);
+              // "Expanded" reuses selectedChapterId — clicking the header again
+              // collapses it. Nesting the Lesson list (and the "กำลังเรียน"
+              // status) inside this accordion, instead of a separate list in
+              // the main pane, is what was asked for: everything about a
+              // Chapter — including what's currently in progress inside it —
+              // lives in one place you click to expand, not split across a
+              // sidebar selector + a duplicate list + a big standalone heading.
+              const expanded = ch.chapterId === selectedChapterId;
+              const chapterLessons = allLessons
+                .filter((l) => l.chapterId === ch.chapterId)
+                .sort((a, b) => a.order - b.order);
+              const totalMinutes = chapterLessons.reduce((sum, l) => sum + (l.durationMinutes ?? 0), 0);
+              const durationLabel =
+                totalMinutes > 0
+                  ? totalMinutes >= 60
+                    ? `${Math.floor(totalMinutes / 60)} ชม. ${totalMinutes % 60 > 0 ? `${totalMinutes % 60} นาที` : ""}`
+                    : `${totalMinutes} นาที`
+                  : null;
+              return (
+                <div key={ch.chapterId} className="border-b border-gray-100">
+                  {/* Section header — Udemy-style: light gray bar, title left,
+                      "N บทเรียน • Xชม. Yนาที" metadata right, chevron to expand. */}
+                  <button
+                    disabled={locked}
+                    onClick={() => setSelectedChapterId(expanded ? null : ch.chapterId)}
+                    className={`w-full text-left px-4 py-3 flex items-center justify-between gap-2 text-[12.5px] ${
+                      locked ? "bg-gray-50 text-gray-400 cursor-not-allowed" : "bg-gray-50 text-ink hover:bg-gray-100"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      {locked ? (
+                        <Lock size={13} className="shrink-0" />
+                      ) : expanded ? (
+                        <ChevronDown size={14} className="shrink-0" />
+                      ) : (
+                        <ChevronRight size={14} className="shrink-0" />
+                      )}
+                      <span className="font-bold truncate">{ch.title}</span>
+                      {completed && <CheckCircle2 size={13} className="text-teal shrink-0" />}
+                    </span>
+                    <span className="text-[10.5px] text-muted shrink-0 whitespace-nowrap">
+                      {chapterLessons.length} บทเรียน{durationLabel ? ` • ${durationLabel}` : ""}
+                    </span>
+                  </button>
+
+                  {expanded && !locked && (
+                    <div className="flex flex-col">
+                      {!completed && (
+                        <div className="text-[10.5px] font-bold text-amber px-4 py-1.5 bg-amberbg">กำลังเรียน</div>
+                      )}
+                      {chapterLessons.map((l, li) => {
+                        const done = completedLessonIds.includes(l.lessonId);
+                        const lessonSelected = l.lessonId === selectedLessonId;
+                        const lessonLocked = isLessonLocked(li);
+                        // Udemy-style per-item icon: what KIND of lecture this
+                        // is (play for video, document for reading material,
+                        // clipboard for a hands-on lab/workshop/assignment),
+                        // not just a bare completion dot — colored teal once
+                        // done, muted gray otherwise, same as Udemy dimming a
+                        // finished item's icon rather than replacing it.
+                        const TypeIcon = l.type === "Video" ? Play : l.type === "Lab" || l.type === "Workshop" || l.type === "Assignment" ? ClipboardCheck : FileText;
+                        return (
+                          <button
+                            key={l.lessonId}
+                            onClick={() => !lessonLocked && setSelectedLessonId(l.lessonId)}
+                            disabled={lessonLocked}
+                            title={lessonLocked ? "ต้องเรียน Lesson ก่อนหน้าให้จบก่อน" : undefined}
+                            className={`text-left pl-4 pr-3 py-2.5 flex items-center gap-2.5 text-[12px] border-t border-gray-50 first:border-t-0 ${
+                              lessonLocked
+                                ? "text-gray-400 cursor-not-allowed"
+                                : lessonSelected
+                                ? "bg-tealbg text-teal font-semibold"
+                                : "text-ink hover:bg-gray-50"
+                            }`}
+                          >
+                            {lessonLocked ? (
+                              <Lock size={13} className="text-gray-300 shrink-0" />
+                            ) : (
+                              <TypeIcon size={13} className={`shrink-0 ${done ? "text-teal" : "text-gray-400"}`} />
+                            )}
+                            <span className="truncate flex-1 min-w-0">{l.title}</span>
+                            {done && <CheckCircle2 size={13} className="text-teal shrink-0" />}
+                            {l.durationMinutes ? (
+                              <span className="text-[10.5px] text-muted shrink-0 whitespace-nowrap">{l.durationMinutes} นาที</span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {docViewerFile && docViewerUrl && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={closeDocViewer}
+        >
+          <div
+            className="flex h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-gray-100 px-4 py-3">
+              <span className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+                <FileText size={14} className="text-teal" /> {docViewerFile.title}
+              </span>
+              <div className="flex items-center gap-3">
+                {docSecondsRemaining !== null && (
+                  <span
+                    className="text-[12px] font-semibold tabular-nums"
+                    style={{ color: docSecondsRemaining > 0 ? "#0F766E" : "#5C6D68" }}
+                  >
+                    {docSecondsRemaining > 0
+                      ? `เหลือเวลาอ่านโดยประมาณ ${String(Math.floor(docSecondsRemaining / 60)).padStart(2, "0")}:${String(
+                          docSecondsRemaining % 60
+                        ).padStart(2, "0")}`
+                      : "ครบเวลาอ่านโดยประมาณแล้ว"}
+                  </span>
+                )}
+                <button onClick={closeDocViewer} className="text-muted hover:text-ink" aria-label="ปิดเอกสาร">
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+            {docViewerBlob ? (
+              <div ref={docxContainerRef} className="docx-preview-container flex-1 w-full overflow-auto p-6" />
+            ) : docViewerMarkdownHtml !== null ? (
+              <div
+                className="markdown-preview flex-1 w-full overflow-auto p-6"
+                dangerouslySetInnerHTML={{ __html: docViewerMarkdownHtml }}
+              />
+            ) : docViewerFile.mimeType === PDF_MIME ? (
+              <iframe src={docViewerUrl} title={docViewerFile.title} className="flex-1 w-full" />
+            ) : (
+              <div className="flex flex-1 w-full flex-col items-center justify-center gap-3 p-8 text-center">
+                <FileText size={32} className="text-muted" />
+                <p className="text-[12.5px] text-muted">
+                  ไฟล์ประเภทนี้ยังแสดงในหน้าเว็บโดยตรงไม่ได้ — กดดาวน์โหลดเพื่อเปิดดูแทน
+                </p>
+                <a
+                  href={docViewerUrl}
+                  download={docViewerFile.fileName}
+                  className="flex items-center gap-1.5 rounded-lg px-4 py-2 bg-teal text-white text-[12.5px] font-semibold"
+                >
+                  <Download size={14} /> ดาวน์โหลด {docViewerFile.fileName}
+                </a>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {quizModalOpen && quiz && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={closeQuizModal}>
+          <div
+            ref={quizModalRef}
+            className="flex h-[85vh] w-full max-w-2xl flex-col overflow-y-auto rounded-2xl bg-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-gray-100 bg-white px-5 py-3.5">
+              <span className="flex items-center gap-2 text-[13.5px] font-bold text-ink">
+                <ClipboardCheck size={16} className="text-teal" /> {quiz.title || "แบบทดสอบท้ายรายวิชา"}
+              </span>
+              <div className="flex items-center gap-3">
+                {tabSwitchCount > 0 && !result && (
+                  <span
+                    className="text-[11px] font-semibold text-amber"
+                    title="ระบบบันทึกไว้เพื่อให้หัวหน้างาน/แอดมินตรวจสอบภายหลัง ไม่มีผลต่อคะแนนโดยตรง"
+                  >
+                    ⚠ ออกจากหน้าจอ {tabSwitchCount} ครั้ง
+                  </span>
+                )}
+                {secondsLeft !== null && !result && (
+                  <span className="text-[12px] font-semibold tabular-nums" style={{ color: secondsLeft <= 60 ? "#B3261E" : "#0F766E" }}>
+                    เหลือเวลา {String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:{String(secondsLeft % 60).padStart(2, "0")}
+                  </span>
+                )}
+                <button onClick={closeQuizModal} className="text-muted hover:text-ink" aria-label="ปิดแบบทดสอบ">
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5">
+              {result ? (
+                <>
+                  <div
+                    className="rounded-xl p-4 mb-4"
+                    style={{ background: result.passed ? "#E6F4F2" : "#FDECEA" }}
+                  >
+                    <div className="text-[15px] font-bold" style={{ color: result.passed ? "#0F766E" : "#B3261E" }}>
+                      {result.passed ? "ยินดีด้วย ผ่านแบบทดสอบแล้ว 🎉" : "ยังไม่ผ่านเกณฑ์"}
+                    </div>
+                    <div className="text-[12.5px] mt-1" style={{ color: result.passed ? "#0F766E" : "#B3261E" }}>
+                      คะแนน {result.score}% (เกณฑ์ผ่าน {quiz.passScore}%)
+                    </div>
+                    {result.passed && result.certificatePending && (
+                      <div className="text-[11.5px] mt-2 text-amber">
+                        ยังไม่ได้รับใบประกาศนียบัตร — {(result.certificateBlockedReasons ?? []).join(", ") || "ยังขาดเงื่อนไขบางอย่าง"}
+                      </div>
+                    )}
+                    {result.passed && result.certificateId && (
+                      <button
+                        onClick={() => openCertificate(result.certificateId!)}
+                        disabled={openingCert}
+                        className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 mt-3 bg-teal text-white text-[12px] font-semibold disabled:opacity-50"
+                      >
+                        <Award size={13} /> {openingCert ? "กำลังเปิด..." : "ดูใบประกาศนียบัตร"}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* ข้อเฉลย — backend ส่งมาให้เฉพาะตอน revealAnswersAfterAttempts
+                      ถึงเกณฑ์แล้ว (ค่าเริ่มต้น 3 ครั้ง) หรือ showAnswersAfter เปิดไว้
+                      เท่านั้น (quiz.service.ts's revealNow) ไม่ต้องนับครั้งเองฝั่งนี้ */}
+                  {result.correctAnswers && (
+                    <div className="flex flex-col gap-3 mb-4">
+                      <div className="text-[12.5px] font-bold text-ink">เฉลยคำตอบ</div>
+                      {quiz.questions.map((q, i) => {
+                        const correctDisplayChoice = q.choiceOrder.indexOf(result.correctAnswers![quiz.questionOrder[i]]);
+                        const myChoice = answers[i];
+                        const wasCorrect = myChoice === correctDisplayChoice;
+                        return (
+                          <div key={i} className="rounded-xl border border-gray-100 p-3">
+                            <div className="flex items-start gap-2 text-[12.5px] font-semibold text-ink mb-1.5">
+                              {wasCorrect ? (
+                                <CheckCircle2 size={15} className="text-teal shrink-0 mt-0.5" />
+                              ) : (
+                                <X size={15} className="text-red shrink-0 mt-0.5" />
+                              )}
+                              <span>
+                                {i + 1}. {q.questionText}
+                              </span>
+                            </div>
+                            <div className="ml-[23px] text-[12px] text-muted">
+                              คำตอบที่ถูก: {q.choices[correctDisplayChoice]}
+                            </div>
+                            {!wasCorrect && myChoice !== -1 && (
+                              <div className="ml-[23px] text-[12px] text-red">คุณตอบ: {q.choices[myChoice]}</div>
+                            )}
+                            {/* explanations is indexed by ORIGINAL question index (same
+                                server-side convention as correctAnswers above, both built
+                                from quiz.service.ts's stored question pool) — must go
+                                through questionOrder[i], not the display index i itself. */}
+                            {result.explanations?.[quiz.questionOrder[i]] && (
+                              <div className="ml-[23px] text-[11.5px] text-muted mt-1 italic">
+                                {result.explanations[quiz.questionOrder[i]]}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {!result.passed && (!quiz.maxAttempts || (quiz.attemptsUsed ?? 0) < quiz.maxAttempts) && (
+                    <button
+                      onClick={handleOpenQuiz}
+                      className="flex items-center gap-1.5 rounded-lg px-4 py-2.5 bg-ink text-white text-[13px] font-bold"
+                    >
+                      <RotateCcw size={14} /> ทำแบบทดสอบอีกครั้ง
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  {/* select-none + block copy/right-click — a real deterrent
+                      against the fastest path to pasting a question into an
+                      AI chat (select all → copy), not a claim that this makes
+                      it impossible (a determined person can still retype or
+                      screenshot). Combined with randomized question/choice
+                      order per attempt (see quiz.service.ts's
+                      buildPresentedQuestions), a shared static answer key
+                      also stops lining up between two learners' attempts. */}
+                  <div
+                    className="flex flex-col gap-4 mb-4 select-none"
+                    onCopy={(e) => e.preventDefault()}
+                    onContextMenu={(e) => e.preventDefault()}
+                  >
+                    {quiz.questions.map((q, i) => (
+                      <div key={i} className="rounded-xl border border-gray-100 p-3.5">
+                        <div className="text-[12.5px] font-semibold text-ink mb-2.5">
+                          {i + 1}. {q.questionText}
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                          {q.choices.map((choice, ci) => (
+                            <button
+                              key={ci}
+                              onClick={() => handleAnswerSelect(i, ci)}
+                              className={`text-left rounded-lg px-3 py-2 text-[12.5px] border ${
+                                answers[i] === ci
+                                  ? "bg-tealbg border-teal text-teal font-semibold"
+                                  : "border-gray-200 text-ink hover:bg-gray-50"
+                              }`}
+                            >
+                              {choice}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {submitError && <div className="text-[12px] text-red mb-3">{submitError}</div>}
+                  <button
+                    onClick={submitQuiz}
+                    disabled={submitting}
+                    className="rounded-lg px-5 py-2.5 bg-teal text-white text-[13px] font-bold disabled:opacity-50"
+                  >
+                    {submitting ? "กำลังส่งคำตอบ..." : "ส่งคำตอบ"}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

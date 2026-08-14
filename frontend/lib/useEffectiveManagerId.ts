@@ -1,0 +1,37 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useSession } from "next-auth/react";
+import { api } from "./api";
+
+export interface ManagerOption {
+  managerId: string;
+  managerDisplayName?: string;
+  teamSize: number;
+}
+
+// Admin has no real team of their own, so the manager zone's "view as
+// หัวหน้างาน" preview previously used the admin's own userId and always
+// showed a genuinely empty team — correct data, just nothing real to look
+// at. For an admin, this instead picks a REAL manager (defaulting to
+// whoever has the biggest team) so the preview shows actual team data, and
+// exposes the manager list so pages can render a selector to switch between
+// them. Real managers viewing their own zone are unaffected — this only
+// ever swaps the id out for an admin session.
+export function useEffectiveManagerId() {
+  const { data: session } = useSession();
+  const isAdmin = !!session?.roles?.includes("admin");
+  const [managers, setManagers] = useState<ManagerOption[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    api.team.listManagers().then((list) => {
+      setManagers(list);
+      setSelected((cur) => cur ?? list[0]?.managerId ?? null);
+    });
+  }, [isAdmin]);
+
+  const managerId = isAdmin ? selected ?? undefined : session?.userId;
+  return { managerId, isPreviewing: isAdmin, managers, selected, setSelected };
+}

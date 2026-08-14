@@ -1,0 +1,53 @@
+org_unit_slug,name,unit_type
+board,"Board of Directors",board
+audit-risk-committee,"Audit and Risk Management Committee",committee
+executive-committee,"Executive Committee",committee
+nomination-committee,"Nomination, Remuneration and Corporate Governance Committee",committee
+cco,"Chief Commercial Officer",division
+ceo,"Chief Executive Officer",division
+cfo,"Chief Financial Officer",division
+cgo,"Chief Governance & Sustainability Officer",division
+cto,"Chief Technology Officer",division
+accounting,"Accounting",department
+finance-budgeting,"Finance & Budgeting",department
+governance,"Governance",department
+marketing,"Marketing",department
+professional-service,"Professional Service",department
+project-delivery,"Project Delivery",department
+rnd,"Research & Development",department
+sales-bd,"Sales & Business Development",department
+solution,"Solution",department
+sustainability,"Sustainability",department
+accounting-team,"Accounting Team",team
+acquisition,"Acquisition",team
+aiops-esg-grc,"AIOps, ESG & GRC",team
+branding,"Branding",team
+business-analyst,"Business Analyst",team
+compliance,"Compliance",team
+corporate-service,"Corporate Service",team
+creative,"Creative",team
+finance-budgeting-team,"Finance & Budgeting Team",team
+hrm,"Human Resource Management",team
+itsm-data-privacy,"ITSM & Data Privacy",team
+learning-development,"Learning Development",team
+legal,"Legal",team
+opstech-aitech,"OpsTech, AITech",team
+process-improvement,"Process Improvement",team
+product-marketing,"Product Marketing",team
+project-delivery-team,"Project Delivery Team",team
+regtech-esgtech,"RegTech, ESGTech",team
+sales-domestic,"Sales Domestic",team
+sales-international,"Sales International",team
+sales-operation,"Sales Operation",team
+software-quality,"Software Quality",team
+support-team,"Support",team
+talent-acquisition,"Talent Acquisition",team
+uxui,"UXUI",team
+ceo-office,"CEO Office",office
+company-secretary,"Company Secretary",office
+dpo,"DPO",office
+internal-auditor,"Internal Auditor",office
+it-support,"IT Support",office
+risk-mgmt-wg,"Risk Management Working Group",office
+strategy-risk,"Strategy & Risk",office
+sustainability-development,"Sustainability Development",office

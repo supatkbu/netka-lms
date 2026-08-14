@@ -1,0 +1,61 @@
+# --- Secrets: never track real credentials, only .example templates ---
+.secrets/
+.secrets/**
+*.env
+*.env.*
+!*.env.example
+!.env.local.example
+config/secrets/*
+!config/secrets/*.example
+
+# Certificates / keys
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# --- Node / npm ---
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# --- Next.js (frontend) ---
+frontend/.next/
+frontend/out/
+frontend/build/
+.next/
+out/
+
+# --- NestJS / TypeScript build output (backend) ---
+backend/dist/
+dist/
+*.tsbuildinfo
+
+# --- Backups / DB dumps / large data (not source, keep out of git history) ---
+backup-before-delete-all-courses/
+*.sql
+*.sql.gz
+*.dump
+backups/
+
+# --- Docker-compose backup/override snapshots taken during ops work ---
+docker-compose.yml.bak-*
+docker-compose.*.bak-*
+
+# --- OS / editor cruft ---
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
+
+# --- Test/coverage output ---
+coverage/
+.nyc_output/
+
+# --- Logs ---
+*.log
+logs/

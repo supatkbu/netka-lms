@@ -1,0 +1,5 @@
+employee_no,first_name,last_name,display_name,email,employment_type,employment_status,position_name,role_level,division_name,department_name,team_name,manager_employee_no,start_date
+E0001,ชื่อ,CEO,ชื่อ CEO,ceo@netka.co.th,Permanent,Active,Chief Executive Officer,Executive,Executive,,,,
+E0002,ชื่อ,CCO,ชื่อ CCO,cco@netka.co.th,Permanent,Active,Chief Commercial Officer,Executive,Commercial,,,E0001,2026-01-01
+E0101,ชื่อ,Manager,ชื่อ Manager,marketing.manager@netka.co.th,Permanent,Active,Marketing Manager,Manager,Commercial,Marketing,,E0002,2026-01-01
+E0102,ชื่อ,Employee,ชื่อ Employee,employee@netka.co.th,Permanent,Active,Product Marketing Officer,Employee,Commercial,Marketing,Product Marketing,E0101,2026-01-01

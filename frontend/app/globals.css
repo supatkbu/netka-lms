@@ -1,0 +1,156 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  font-family: var(--font-prompt), var(--font-plex-thai), var(--font-plex), sans-serif;
+}
+
+/* Brand refresh: scrollbar thumb in primary-dark */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #8a1015;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #6f0d11;
+}
+
+/* Shared "card" hover treatment — lift + border tint on hover, used by
+   dashboard-style white cards (rounded-2xl/rounded-xl + bg-white). */
+.card-surface {
+  border: 1px solid #eef0f3;
+  box-shadow: 0 1px 2px rgba(20, 33, 61, 0.04);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+.card-surface:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 12px 24px rgba(20, 33, 61, 0.1);
+  border-color: #f4c6c3;
+}
+/* Stat-card top accent stripe — pairs with .card-surface */
+.stat-card {
+  border-top: 4px solid #ee291e;
+}
+
+/* Lesson content .md files (see MARKDOWN_MIME_TYPES in learning/[id]/page.tsx)
+   rendered via `marked` into plain HTML, styled here to read like a Word
+   document page rather than raw unstyled markup — matching the "ให้เป็นแบบ
+   word" ask and sitting next to .docx-preview-container (docx-preview's own
+   injected styles) as the other in-browser document format. */
+.markdown-preview {
+  max-width: 760px;
+  margin: 0 auto;
+  font-size: 14px;
+  line-height: 1.75;
+  color: #1f2430;
+}
+.markdown-preview h1,
+.markdown-preview h2,
+.markdown-preview h3,
+.markdown-preview h4 {
+  font-weight: 700;
+  color: #14213d;
+  line-height: 1.35;
+}
+.markdown-preview h1 {
+  font-size: 26px;
+  margin: 0 0 20px;
+  padding-bottom: 12px;
+  border-bottom: 2px solid #eef0f3;
+}
+.markdown-preview h2 {
+  font-size: 20px;
+  margin: 32px 0 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #eef0f3;
+}
+.markdown-preview h3 {
+  font-size: 16.5px;
+  margin: 24px 0 10px;
+}
+.markdown-preview h4 {
+  font-size: 14.5px;
+  margin: 18px 0 8px;
+}
+.markdown-preview p {
+  margin: 0 0 14px;
+}
+.markdown-preview ul,
+.markdown-preview ol {
+  margin: 0 0 14px;
+  padding-left: 26px;
+}
+.markdown-preview li {
+  margin: 4px 0;
+}
+.markdown-preview li > p {
+  margin: 0;
+}
+.markdown-preview strong {
+  font-weight: 700;
+  color: #14213d;
+}
+.markdown-preview a {
+  color: #0f766e;
+  text-decoration: underline;
+}
+.markdown-preview blockquote {
+  margin: 0 0 14px;
+  padding: 4px 16px;
+  border-left: 3px solid #ee291e;
+  background: #f8f6f1;
+  color: #4b5563;
+}
+.markdown-preview code {
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 12.5px;
+  background: #f4f1ea;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+.markdown-preview pre {
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #14213d;
+  color: #eef0f3;
+  overflow-x: auto;
+}
+.markdown-preview pre code {
+  background: none;
+  padding: 0;
+  color: inherit;
+}
+.markdown-preview table {
+  width: 100%;
+  margin: 0 0 16px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.markdown-preview th,
+.markdown-preview td {
+  border: 1px solid #eef0f3;
+  padding: 8px 10px;
+  text-align: left;
+}
+.markdown-preview th {
+  background: #f8f6f1;
+  font-weight: 700;
+  color: #14213d;
+}
+.markdown-preview hr {
+  margin: 28px 0;
+  border: none;
+  border-top: 1px solid #eef0f3;
+}
+.markdown-preview img {
+  max-width: 100%;
+  border-radius: 8px;
+}

@@ -1,0 +1,757 @@
+import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { InjectRepository } from "@nestjs/typeorm";
+import { Repository } from "typeorm";
+import { TeamMembership } from "./team-membership.entity";
+import { EnrollmentRequest } from "./enrollment-request.entity";
+import { Enrollment } from "../enrollments/enrollment.entity";
+import { EnrollmentsService } from "../enrollments/enrollments.service";
+import { QuizAttempt } from "../quiz/quiz-attempt.entity";
+import { CoursesService } from "../courses/courses.module";
+import { ContentService } from "../content/content.service";
+import { displayName, KeycloakAdminClient } from "../common/keycloak/keycloak-admin.client";
+import { AuditService } from "../audit/audit.service";
+import { DepartmentService } from "../department/department.service";
+import { ProgressService } from "../progress/progress.service";
+import { TeamScoringSettingsService } from "../team-scoring/team-scoring-settings.service";
+import {
+  AtRiskMemberEntry,
+  HEALTH_RANK,
+  MemberHealth,
+  buildAtRiskMembers,
+  classifyHealth as classifyMemberHealth,
+  computeGroupScore,
+  computeMemberWorstStatuses,
+  isOverdue as isMemberOverdue,
+  penaltyForMember,
+} from "../common/member-health";
+
+interface Alert {
+  severity: "critical" | "warning";
+  message: string;
+}
+
+// Re-exported for any code that still imports MemberHealth from here — the
+// real definition now lives in ../common/member-health.ts (see its header
+// comment for why: this classifier is shared with DashboardService's Group
+// Score and must not drift into a second implementation).
+export type { MemberHealth };
+
+export interface TeamDashboardSummary {
+  teamSize: number;
+  members: { userId: string; userDisplayName?: string; position?: string }[];
+  completionRate: number;
+  activeLearners: number;
+  overdueCount: number;
+  mandatoryCompliance: { rate: number; notPassed: number };
+  avgScore: number;
+  learningHours: number;
+  availableProducts: { code: string; title: string }[];
+  monthlyCompletion: { month: string; completionRate: number | null }[];
+  trends?: {
+    completionRate: number;
+    learningHours: number;
+    activeLearners: number;
+    mandatoryComplianceRate: number;
+    avgScore: number;
+  };
+  skillCoverage: { skillTag: string; coveragePct: number; membersCovered: number }[];
+  productReadiness: { tag: string; passedCount: number; completionRate: number }[];
+  learningFunnel: { assigned: number; attempted: number; passed: number };
+  healthSummary: Record<MemberHealth, number>;
+  // Group Score (TEAM_GROUP_SCORING_DESIGN.md) — same formula/settings the
+  // executive sees for this manager's team in managerSummary[], so the two
+  // dashboards can never disagree on this team's number. null when nobody on
+  // the team has any real mandatory (assigned) course at all (see design
+  // doc §7 edge case — not a fake 100).
+  groupScore: number | null;
+  groupScoreModel: "hybrid";
+  passedMemberCount: number; // formula A numerator — "X" of "X/Y คนผ่านครบ"
+  mandatoryMemberCount: number; // formula A denominator — "Y" of "X/Y คนผ่านครบ"
+  // Bounded (top 10) — names visible here because this whole endpoint is
+  // already scoped to the calling manager's own team (see
+  // TeamController.assertIsThisManager). Do NOT surface this on any
+  // employee/profile-facing endpoint.
+  atRiskMembers: AtRiskMemberEntry[];
+  individualProgress: {
+    enrollmentId: string;
+    userId: string;
+    userDisplayName?: string;
+    position?: string;
+    courseId: string;
+    courseCode: string;
+    courseTitle: string;
+    progressPercent: number;
+    weightedOverallProgress: number;
+    latestScore?: number;
+    passScore?: number;
+    dueDate?: string;
+    type: "self" | "assigned";
+    status: "overdue" | "in-progress" | "passed";
+    health: MemberHealth;
+    // "เกินกำหนด/สอบตกครั้งนี้ทำให้ทีมเสียไป N คะแนน" — same per-member
+    // penalty formula as Group Score, applied to THIS row's own
+    // health/dueDate. Only set for at-risk/urgent rows (design doc §5.3
+    // point 3); undefined for normal/watch rows, which cost the team
+    // nothing.
+    pointsLost?: number;
+    totalAttempts: number;
+    attemptsPassed: number;
+    attemptsFailed: number;
+    resetCount: number;
+    updatedAt: Date;
+  }[];
+  alerts: Alert[];
+  pendingRequests: {
+    requestId: string;
+    userId: string;
+    userDisplayName?: string;
+    courseId: string;
+    courseCode: string;
+    courseTitle: string;
+    reason?: string;
+    requestedAt: Date;
+  }[];
+}
+
+const MONTH_NAMES_TH = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+const RANGE_DAYS: Record<string, number> = { "last-month": 30, "last-quarter": 90, "last-year": 365 };
+
+function pct(numerator: number, denominator: number): number {
+  return denominator === 0 ? 0 : Math.round((numerator / denominator) * 1000) / 10;
+}
+
+function rangeCutoff(dateRange: string): Date | null {
+  const d = RANGE_DAYS[dateRange];
+  return d ? new Date(Date.now() - d * 24 * 60 * 60 * 1000) : null;
+}
+
+@Injectable()
+export class TeamService {
+  constructor(
+    @InjectRepository(TeamMembership) private membershipRepo: Repository<TeamMembership>,
+    @InjectRepository(EnrollmentRequest) private requestRepo: Repository<EnrollmentRequest>,
+    @InjectRepository(QuizAttempt) private attemptRepo: Repository<QuizAttempt>,
+    private enrollments: EnrollmentsService,
+    private courses: CoursesService,
+    private content: ContentService,
+    private keycloakAdmin: KeycloakAdminClient,
+    private audit: AuditService,
+    private departments: DepartmentService,
+    private progress: ProgressService,
+    private teamScoringSettings: TeamScoringSettingsService
+  ) {}
+
+  // --- Team membership (org-chart stand-in, see team-membership.entity.ts) ---
+
+  // Same rationale as DepartmentService.assertRealUser — a typo'd userId/
+  // managerId/mentorId here previously saved silently and only surfaced
+  // later as an unresolvable "-" name with no indication of what went wrong.
+  private async assertRealUsers(ids: string[]): Promise<void> {
+    const users = await this.keycloakAdmin.listAllUsers();
+    const missing = ids.filter((id) => !users.some((u) => u.id === id));
+    if (missing.length > 0) {
+      throw new BadRequestException(`ไม่พบผู้ใช้นี้ใน Keycloak: ${missing.join(", ")} — กรุณาตรวจสอบ Keycloak user id ให้ถูกต้อง`);
+    }
+  }
+
+  async setMembership(
+    userId: string,
+    managerId: string,
+    position?: string,
+    userDisplayName?: string,
+    managerDisplayName?: string,
+    mentorId?: string,
+    mentorDisplayName?: string,
+    changedBy?: string,
+    changedByDisplayName?: string
+  ): Promise<TeamMembership> {
+    await this.assertRealUsers([userId, managerId, ...(mentorId ? [mentorId] : [])]);
+    const existing = await this.getMembership(userId);
+    const saved = await this.membershipRepo.save(
+      this.membershipRepo.create({
+        userId,
+        managerId,
+        position,
+        userDisplayName,
+        managerDisplayName,
+        mentorId,
+        mentorDisplayName,
+      })
+    );
+    if (changedBy) {
+      await Promise.all([
+        this.audit.record({
+          targetUserId: userId,
+          targetUserDisplayName: userDisplayName,
+          field: "managerId",
+          oldValue: existing?.managerId,
+          newValue: managerId,
+          changedBy,
+          changedByDisplayName,
+        }),
+        this.audit.record({
+          targetUserId: userId,
+          targetUserDisplayName: userDisplayName,
+          field: "mentorId",
+          oldValue: existing?.mentorId,
+          newValue: mentorId,
+          changedBy,
+          changedByDisplayName,
+        }),
+        this.audit.record({
+          targetUserId: userId,
+          targetUserDisplayName: userDisplayName,
+          field: "position",
+          oldValue: existing?.position,
+          newValue: position,
+          changedBy,
+          changedByDisplayName,
+        }),
+      ]);
+    }
+    return saved;
+  }
+
+  getMembership(userId: string): Promise<TeamMembership | null> {
+    return this.membershipRepo.findOneBy({ userId });
+  }
+
+  listAllMemberships(): Promise<TeamMembership[]> {
+    return this.membershipRepo.find();
+  }
+
+  async listTeam(managerId: string): Promise<TeamMembership[]> {
+    const rows = await this.membershipRepo.findBy({ managerId });
+    return this.withDeptPosition(rows);
+  }
+
+  // Position can be set via either "กำหนดแผนกพนักงาน" (UserDepartment) or
+  // "กำหนดหัวหน้างาน" (TeamMembership) — this bulk-read path previously only
+  // ever returned TeamMembership.position, so an admin editing position
+  // through the department/position form (the one actually labeled
+  // "ตำแหน่ง") left every manager-facing list (team dashboard, IDP/feedback
+  // team views) stuck showing the old value until the "หัวหน้างาน/Mentor"
+  // form was also re-saved. UserDepartment wins when both are set — it's
+  // the dedicated position field; TeamMembership.position is a secondary
+  // input tucked into the manager-assignment form. Matches the same
+  // priority ProfileService.getSummary uses for an employee's own profile.
+  private async withDeptPosition(rows: TeamMembership[]): Promise<TeamMembership[]> {
+    if (rows.length === 0) return rows;
+    const depts = await this.departments.listAllUserDepartments();
+    const deptByUser = new Map(depts.map((d) => [d.userId, d]));
+    return rows.map((r) => ({ ...r, position: deptByUser.get(r.userId)?.position || r.position }));
+  }
+
+  // Every real manager who actually has at least one report — powers the
+  // admin "view as หัวหน้างาน" preview: admin has no real team of their own,
+  // so without this the manager zone always showed a genuinely empty state
+  // (correct data, just nothing to look at) instead of a real team to
+  // inspect. Real managers browsing their own zone never call this.
+  async listManagers(): Promise<{ managerId: string; managerDisplayName?: string; teamSize: number }[]> {
+    const all = await this.membershipRepo.find();
+    const byManager = new Map<string, { managerId: string; managerDisplayName?: string; teamSize: number }>();
+    for (const m of all) {
+      const cur = byManager.get(m.managerId) ?? { managerId: m.managerId, managerDisplayName: m.managerDisplayName, teamSize: 0 };
+      cur.teamSize += 1;
+      byManager.set(m.managerId, cur);
+    }
+    return Array.from(byManager.values()).sort((a, b) => b.teamSize - a.teamSize);
+  }
+
+  // Previously sourced from membershipRepo.find() — every admin employee
+  // picker that calls this (DepartmentAssignmentPanel, SupervisorAssignmentPanel,
+  // EmployeeGoalPanel/IdpPanel/FeedbackPanel, reset-progress, discussion
+  // moderation, useEffectiveUserId) only ever showed people who ALREADY had
+  // a TeamMembership row — a real chicken-and-egg bug for the one panel
+  // whose whole job is assigning someone's FIRST manager, and meant any
+  // newly created account was invisible everywhere admin-facing until
+  // something else gave it a manager first. Now sourced from every real
+  // Keycloak user, enriched with whichever position is on file (same
+  // UserDepartment-wins-over-TeamMembership priority as withDeptPosition).
+  async listEmployees(): Promise<{ userId: string; userDisplayName?: string; position?: string }[]> {
+    const [users, memberships, depts] = await Promise.all([
+      this.keycloakAdmin.listAllUsers(),
+      this.membershipRepo.find(),
+      this.departments.listAllUserDepartments(),
+    ]);
+    const membershipByUser = new Map(memberships.map((m) => [m.userId, m]));
+    const deptByUser = new Map(depts.map((d) => [d.userId, d]));
+    return users.map((u) => ({
+      userId: u.id,
+      userDisplayName: displayName(u),
+      position: deptByUser.get(u.id)?.position || membershipByUser.get(u.id)?.position,
+    }));
+  }
+
+  // --- Enrollment requests (real approve/reject workflow) ---
+
+  async createRequest(userId: string, courseId: string, reason?: string, userDisplayName?: string): Promise<EnrollmentRequest> {
+    const membership = await this.getMembership(userId);
+    if (!membership) {
+      throw new BadRequestException("ไม่มีหัวหน้างานที่กำหนดไว้สำหรับบัญชีนี้ กรุณาติดต่อ Admin เพื่อกำหนดโครงสร้างทีมก่อน");
+    }
+    // Same server-side prerequisite gate as direct self-enroll (see
+    // EnrollmentsService.create) — the frontend already hides this request
+    // form while locked, but that's a UI convenience, not the real gate.
+    const prereq = await this.enrollments.checkPrerequisite(userId, courseId);
+    if (!prereq.satisfied) {
+      throw new BadRequestException(prereq.message);
+    }
+    return this.requestRepo.save(
+      this.requestRepo.create({
+        userId,
+        userDisplayName: userDisplayName ?? membership.userDisplayName,
+        courseId,
+        managerId: membership.managerId,
+        reason,
+        status: "pending",
+      })
+    );
+  }
+
+  listRequestsForUser(userId: string): Promise<EnrollmentRequest[]> {
+    return this.requestRepo.find({ where: { userId }, order: { requestedAt: "DESC" } });
+  }
+
+  listRequestsForManager(managerId: string, status?: string): Promise<EnrollmentRequest[]> {
+    return this.requestRepo.find({
+      where: status ? { managerId, status: status as EnrollmentRequest["status"] } : { managerId },
+      order: { requestedAt: "DESC" },
+    });
+  }
+
+  // Admin-only, org-wide queue — not scoped to any one manager's team, since
+  // approval authority moved entirely to admin (see EnrollmentRequestController).
+  listAllRequests(status?: string): Promise<EnrollmentRequest[]> {
+    return this.requestRepo.find({
+      where: status ? { status: status as EnrollmentRequest["status"] } : {},
+      order: { requestedAt: "DESC" },
+    });
+  }
+
+  async approveRequest(requestId: string): Promise<EnrollmentRequest> {
+    const req = await this.requestRepo.findOneBy({ requestId });
+    if (!req) throw new NotFoundException("Request not found");
+    if (req.status !== "pending") throw new BadRequestException("คำขอนี้ถูกดำเนินการไปแล้ว");
+
+    await this.enrollments.create({
+      userId: req.userId,
+      userDisplayName: req.userDisplayName,
+      courseId: req.courseId,
+      type: "self",
+    });
+    await this.requestRepo.update(requestId, { status: "approved", decidedAt: new Date() });
+    return this.requestRepo.findOneByOrFail({ requestId });
+  }
+
+  async rejectRequest(requestId: string, reason: string): Promise<EnrollmentRequest> {
+    const req = await this.requestRepo.findOneBy({ requestId });
+    if (!req) throw new NotFoundException("Request not found");
+    if (req.status !== "pending") throw new BadRequestException("คำขอนี้ถูกดำเนินการไปแล้ว");
+    await this.requestRepo.update(requestId, { status: "rejected", rejectReason: reason, decidedAt: new Date() });
+    return this.requestRepo.findOneByOrFail({ requestId });
+  }
+
+  /**
+   * Real aggregation over this manager's real team (TeamMembership), their
+   * real enrollments/quiz attempts, and real course metadata — same "compute
+   * from the actual tables at query time" approach as
+   * dashboard/dashboard.module.ts's Executive Dashboard, scoped down to one
+   * manager's reports instead of the whole org.
+   *
+   * Deliberately NOT included (no real data source for any of them): a
+   * per-skill numeric proficiency score (skillCoverage below is a real but
+   * coarser "% of team who passed a course tagged with this skill", not a
+   * fabricated 0-100 rating), Business Impact / Talent Readiness / 1-on-1
+   * Coaching / Development Plans / AI Recommendations (none of these have
+   * any backing entity anywhere in this system).
+   */
+  async getTeamDashboard(
+    managerId: string,
+    dateRange: string,
+    product?: string,
+    status?: string
+  ): Promise<TeamDashboardSummary> {
+    const members = await this.listTeam(managerId);
+    const memberIds = members.map((m) => m.userId);
+    const memberById = new Map(members.map((m) => [m.userId, m]));
+
+    const [allEnrollments, allAttempts, allCourses, pendingRequestRows, allResetLogs] = await Promise.all([
+      this.enrollments.findAllForUsers(memberIds),
+      this.attemptRepo.find(),
+      this.courses.listAll(),
+      this.listRequestsForManager(managerId, "pending"),
+      this.content.getResetLogsForUsers(memberIds),
+    ]);
+
+    const courseById = new Map(allCourses.map((c) => [c.courseId, c]));
+    // Per-course filter — value is the real course code (e.g. "NDPP101",
+    // stable and unique) but the label shown in the dropdown is the real
+    // full title (e.g. "NDPP 101: Product and Data Privacy Foundation"),
+    // per the manager's own request. (Previously grouped by the broader
+    // product `tag`, which also used to leak each course's summary
+    // sentence instead of a clean code; see courses.module.ts's
+    // create()/mapMoodleCourse fix.)
+    const seenCodes = new Set<string>();
+    const availableProducts: { code: string; title: string }[] = [];
+    for (const c of allCourses) {
+      if (!c.code || seenCodes.has(c.code)) continue;
+      seenCodes.add(c.code);
+      availableProducts.push({ code: c.code, title: c.title });
+    }
+    const productCourseIds = product ? new Set(allCourses.filter((c) => c.code === product).map((c) => c.courseId)) : null;
+    const courseInScope = (courseId: string) => !productCourseIds || productCourseIds.has(courseId);
+
+    const cutoff = rangeCutoff(dateRange);
+    const today = new Date().toISOString().slice(0, 10);
+
+    const isOverdue = (e: Enrollment) => isMemberOverdue(e, today);
+    const rowStatus = (e: Enrollment): "overdue" | "in-progress" | "passed" =>
+      e.status === "passed" ? "passed" : isOverdue(e) ? "overdue" : "in-progress";
+
+    // Excludes withdrawn (a manager tracking active progress doesn't need a
+    // row for something the member cancelled) and courses that don't
+    // resolve at all (courseById has nothing for them) — an orphaned
+    // enrollment whose courseId was deleted/renamed out from under it (see
+    // the courseId "42" incident: a stale mandatory-course-rule pointing at
+    // a long-gone course) previously fell through to `course?.code ?? e
+    // .courseId` below and showed the bare Moodle id as if it were a real
+    // course code, on top of `rowStatus` having no "withdrawn" case at all
+    // so it displayed as "กำลังเรียน" (in-progress) instead.
+    const enrollmentsForTrend = allEnrollments.filter(
+      (e) =>
+        memberIds.includes(e.userId) &&
+        e.status !== "withdrawn" &&
+        courseById.has(e.courseId) &&
+        courseInScope(e.courseId) &&
+        (!cutoff || e.createdAt >= cutoff)
+    );
+    let enrollments = enrollmentsForTrend;
+    if (status) enrollments = enrollments.filter((e) => rowStatus(e) === status);
+
+    const attempts = allAttempts.filter(
+      (a) => memberIds.includes(a.userId) && courseInScope(a.courseId) && (!cutoff || a.attemptedAt >= cutoff)
+    );
+
+    // Real "+X% เทียบช่วงก่อน" deltas — same current-vs-immediately-preceding-
+    // period-of-equal-length approach as dashboard/dashboard.module.ts's
+    // Executive Dashboard. Undefined for dateRange=all (no previous period
+    // to compare against). Deliberately based on enrollmentsForTrend (not
+    // the status-filtered `enrollments`) — a KPI trend should reflect the
+    // whole period, not whichever status the table happens to be filtered to.
+    const summarizeScalars = (enr: Enrollment[], att: QuizAttempt[]) => {
+      const passed = enr.filter((e) => e.status === "passed");
+      const assigned = enr.filter((e) => e.type === "assigned");
+      const assignedPassedCount = assigned.filter((e) => e.status === "passed").length;
+      return {
+        completionRate: pct(passed.length, enr.length),
+        learningHours: passed.reduce((s, e) => s + (courseById.get(e.courseId)?.hours ?? 0), 0),
+        activeLearners: new Set(enr.map((e) => e.userId)).size,
+        mandatoryComplianceRate: pct(assignedPassedCount, assigned.length),
+        avgScore: att.length ? Math.round((att.reduce((s, a) => s + a.score, 0) / att.length) * 10) / 10 : 0,
+      };
+    };
+    const windowMs = RANGE_DAYS[dateRange] ? RANGE_DAYS[dateRange] * 24 * 60 * 60 * 1000 : null;
+    let trends: TeamDashboardSummary["trends"];
+    if (cutoff && windowMs) {
+      const prevCutoff = new Date(cutoff.getTime() - windowMs);
+      const prevEnrollments = allEnrollments.filter(
+        (e) => memberIds.includes(e.userId) && courseInScope(e.courseId) && e.createdAt >= prevCutoff && e.createdAt < cutoff
+      );
+      const prevAttempts = allAttempts.filter(
+        (a) => memberIds.includes(a.userId) && courseInScope(a.courseId) && a.attemptedAt >= prevCutoff && a.attemptedAt < cutoff
+      );
+      // A previous period with zero real rows isn't "0% completion" to
+      // compare against — it's no comparable data at all (e.g. this team's
+      // data doesn't go back that far yet). Without this guard, prev always
+      // summarized to all-zero, making every trend equal the current value
+      // exactly ("+68.4% เทียบช่วงก่อน" the moment there's simply nothing
+      // older to diff against) — indistinguishable from a real quarter of
+      // growth. Same convention as the dateRange=all case just below: no
+      // real previous period, no trend shown.
+      if (prevEnrollments.length > 0 || prevAttempts.length > 0) {
+        const current = summarizeScalars(enrollmentsForTrend, attempts);
+        const prev = summarizeScalars(prevEnrollments, prevAttempts);
+        trends = {
+          completionRate: Math.round((current.completionRate - prev.completionRate) * 10) / 10,
+          learningHours: current.learningHours - prev.learningHours,
+          activeLearners: current.activeLearners - prev.activeLearners,
+          mandatoryComplianceRate: Math.round((current.mandatoryComplianceRate - prev.mandatoryComplianceRate) * 10) / 10,
+          avgScore: Math.round((current.avgScore - prev.avgScore) * 10) / 10,
+        };
+      }
+    }
+
+    const passedEnrollments = enrollments.filter((e) => e.status === "passed");
+    const assignedEnrollments = enrollments.filter((e) => e.type === "assigned");
+    const assignedPassed = assignedEnrollments.filter((e) => e.status === "passed");
+    // Overdue is a "right now" state, not bound to the dateRange filter (an
+    // enrollment doesn't stop being overdue because you're looking at "last
+    // month") — but it should still respect the product filter so it stays
+    // consistent with what's actually shown in individualProgress below.
+    const overdueEnrollments = allEnrollments.filter(
+      (e) => memberIds.includes(e.userId) && e.status !== "withdrawn" && courseById.has(e.courseId) && courseInScope(e.courseId) && isOverdue(e)
+    );
+
+    const completionRate = pct(passedEnrollments.length, enrollments.length);
+    const activeLearners = new Set(enrollments.map((e) => e.userId)).size;
+    const learningHours = passedEnrollments.reduce((sum, e) => sum + (courseById.get(e.courseId)?.hours ?? 0), 0);
+    const avgScore = attempts.length ? Math.round((attempts.reduce((s, a) => s + a.score, 0) / attempts.length) * 10) / 10 : 0;
+
+    // Monthly trend — same real bucketing approach as Executive Dashboard.
+    const scopedAllEnrollments = allEnrollments.filter((e) => memberIds.includes(e.userId) && courseInScope(e.courseId));
+    const monthlyCompletion: TeamDashboardSummary["monthlyCompletion"] = [];
+    const nowDate = new Date();
+    for (let i = 5; i >= 0; i--) {
+      const bucket = new Date(nowDate.getFullYear(), nowDate.getMonth() - i, 1);
+      const bucketEnrollments = scopedAllEnrollments.filter((e) => {
+        const d = new Date(e.createdAt);
+        return d.getFullYear() === bucket.getFullYear() && d.getMonth() === bucket.getMonth();
+      });
+      const bucketPassed = bucketEnrollments.filter((e) => e.status === "passed");
+      monthlyCompletion.push({
+        month: MONTH_NAMES_TH[bucket.getMonth()],
+        completionRate: bucketEnrollments.length > 0 ? pct(bucketPassed.length, bucketEnrollments.length) : null,
+      });
+    }
+
+    // Skill coverage — real, but coarse: % of team who have PASSED at least
+    // one course tagged with this skill. Not a per-skill proficiency score
+    // (no assessment data exists at that granularity).
+    const allSkillTags = [...new Set(allCourses.flatMap((c) => c.skillTags ?? []))];
+    const skillCoverage = allSkillTags
+      .map((skillTag) => {
+        const taggedCourseIds = new Set(allCourses.filter((c) => c.skillTags?.includes(skillTag)).map((c) => c.courseId));
+        const coveredMembers = new Set(
+          allEnrollments.filter((e) => e.status === "passed" && taggedCourseIds.has(e.courseId)).map((e) => e.userId)
+        );
+        return {
+          skillTag,
+          membersCovered: coveredMembers.size,
+          coveragePct: pct(coveredMembers.size, memberIds.length),
+        };
+      })
+      .filter((s) => memberIds.length > 0)
+      .sort((a, b) => a.coveragePct - b.coveragePct);
+
+    // Product readiness — same pattern as Executive Dashboard, scoped to team.
+    const tags = [...new Set(allCourses.map((c) => c.tag).filter((t): t is string => !!t))];
+    const productReadiness = tags
+      .map((tag) => {
+        const tagCourseIds = new Set(allCourses.filter((c) => c.tag === tag).map((c) => c.courseId));
+        const tagEnrollments = enrollments.filter((e) => tagCourseIds.has(e.courseId));
+        const tagPassed = tagEnrollments.filter((e) => e.status === "passed");
+        // passedCount is shown to the user as "N คนผ่าน" (N *people*), but a
+        // product tag spans multiple courses (e.g. NDPP101/102/103 all tag
+        // "NDPP") so one person can contribute several passed *enrollment*
+        // rows — count distinct users, not rows, to match the label.
+        const passedUserCount = new Set(tagPassed.map((e) => e.userId)).size;
+        return { tag, passedCount: passedUserCount, completionRate: pct(tagPassed.length, tagEnrollments.length) };
+      })
+      .filter((p) => p.passedCount > 0 || p.completionRate > 0)
+      .sort((a, b) => b.completionRate - a.completionRate);
+
+    // Learning funnel — same honest 3-stage version as Executive Dashboard.
+    const attemptedUserCourse = new Set(attempts.map((a) => `${a.userId}::${a.courseId}`));
+    const learningFunnel = {
+      assigned: enrollments.length,
+      attempted: enrollments.filter((e) => attemptedUserCourse.has(`${e.userId}::${e.courseId}`)).length,
+      passed: passedEnrollments.length,
+    };
+
+    // Per-member health — real, rule-based classification (same "v1
+    // rule-based, not ML" convention as skill-gap/skill-gap.service.ts),
+    // answering "ใครกำลังมีปัญหา" directly instead of hiding it in a table.
+    const failedAttemptsByKey = new Map<string, number>();
+    for (const a of allAttempts) {
+      if (!memberIds.includes(a.userId) || a.passed) continue;
+      const key = `${a.userId}::${a.courseId}`;
+      failedAttemptsByKey.set(key, (failedAttemptsByKey.get(key) ?? 0) + 1);
+    }
+
+    // Real, all-time (not dateRange-scoped) attempt/reset counts per member+
+    // course — "how many times has this person tried, and how many times
+    // did the 3-strikes rule reset their chapters" is history that shouldn't
+    // disappear because the manager narrowed the table to "last month".
+    const totalAttemptsByKey = new Map<string, number>();
+    const passedAttemptsByKey = new Map<string, number>();
+    for (const a of allAttempts) {
+      if (!memberIds.includes(a.userId)) continue;
+      const key = `${a.userId}::${a.courseId}`;
+      totalAttemptsByKey.set(key, (totalAttemptsByKey.get(key) ?? 0) + 1);
+      if (a.passed) passedAttemptsByKey.set(key, (passedAttemptsByKey.get(key) ?? 0) + 1);
+    }
+    const resetCountByKey = new Map<string, number>();
+    for (const r of allResetLogs) {
+      const key = `${r.userId}::${r.courseId}`;
+      resetCountByKey.set(key, (resetCountByKey.get(key) ?? 0) + 1);
+    }
+    const classifyHealth = (e: Enrollment): MemberHealth =>
+      classifyMemberHealth(e, failedAttemptsByKey.get(`${e.userId}::${e.courseId}`) ?? 0, today);
+
+    // Group Score (TEAM_GROUP_SCORING_DESIGN.md) — real, mandatory-course-
+    // only scoring for THIS manager's team, using the exact same shared
+    // classifier/formula as DashboardService's executive-level Group Score
+    // (see ../common/member-health.ts). Deliberately from allEnrollments
+    // (not the dateRange/status-scoped `enrollments` above) — same "right
+    // now" convention as healthSummary/overdueEnrollments below: a team's
+    // Group Score shouldn't change just because someone narrowed the table
+    // to "last month".
+    const scoringSettings = await this.teamScoringSettings.get();
+    const scopedAssignedForScoring = allEnrollments.filter(
+      (e) =>
+        memberIds.includes(e.userId) &&
+        e.type === "assigned" &&
+        e.status !== "withdrawn" &&
+        courseById.has(e.courseId) &&
+        courseInScope(e.courseId)
+    );
+    const courseTitleById = new Map(allCourses.map((c) => [c.courseId, c.title]));
+    const memberWorstStatuses = computeMemberWorstStatuses(memberIds, scopedAssignedForScoring, courseTitleById, failedAttemptsByKey, today);
+    const groupScoreResult = computeGroupScore(memberWorstStatuses, scoringSettings);
+    const nameByMemberId = new Map(members.map((m) => [m.userId, m.userDisplayName]));
+    const atRiskMembers = buildAtRiskMembers(memberWorstStatuses, nameByMemberId, scoringSettings);
+
+    const individualProgress = (
+      await Promise.all(
+        enrollments.map(async (e) => {
+          const member = memberById.get(e.userId);
+          const course = courseById.get(e.courseId);
+          const memberAttempts = attempts.filter((a) => a.userId === e.userId && a.courseId === e.courseId);
+          const latest = memberAttempts.sort((a, b) => b.attemptedAt.getTime() - a.attemptedAt.getTime())[0];
+          // Workflow 27 ("Course Progress") — Overall Progress ถ่วงน้ำหนัก
+          // (Lesson/Assessment/Lab/Manager Assessment) โชว์คู่กับ
+          // progressPercent เดิม ไม่ได้แทนที่ (ดู ProgressService.computeOverallProgress).
+          const weighted = await this.progress.computeOverallProgress(e.userId, e.courseId);
+          const health = classifyHealth(e);
+          // "เกินกำหนด/สอบตกครั้งนี้ทำให้ทีมเสียไป N คะแนน" (design doc §5.3
+          // point 3) — this ROW's own health/dueDate, not the member's
+          // team-wide worst status, since a manager reading this specific
+          // row wants to know what THIS course is costing, not their whole
+          // team total.
+          let pointsLost: number | undefined;
+          if (e.type === "assigned" && (health === "at-risk" || health === "urgent")) {
+            let weeksOverdue = 0;
+            if (health === "urgent" && e.dueDate) {
+              const daysOverdue = Math.floor((new Date(today).getTime() - new Date(e.dueDate).getTime()) / (24 * 60 * 60 * 1000));
+              weeksOverdue = Math.floor(daysOverdue / 7);
+            }
+            pointsLost = penaltyForMember(health, weeksOverdue, scoringSettings);
+          }
+          return {
+            enrollmentId: e.enrollmentId,
+            userId: e.userId,
+            userDisplayName: e.userDisplayName ?? member?.userDisplayName,
+            position: member?.position,
+            courseId: e.courseId,
+            courseCode: course?.code ?? e.courseId,
+            courseTitle: course?.title ?? "-",
+            progressPercent: e.progressPercent ?? (e.status === "passed" ? 100 : 0),
+            weightedOverallProgress: weighted.overallPercent,
+            latestScore: latest?.score,
+            passScore: course?.passScore,
+            dueDate: e.dueDate,
+            type: e.type,
+            status: rowStatus(e),
+            health,
+            pointsLost,
+            totalAttempts: totalAttemptsByKey.get(`${e.userId}::${e.courseId}`) ?? 0,
+            attemptsPassed: passedAttemptsByKey.get(`${e.userId}::${e.courseId}`) ?? 0,
+            attemptsFailed: failedAttemptsByKey.get(`${e.userId}::${e.courseId}`) ?? 0,
+            resetCount: resetCountByKey.get(`${e.userId}::${e.courseId}`) ?? 0,
+            updatedAt: e.updatedAt,
+          };
+        })
+      )
+    // Both urgent AND at-risk rise to the top (design doc §5.3 point 2 —
+    // previously only urgent did); urgent still ranks above at-risk since
+    // it's the more severe status.
+    ).sort((a, b) => {
+      const rank = (h: MemberHealth) => (h === "urgent" ? 2 : h === "at-risk" ? 1 : 0);
+      return rank(b.health) - rank(a.health);
+    });
+
+    const healthSummary: Record<MemberHealth, number> = { normal: 0, watch: 0, "at-risk": 0, urgent: 0 };
+    // One classification per member (their worst enrollment), not per row —
+    // matches the mockup's "สถานะ" being a per-person summary. Computed from
+    // each member's FULL enrollment history (courseInScope only, not
+    // cutoff/status-filtered) — "is this person struggling right now"
+    // shouldn't disappear just because the dateRange/status filter narrowed
+    // the table below to a different slice.
+    const worstHealthByMember = new Map<string, MemberHealth>();
+    const healthSourceEnrollments = allEnrollments.filter((e) => memberIds.includes(e.userId) && courseInScope(e.courseId));
+    for (const e of healthSourceEnrollments) {
+      const health = classifyHealth(e);
+      const current = worstHealthByMember.get(e.userId);
+      if (!current || HEALTH_RANK[health] > HEALTH_RANK[current]) worstHealthByMember.set(e.userId, health);
+    }
+    for (const userId of memberIds) {
+      healthSummary[worstHealthByMember.get(userId) ?? "normal"]++;
+    }
+
+    const alerts: Alert[] = [];
+    if (overdueEnrollments.length > 0) {
+      alerts.push({ severity: "critical", message: `ลูกทีม ${new Set(overdueEnrollments.map((e) => e.userId)).size} คนเรียนรายวิชาบังคับเกินกำหนด` });
+    }
+    if (assignedEnrollments.length > 0 && pct(assignedPassed.length, assignedEnrollments.length) < 70) {
+      alerts.push({ severity: "warning", message: `รายวิชาบังคับผ่านเพียง ${pct(assignedPassed.length, assignedEnrollments.length)}% ของที่มอบหมาย` });
+    }
+    for (const [key, count] of failedAttemptsByKey) {
+      if (count >= 3) {
+        const [userId, courseId] = key.split("::");
+        const name = memberById.get(userId)?.userDisplayName ?? userId;
+        const code = courseById.get(courseId)?.code ?? courseId;
+        alerts.push({ severity: "critical", message: `${name} สอบ ${code} ไม่ผ่านมาแล้ว ${count} ครั้ง` });
+      }
+    }
+    if (pendingRequestRows.length > 0) {
+      alerts.push({ severity: "warning", message: `มีคำขอลงทะเบียนรออนุมัติ ${pendingRequestRows.length} รายการ` });
+    }
+
+    // notPassed is shown as "เหลือ N คนยังไม่ผ่าน" (N *people*), but one
+    // person can have several assigned-but-unpassed enrollment rows — count
+    // distinct users, not rows, so it can never exceed the team's headcount.
+    const notPassedUserIds = new Set(
+      assignedEnrollments.filter((e) => e.status !== "passed").map((e) => e.userId)
+    );
+    const mandatoryCompliance = {
+      rate: pct(assignedPassed.length, assignedEnrollments.length),
+      notPassed: notPassedUserIds.size,
+    };
+
+    return {
+      teamSize: members.length,
+      members: members.map((m) => ({ userId: m.userId, userDisplayName: m.userDisplayName, position: m.position })),
+      completionRate,
+      activeLearners,
+      overdueCount: overdueEnrollments.length,
+      mandatoryCompliance,
+      avgScore,
+      learningHours,
+      availableProducts,
+      monthlyCompletion,
+      trends,
+      skillCoverage,
+      productReadiness,
+      learningFunnel,
+      healthSummary,
+      groupScore: groupScoreResult?.groupScore ?? null,
+      groupScoreModel: "hybrid",
+      passedMemberCount: groupScoreResult?.passedMemberCount ?? 0,
+      mandatoryMemberCount: groupScoreResult?.mandatoryMemberCount ?? 0,
+      atRiskMembers,
+      individualProgress,
+      alerts,
+      pendingRequests: pendingRequestRows.map((r) => ({
+        requestId: r.requestId,
+        userId: r.userId,
+        userDisplayName: r.userDisplayName,
+        courseId: r.courseId,
+        courseCode: courseById.get(r.courseId)?.code ?? r.courseId,
+        courseTitle: courseById.get(r.courseId)?.title ?? "-",
+        reason: r.reason,
+        requestedAt: r.requestedAt,
+      })),
+    };
+  }
+}

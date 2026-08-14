@@ -1,0 +1,149 @@
+import Link from "next/link";
+import { Clock, Lock, Sparkles } from "lucide-react";
+import { Pill } from "@/components/ui/Pill";
+import type { Course, CourseLevel } from "@/lib/api";
+
+// Beginner / Intermediate / Advanced — matches the color scheme in the NDPP
+// curriculum design document (teal-green / amber / crimson).
+export const LEVEL_TONE: Record<CourseLevel, "teal" | "amber" | "red"> = {
+  "101": "teal",
+  "201": "amber",
+  "301": "red",
+  "401": "red",
+  "501": "red",
+};
+
+export const LEVEL_COLOR: Record<CourseLevel, string> = {
+  "101": "#0F766E",
+  "201": "#C88A00",
+  "301": "#B91C1C",
+  "401": "#B91C1C",
+  "501": "#B91C1C",
+};
+
+export const LEVEL_LABEL: Record<CourseLevel, string> = {
+  "101": "Beginner",
+  "201": "Intermediate",
+  "301": "Advanced",
+  "401": "Advanced",
+  "501": "Advanced",
+};
+
+// Course-code -> logo lookup. Drop files in public/courses/ and add an entry
+// here; courses without one just show the level accent bar with no image.
+const COURSE_THUMBNAILS: Record<string, string> = {
+  NDPP101: "/courses/ndpp101.png",
+};
+
+export type CourseCardProps = {
+  course: Course;
+  href: string;
+  locked?: boolean;
+  recommended?: boolean;
+  progress: number;
+  statusLabel: string;
+  dueDate?: string; // pre-formatted Thai date, e.g. "15 ส.ค. 2569"
+  enrolledCount?: number;
+};
+
+export default function CourseCard({
+  course,
+  href,
+  locked,
+  recommended,
+  progress,
+  statusLabel,
+  dueDate,
+  enrolledCount,
+}: CourseCardProps) {
+  const thumbnailUrl = COURSE_THUMBNAILS[course.code];
+  const accentColor = LEVEL_COLOR[course.level] ?? "#6366f1";
+
+  const passed = statusLabel === "จบแล้ว";
+  const ctaLabel = passed ? "ดูใบประกาศ" : progress > 0 ? "เรียนต่อ" : "ลงทะเบียนเรียน";
+
+  const body = (
+    <>
+      {thumbnailUrl && (
+        <div className="w-full h-14 rounded-lg mb-2.5 flex items-center justify-center overflow-hidden bg-white border border-gray-200">
+          <img src={thumbnailUrl} alt={course.title} className="max-h-full max-w-full object-contain" />
+        </div>
+      )}
+
+      <div className="flex items-center justify-between mb-3">
+        <span className="text-[11px] font-bold text-teal bg-tealbg px-2 py-0.5 rounded">{course.code}</span>
+        <Pill tone={LEVEL_TONE[course.level]}>{LEVEL_LABEL[course.level]}</Pill>
+      </div>
+
+      {recommended && (
+        <div className="flex items-center gap-1 text-[11px] text-teal font-semibold mb-1.5">
+          <Sparkles size={11} /> แนะนำสำหรับคุณ
+        </div>
+      )}
+
+      <div className="text-[15px] font-semibold text-ink mb-1.5" style={{ minHeight: 44 }}>
+        {course.title}
+      </div>
+
+      <div className="flex items-center gap-3 text-[11.5px] text-muted mb-3">
+        <span className="flex items-center gap-1">
+          <Clock size={12} /> {course.hours} ชม.
+        </span>
+        <span>{course.tag}</span>
+      </div>
+
+      {(enrolledCount || dueDate) && (
+        <div className="text-[11px] text-muted mb-2">
+          {enrolledCount ? `👥 ${enrolledCount} คนกำลังเรียน` : ""}
+          {enrolledCount && dueDate ? " · " : ""}
+          {dueDate ? `⏰ ครบกำหนด ${dueDate}` : ""}
+        </div>
+      )}
+
+      {locked ? (
+        <div className="flex items-center gap-1.5 rounded-lg px-3 py-2 bg-gray-100 text-[11.5px] text-muted">
+          <Lock size={12} /> ต้องผ่าน {course.prerequisiteCourseCode} ก่อน
+        </div>
+      ) : progress > 0 ? (
+        <div className="mb-2">
+          <div className="rounded-full h-1.5 mb-1" style={{ background: "#EEF0F3" }}>
+            <div
+              className="rounded-full h-1.5"
+              style={{ width: `${progress}%`, background: progress === 100 ? "#0F766E" : "#C88A00" }}
+            />
+          </div>
+          <span className="text-[11px] text-muted">{statusLabel}</span>
+        </div>
+      ) : (
+        <div className="mb-2">
+          <Pill tone="neutral">{statusLabel}</Pill>
+        </div>
+      )}
+
+      {!locked &&
+        (passed ? (
+          <div className="mt-2 w-full text-center rounded-lg border border-gray-300 text-ink text-[13px] font-semibold py-2">
+            {ctaLabel}
+          </div>
+        ) : (
+          <div className="mt-2 w-full text-center rounded-lg bg-ink text-white text-[13px] font-semibold py-2">{ctaLabel}</div>
+        ))}
+    </>
+  );
+
+  if (locked) {
+    return (
+      <div className="rounded-2xl border border-gray-200 bg-white overflow-hidden opacity-60 cursor-not-allowed">
+        <div className="h-[5px]" style={{ background: accentColor }} />
+        <div className="p-5">{body}</div>
+      </div>
+    );
+  }
+
+  return (
+    <Link href={href} className="rounded-2xl border border-gray-200 bg-white overflow-hidden hover:shadow-md transition-shadow block">
+      <div className="h-[5px]" style={{ background: accentColor }} />
+      <div className="p-5">{body}</div>
+    </Link>
+  );
+}

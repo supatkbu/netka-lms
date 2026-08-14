@@ -1,0 +1,20 @@
+NDPP-M01|NDPP: 01. Privacy Foundation
+NDPP-M02|NDPP: 02. Privacy Law & Compliance
+NDPP-M03|NDPP: 03. Data Governance
+NDPP-M04|NDPP: 04. Product Foundation
+NDPP-M05|NDPP: 05. Product Architecture
+NDPP-M06|NDPP: 06. Infrastructure
+NDPP-M07|NDPP: 07. Installation
+NDPP-M08|NDPP: 08. Configuration
+NDPP-M09|NDPP: 09. Functional Modules
+NDPP-M10|NDPP: 10. Workflow Engine
+NDPP-M11|NDPP: 11. API & Integration
+NDPP-M12|NDPP: 12. Security
+NDPP-M13|NDPP: 13. Database
+NDPP-M14|NDPP: 14. Monitoring
+NDPP-M15|NDPP: 15. Troubleshooting
+NDPP-M16|NDPP: 16. Administration
+NDPP-M17|NDPP: 17. AI Features
+NDPP-M18|NDPP: 18. Implementation Methodology
+NDPP-M19|NDPP: 19. Best Practice
+NDPP-M20|NDPP: 20. Certification

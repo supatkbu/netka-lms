@@ -1,0 +1,787 @@
+import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { InjectRepository } from "@nestjs/typeorm";
+import { MoreThan, Repository } from "typeorm";
+import { Quiz, QuizPublishStatus, QuizQuestion } from "./quiz.entity";
+import { QuizAttempt } from "./quiz-attempt.entity";
+import { PresentedQuestion, QuizAttemptDraft } from "./quiz-attempt-draft.entity";
+import { EnrollmentsService } from "../enrollments/enrollments.service";
+import { CertificatesService } from "../certificates/certificates.service";
+import { ContentService } from "../content/content.service";
+import { CoursesService } from "../courses/courses.module";
+import { KeycloakAdminClient, displayName } from "../common/keycloak/keycloak-admin.client";
+import { PracticalService } from "../practical/practical.module";
+import { NotificationsService } from "../notifications/notifications.service";
+// Entity-only import (not ProgressModule) — ProgressModule already imports
+// PracticalModule (which this module also imports), so importing
+// ProgressModule back here would be circular. Same convention
+// progress.service.ts itself uses for TeamMembership/ManagerSkillEvaluation.
+// Only needs a read (Workflow 29's "ตรวจ Manager Approval ถ้ากำหนด" gate),
+// not the rest of ProgressService.
+import { ManagerCourseEvaluation } from "../progress/manager-course-evaluation.entity";
+
+export interface QuizSettings {
+  chapterId?: string;
+  lessonId?: string;
+  examType?: "Quiz" | "Final Exam" | "Pre-test" | "Post-test";
+  language?: "TH" | "EN" | "TH+EN";
+  title?: string;
+  description?: string;
+  product?: string;
+  level?: "101" | "201" | "301" | "401";
+  targetAudience?: string[];
+  version?: string;
+  ownerUserId?: string;
+  reviewerUserId?: string;
+  randomizeQuestions?: boolean;
+  shuffleChoices?: boolean;
+  timeLimitMinutes?: number;
+  maxAttempts?: number;
+  showAnswersAfter?: boolean;
+  showScoreImmediately?: boolean;
+  keepBestScore?: boolean;
+  requireLessonComplete?: boolean;
+  preventBacktrack?: boolean;
+  isScenarioBased?: boolean;
+  issuesCertificate?: boolean;
+  requireManagerApproval?: boolean;
+  revealAnswersAfterAttempts?: number;
+  questionsPerSet?: number;
+}
+
+@Injectable()
+export class QuizService {
+  constructor(
+    @InjectRepository(Quiz) private quizRepo: Repository<Quiz>,
+    @InjectRepository(QuizAttempt) private attemptRepo: Repository<QuizAttempt>,
+    @InjectRepository(QuizAttemptDraft) private draftRepo: Repository<QuizAttemptDraft>,
+    @InjectRepository(ManagerCourseEvaluation) private managerEvalRepo: Repository<ManagerCourseEvaluation>,
+    private enrollments: EnrollmentsService,
+    private certificates: CertificatesService,
+    private content: ContentService,
+    private courses: CoursesService,
+    private keycloakAdmin: KeycloakAdminClient,
+    private practicals: PracticalService,
+    private notifications: NotificationsService
+  ) {}
+
+  // Admin wizard's "ตั้งแบบทดสอบ" step (Section 0/9 of the plan). `settings`
+  // is always the form's COMPLETE current state, not a partial patch — so
+  // an omitted/undefined field here means "no limit"/"unset", not "leave
+  // whatever was there before". Falling back to `existing` for these would
+  // make it impossible to ever clear a maxAttempts/timeLimitMinutes once
+  // set, since JSON.stringify drops undefined keys and the fallback would
+  // silently keep resurrecting the old value.
+  async upsertForCourse(
+    courseId: string,
+    passScore: number,
+    questions: QuizQuestion[],
+    settings: QuizSettings = {}
+  ): Promise<Quiz> {
+    const existing = await this.quizRepo.findOneBy({ courseId });
+    return this.quizRepo.save({
+      ...existing,
+      courseId,
+      passScore,
+      questions,
+      // Saving the exam-builder form is never itself a publish/unpublish
+      // action (see setPublishStatus) — a brand-new quiz (no `existing` row)
+      // starts life as "draft" so it stays invisible to learners until an
+      // admin explicitly publishes it; editing an existing quiz keeps
+      // whatever status it already had.
+      status: existing?.status ?? "draft",
+      chapterId: settings.chapterId,
+      lessonId: settings.lessonId,
+      examType: settings.examType ?? "Quiz",
+      language: settings.language ?? "TH",
+      title: settings.title,
+      description: settings.description,
+      product: settings.product,
+      level: settings.level,
+      targetAudience: settings.targetAudience,
+      version: settings.version || "v1.0",
+      ownerUserId: settings.ownerUserId,
+      reviewerUserId: settings.reviewerUserId,
+      // Default true (not false) as of the anti-AI-lookup hardening pass —
+      // a fresh question/choice shuffle on every attempt (see
+      // buildPresentedQuestions) makes it harder to just paste a shared
+      // static answer key. An admin explicitly setting false still wins;
+      // this only changes what a brand-new quiz gets when the form doesn't
+      // send a value at all.
+      randomizeQuestions: settings.randomizeQuestions ?? true,
+      shuffleChoices: settings.shuffleChoices ?? true,
+      timeLimitMinutes: settings.timeLimitMinutes,
+      maxAttempts: settings.maxAttempts,
+      showAnswersAfter: settings.showAnswersAfter ?? false,
+      showScoreImmediately: settings.showScoreImmediately ?? true,
+      keepBestScore: settings.keepBestScore ?? false,
+      requireLessonComplete: settings.requireLessonComplete ?? false,
+      preventBacktrack: settings.preventBacktrack ?? false,
+      isScenarioBased: settings.isScenarioBased ?? false,
+      issuesCertificate: settings.issuesCertificate ?? true,
+      requireManagerApproval: settings.requireManagerApproval ?? false,
+      revealAnswersAfterAttempts: settings.revealAnswersAfterAttempts ?? 3,
+      questionsPerSet: settings.questionsPerSet ?? 20,
+    });
+  }
+
+  // Workflow 16, ขั้นตอน 12 "Publish Assessment" — a distinct action from
+  // saving the exam-builder form (upsertForCourse never touches status on
+  // its own). Publishing requires the exam set to actually be usable: at
+  // least one "ready" question (draft/need_review questions are invisible
+  // to learners anyway — see isQuestionReady) and a title, same bar
+  // PublishCourseStep's checklist holds courses to.
+  async setPublishStatus(courseId: string, status: QuizPublishStatus): Promise<Quiz> {
+    const quiz = await this.quizRepo.findOneBy({ courseId });
+    if (!quiz) throw new NotFoundException("ยังไม่มีชุดข้อสอบสำหรับรายวิชานี้");
+    if (status === "published") {
+      const readyCount = quiz.questions.filter((q) => this.isQuestionReady(q.status)).length;
+      if (readyCount === 0) {
+        throw new BadRequestException("ต้องมีคำถามสถานะพร้อมใช้งานอย่างน้อย 1 ข้อก่อน Publish");
+      }
+      if (!quiz.title?.trim()) {
+        throw new BadRequestException("ต้องตั้งชื่อชุดข้อสอบก่อน Publish");
+      }
+    }
+    quiz.status = status;
+    return this.quizRepo.save(quiz);
+  }
+
+  // Best score per course for this user, from real QuizAttempt history —
+  // powers the Learning Path's "คะแนน" column without a new fabricated field.
+  async getBestScoresForUser(userId: string): Promise<Record<string, number>> {
+    const attempts = await this.attemptRepo.find({ where: { userId } });
+    const best: Record<string, number> = {};
+    for (const a of attempts) {
+      if (!(a.courseId in best) || a.score > best[a.courseId]) best[a.courseId] = a.score;
+    }
+    return best;
+  }
+
+  async getForCourse(courseId: string): Promise<Quiz | null> {
+    return this.quizRepo.findOneBy({ courseId });
+  }
+
+  // Admin correction tooling — lists one user's real attempt history for one
+  // course so an admin can pick which attempt to correct (e.g. a grading
+  // error), rather than only ever seeing the current best score.
+  getAttemptsForUserCourse(userId: string, courseId: string): Promise<QuizAttempt[]> {
+    return this.attemptRepo.find({ where: { userId, courseId }, order: { attemptedAt: "DESC" } });
+  }
+
+  /**
+   * Admin-only correction of a historical QuizAttempt (e.g. a grading
+   * mistake) — re-derives pass/fail and re-applies the exact same
+   * enrollment/certificate consequences submit() would have applied, so a
+   * corrected score doesn't just change a number on a report while the
+   * real enrollment status/certificate silently stays wrong.
+   */
+  async correctAttempt(attemptId: string, dto: { score?: number; passed?: boolean }): Promise<QuizAttempt> {
+    const attempt = await this.attemptRepo.findOneBy({ quizAttemptId: attemptId });
+    if (!attempt) throw new NotFoundException("Quiz attempt not found");
+    const quiz = await this.quizRepo.findOneBy({ courseId: attempt.courseId });
+    if (!quiz) throw new NotFoundException("No quiz configured for this course");
+
+    const newScore = dto.score ?? attempt.score;
+    const newPassed = dto.passed ?? newScore >= quiz.passScore;
+    await this.attemptRepo.update(attemptId, { score: newScore, passed: newPassed });
+
+    // Same "keepBestScore" semantics submit() uses: if the quiz keeps the
+    // best-ever attempt, a pass on ANY attempt (including this corrected
+    // one) counts; otherwise only the most recent attempt's outcome does.
+    const allAttempts = await this.attemptRepo.find({
+      where: { userId: attempt.userId, courseId: attempt.courseId },
+      order: { attemptedAt: "DESC" },
+    });
+    const effectivePassed = quiz.keepBestScore ? allAttempts.some((a) => a.passed) : allAttempts[0]?.passed ?? false;
+
+    if (effectivePassed) {
+      await this.enrollments.markPassed(attempt.enrollmentId);
+      // Same practical-assessment gate as submit() — a corrected quiz score
+      // alone can't mint a certificate while required hands-on work is
+      // still unreviewed/unpassed.
+      const practicalPending = await this.practicals.hasUnpassedRequiredPractical(attempt.userId, attempt.courseId);
+      if (quiz.issuesCertificate && !practicalPending) {
+        const existingCerts = await this.certificates.findForUser(attempt.userId);
+        const alreadyIssued = existingCerts.some((c) => c.courseId === attempt.courseId);
+        if (!alreadyIssued) {
+          const [course, kcUser] = await Promise.all([
+            this.courses.get(attempt.courseId),
+            this.keycloakAdmin.listAllUsers().then((users) => users.find((u) => u.id === attempt.userId)),
+          ]);
+          await this.certificates.issue(attempt.userId, displayName(kcUser), attempt.courseId, course.title);
+        }
+      }
+    } else {
+      await this.enrollments.markQuizFailed(attempt.enrollmentId);
+    }
+
+    return this.attemptRepo.findOneByOrFail({ quizAttemptId: attemptId });
+  }
+
+  // "draft"/"need_review" questions are the admin's in-progress exam-builder
+  // state, not exam-ready — treated as if they don't exist yet for both the
+  // learner-facing quiz and scoring (see submit() below). Undefined status
+  // (quizzes authored before this field existed) counts as ready, so
+  // existing working quizzes aren't suddenly hidden.
+  private isQuestionReady(status?: string): boolean {
+    return status !== "draft" && status !== "need_review";
+  }
+
+  // Learner-facing: never return correctIndex or explanation up front, or
+  // the quiz answers leak straight through the network tab before
+  // submission. When randomizeQuestions/shuffleChoices are on,
+  // `questionOrder`/each question's `choiceOrder` carry the ORIGINAL
+  // indices so the frontend can put answers back in storage order before
+  // submitting — submit()'s scoring below never has to know shuffling
+  // happened. Draft/need_review questions are excluded from `questionOrder`
+  // entirely, so they're never shown and never counted (their ORIGINAL
+  // index is simply absent from the order, which submit() also treats as
+  // absent from scoring).
+  // Multiple independent question-sets per course (Section: "สร้างแบบทดสอบของ
+  // แต่ละรายวิชาไว้ 3 ชุด") — stored as ONE array in set order (e.g. a
+  // questionsPerSet:20 course with 60 questions = indices 0-19 set 1, 20-39
+  // set 2, 40-59 set 3), one random set picked per attempt so retaking after
+  // a reveal+reset doesn't show the exact questions the learner just saw
+  // answers for. A course whose questions.length isn't an exact multiple of
+  // questionsPerSet (e.g. a course not yet updated to multiple sets) is
+  // treated as ONE set spanning everything it has — unchanged, existing
+  // behavior. questionsPerSet is per-quiz (not a fixed 20) so a course like
+  // ENG-PRETEST, whose 6-domain x 5-question structure is native to 30, can
+  // rotate 30-question sets instead of being forced into 20-question blocks
+  // that would split a skill domain across sets.
+  // excludeSetIndex (the set the learner's last attempt used) is left out of
+  // the random draw whenever more than one set exists, so two consecutive
+  // attempts never hand back the identical question set — still uniform
+  // random among every OTHER set, not a fixed round-robin order.
+  private pickQuestionSetRange(
+    totalQuestions: number,
+    questionsPerSet: number,
+    excludeSetIndex?: number | null
+  ): { start: number; end: number } {
+    const SET_SIZE = questionsPerSet > 0 ? questionsPerSet : 20;
+    const totalSets = totalQuestions > 0 && totalQuestions % SET_SIZE === 0 ? totalQuestions / SET_SIZE : 1;
+    let chosenSet: number;
+    if (totalSets > 1 && excludeSetIndex != null && excludeSetIndex >= 0 && excludeSetIndex < totalSets) {
+      const pool = Array.from({ length: totalSets }, (_, i) => i).filter((i) => i !== excludeSetIndex);
+      chosenSet = pool[Math.floor(Math.random() * pool.length)];
+    } else {
+      chosenSet = Math.floor(Math.random() * totalSets);
+    }
+    const start = totalSets === 1 ? 0 : chosenSet * SET_SIZE;
+    const end = totalSets === 1 ? totalQuestions : start + SET_SIZE;
+    return { start, end };
+  }
+
+  // Parses a question's skill/sub-skill for the skill-gap summary — only
+  // questions actually authored with a `skill` field participate (most
+  // existing quizzes' questions predate this and simply have none, so they
+  // contribute nothing rather than a fabricated entry).
+  private questionSkillTag(q: QuizQuestion): { skill: string; subSkill: string } | null {
+    if (!q.skill) return null;
+    const subSkillTag = q.tags?.find((t) => t.startsWith("SubSkill:"));
+    const subSkill = subSkillTag ? subSkillTag.slice("SubSkill:".length) : q.skill;
+    return { skill: q.skill, subSkill };
+  }
+
+  // Workflow 24 ข้อ "จบทุก Lesson -> เข้าสู่ Post-test": whether this learner
+  // is allowed to see/take this quiz's real questions right now.
+  // requireLessonComplete is the admin-configurable opt-in gate (any exam
+  // type); examType:"Post-test" ALSO implies it automatically, so tagging a
+  // quiz as a Post-test is sufficient on its own — an admin doesn't have to
+  // separately remember to tick requireLessonComplete for the gate the label
+  // itself implies. Previously this flag was only read by the frontend to
+  // hide the quiz panel in the UI — getForLearner/startAttempt/submit never
+  // checked it themselves, so calling the API directly bypassed the gate
+  // entirely.
+  private async isLessonGateOpen(quiz: Quiz, userId: string): Promise<boolean> {
+    const gated = quiz.requireLessonComplete || quiz.examType === "Post-test";
+    if (!gated) return true;
+    return this.content.areAllChaptersComplete(userId, quiz.courseId);
+  }
+
+  // Shared by submit()'s maxAttempts/3-strikes checks AND getForLearner()'s
+  // proactive "attempts exhausted" flag — same "since last reset" boundary
+  // in both places (see submit()'s comment on why lifetime-all would be
+  // wrong) so the count a learner sees before starting matches exactly what
+  // submit() itself will enforce.
+  async getAttemptsUsedSinceReset(userId: string, courseId: string): Promise<number> {
+    const lastResetAt = await this.content.getLastResetAt(userId, courseId);
+    return this.attemptRepo.count({
+      where: { userId, courseId, ...(lastResetAt ? { attemptedAt: MoreThan(lastResetAt) } : {}) },
+    });
+  }
+
+  private shuffle(n: number): number[] {
+    const order = Array.from({ length: n }, (_, i) => i);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    return order;
+  }
+
+  // Shared by getForLearner (ephemeral preview) and startAttempt (the same
+  // draw, but frozen into a QuizAttemptDraft so it survives a refresh) — one
+  // random question-set draw + one random question/choice shuffle, kept in
+  // exactly one place so the two callers can never drift out of sync.
+  private buildPresentedQuestions(
+    quiz: Quiz,
+    excludeSetIndex?: number | null
+  ): { questionOrder: number[]; questions: PresentedQuestion[] } {
+    const { start, end } = this.pickQuestionSetRange(quiz.questions.length, quiz.questionsPerSet, excludeSetIndex);
+    const readyIndices = quiz.questions
+      .map((_, i) => i)
+      .filter((i) => i >= start && i < end && this.isQuestionReady(quiz.questions[i].status));
+    const questionOrder = quiz.randomizeQuestions
+      ? this.shuffle(readyIndices.length).map((i) => readyIndices[i])
+      : readyIndices;
+    const questions = questionOrder.map((i) => {
+      const q = quiz.questions[i];
+      const choiceOrder = quiz.shuffleChoices ? this.shuffle(q.choices.length) : q.choices.map((_, ci) => ci);
+      return {
+        questionText: q.questionText,
+        questionType: q.questionType,
+        points: q.points ?? 1,
+        choiceOrder,
+        choices: choiceOrder.map((ci) => q.choices[ci]),
+      };
+    });
+    return { questionOrder, questions };
+  }
+
+  async getForLearner(courseId: string, userId?: string) {
+    const quiz = await this.quizRepo.findOneBy({ courseId });
+    // A "draft" quiz (not yet Published — Workflow 16 ขั้นตอน 12) is treated
+    // exactly like "no quiz configured": same null contract getForLearner
+    // already used for courses with none, so the frontend's existing
+    // "ยังไม่มีแบบทดสอบสำหรับรายวิชานี้" placeholder covers this for free.
+    if (!quiz || quiz.status !== "published") return null;
+
+    // Real, server-enforced version of the same gate the frontend's
+    // requireLessonComplete UI check computes for itself — never send real
+    // questions/answers down the wire while it's locked, since the frontend
+    // check alone was only ever a display convenience, not access control.
+    if (userId && !(await this.isLessonGateOpen(quiz, userId))) {
+      return {
+        quizId: quiz.quizId,
+        title: quiz.title,
+        examType: quiz.examType,
+        passScore: quiz.passScore,
+        timeLimitMinutes: quiz.timeLimitMinutes,
+        maxAttempts: quiz.maxAttempts,
+        attemptsUsed: undefined,
+        showScoreImmediately: quiz.showScoreImmediately,
+        preventBacktrack: quiz.preventBacktrack,
+        isScenarioBased: quiz.isScenarioBased,
+        requireLessonComplete: true,
+        questionOrder: [],
+        questions: [],
+      };
+    }
+
+    // Proactive gate — lets the frontend show "คุณใช้สิทธิ์ทำแบบทดสอบครบแล้ว"
+    // up front instead of only finding out via a submit()-time 400 after
+    // filling out the whole form. userId is optional only so any old
+    // caller that doesn't pass it keeps working (just without this field).
+    const attemptsUsed = userId ? await this.getAttemptsUsedSinceReset(userId, courseId) : undefined;
+
+    // Whatever set the learner's most recent attempt on this course used —
+    // excluded from this draw so a retake never repeats the same set (see
+    // pickQuestionSetRange).
+    const lastAttempt = userId
+      ? await this.attemptRepo.findOne({ where: { userId, courseId }, order: { attemptedAt: "DESC" } })
+      : null;
+    const { questionOrder, questions } = this.buildPresentedQuestions(quiz, lastAttempt?.setIndex);
+
+    return {
+      quizId: quiz.quizId,
+      title: quiz.title,
+      examType: quiz.examType,
+      passScore: quiz.passScore,
+      timeLimitMinutes: quiz.timeLimitMinutes,
+      maxAttempts: quiz.maxAttempts,
+      attemptsUsed,
+      showScoreImmediately: quiz.showScoreImmediately,
+      preventBacktrack: quiz.preventBacktrack,
+      isScenarioBased: quiz.isScenarioBased,
+      requireLessonComplete: quiz.requireLessonComplete,
+      questionOrder,
+      questions,
+    };
+  }
+
+  /**
+   * Starts (or resumes) an Assessment Attempt: creates a QuizAttemptDraft
+   * row the first time a learner opens this quiz, so there's a real record
+   * of "started but not yet submitted" — and hands back the SAME frozen
+   * question/choice order + whatever answers were autosaved on every later
+   * call, instead of reshuffling a fresh draw each time (which would
+   * silently desync from answers already picked). One draft per
+   * user+course (see QuizAttemptDraft's unique constraint), so reopening
+   * the quiz before submitting always resumes rather than duplicating.
+   */
+  async startAttempt(courseId: string, userId: string) {
+    // Same "no quiz configured" contract as getForLearner (null, not a
+    // 404) — most courses genuinely have none yet, and the frontend's
+    // "ยังไม่มีแบบทดสอบสำหรับรายวิชานี้" placeholder relies on that.
+    const quiz = await this.quizRepo.findOneBy({ courseId });
+    if (!quiz || quiz.status !== "published") return null;
+
+    // Same server-side gate as getForLearner — locked out before a
+    // QuizAttemptDraft is ever created, so a learner can't get a frozen
+    // question draw started early and just wait for lessons to unlock the
+    // display around it.
+    if (!(await this.isLessonGateOpen(quiz, userId))) {
+      return {
+        quizId: quiz.quizId,
+        title: quiz.title,
+        examType: quiz.examType,
+        passScore: quiz.passScore,
+        timeLimitMinutes: quiz.timeLimitMinutes,
+        maxAttempts: quiz.maxAttempts,
+        attemptsUsed: undefined,
+        showScoreImmediately: quiz.showScoreImmediately,
+        preventBacktrack: quiz.preventBacktrack,
+        isScenarioBased: quiz.isScenarioBased,
+        requireLessonComplete: true,
+        questionOrder: [],
+        questions: [],
+        draftId: undefined,
+        answers: [],
+      };
+    }
+
+    const attemptsUsed = await this.getAttemptsUsedSinceReset(userId, courseId);
+    const existing = await this.draftRepo.findOneBy({ userId, courseId });
+
+    let questionOrder: number[];
+    let questions: PresentedQuestion[];
+    let draftId: string;
+
+    if (existing) {
+      questionOrder = existing.questionOrder;
+      questions = existing.presentedQuestions;
+      draftId = existing.draftId;
+    } else {
+      const lastAttempt = await this.attemptRepo.findOne({ where: { userId, courseId }, order: { attemptedAt: "DESC" } });
+      const built = this.buildPresentedQuestions(quiz, lastAttempt?.setIndex);
+      questionOrder = built.questionOrder;
+      questions = built.questions;
+      const saved = await this.draftRepo.save({ userId, courseId, questionOrder, presentedQuestions: questions, answers: {} });
+      draftId = saved.draftId;
+    }
+
+    const draftAnswers = existing?.answers ?? {};
+    const answers = questions.map((_, i) => draftAnswers[i] ?? -1);
+
+    return {
+      quizId: quiz.quizId,
+      title: quiz.title,
+      examType: quiz.examType,
+      passScore: quiz.passScore,
+      timeLimitMinutes: quiz.timeLimitMinutes,
+      maxAttempts: quiz.maxAttempts,
+      attemptsUsed,
+      showScoreImmediately: quiz.showScoreImmediately,
+      preventBacktrack: quiz.preventBacktrack,
+      isScenarioBased: quiz.isScenarioBased,
+      requireLessonComplete: quiz.requireLessonComplete,
+      questionOrder,
+      questions,
+      draftId,
+      answers,
+    };
+  }
+
+  // Autosave for one answered question (Section: "บันทึกคำตอบชั่วคราว") — a
+  // sparse per-question PATCH rather than resending the whole answers array,
+  // so a flaky connection only risks losing the single in-flight keystroke's
+  // worth of change, not the entire attempt.
+  async saveDraftAnswer(courseId: string, userId: string, questionIndex: number, choiceIndex: number): Promise<{ saved: true }> {
+    const draft = await this.draftRepo.findOneBy({ userId, courseId });
+    if (!draft) {
+      throw new NotFoundException("ยังไม่ได้เริ่มทำแบบทดสอบนี้ — กรุณาเปิดหน้าแบบทดสอบใหม่อีกครั้ง");
+    }
+    if (questionIndex < 0 || questionIndex >= draft.presentedQuestions.length) {
+      throw new BadRequestException("ลำดับคำถามไม่ถูกต้อง");
+    }
+    await this.draftRepo.update(draft.draftId, { answers: { ...draft.answers, [questionIndex]: choiceIndex } });
+    return { saved: true };
+  }
+
+  // Explicit "I'm abandoning this attempt" signal (learner closes the quiz
+  // modal without submitting) — deletes the in-progress draft so the NEXT
+  // startAttempt() draws a genuinely fresh question/choice shuffle instead
+  // of resuming the same frozen order forever. Distinct from an accidental
+  // page refresh, which never calls this and correctly keeps resuming the
+  // same draft (see startAttempt's own comment) — only a deliberate close
+  // counts as "start over," not every reload. A no-op (not an error) if no
+  // draft exists, since closing right after already submitting is a normal,
+  // harmless case to hit this from.
+  async abandonDraft(courseId: string, userId: string): Promise<{ ok: true }> {
+    await this.draftRepo.delete({ userId, courseId });
+    return { ok: true };
+  }
+
+  /**
+   * Scores the submission server-side, records a QuizAttempt (real history
+   * for the Retry Loop), and on pass: marks the enrollment passed + issues
+   * a Certificate. On fail: marks the enrollment back to in-progress, same
+   * as the Retry Loop already did before this feature existed.
+   *
+   * Scoring is now weighted by each question's `points` (Section 5 of the
+   * plan) instead of every question counting equally.
+   */
+  async submit(params: {
+    userId: string;
+    userDisplayName: string;
+    courseId: string;
+    courseTitle: string;
+    enrollmentId: string;
+    answers: number[];
+    // Which original quiz.questions indices getForLearner() actually
+    // presented for this attempt (its questionOrder, unsorted) — needed so
+    // a 3-question-set course only gets scored/revealed against the ONE
+    // 20-question set the learner actually saw, not all 60 stored
+    // questions. Optional + defaults to "every ready question" so older
+    // clients that don't send it keep the pre-existing single-set
+    // behavior exactly as before.
+    presentedIndices?: number[];
+    // How many times the learner's tab/window lost focus during this
+    // attempt (see frontend visibilitychange listener) — optional/nullable
+    // so older clients that don't send it just record null, same "absent
+    // means not tracked yet" convention as setIndex/skillBreakdown above.
+    tabSwitchCount?: number;
+  }): Promise<{
+    score: number;
+    passed: boolean;
+    certificateId?: string;
+    // Workflow 29 ขั้นตอน "แสดงสิ่งที่ยังขาด" — set only when passed but no
+    // certificateId came back: the learner passed the quiz itself, but the
+    // cert is still gated on something else (required practical work,
+    // manager approval). Lets the frontend explain WHY, instead of the
+    // banner just going quiet with no certificate and no explanation.
+    certificatePending?: boolean;
+    certificateBlockedReasons?: string[];
+    correctAnswers?: number[];
+    explanations?: (string | undefined)[];
+    skillBreakdown?: { skill: string; subSkill: string; correct: boolean }[];
+    quizAttemptId: string;
+  }> {
+    const quiz = await this.quizRepo.findOneBy({ courseId: params.courseId });
+    if (!quiz || quiz.status !== "published") throw new NotFoundException("No quiz configured for this course");
+
+    // Hard stop — closes the same gate getForLearner/startAttempt already
+    // refuse to send real questions past; without this, submit() itself
+    // was still reachable directly (e.g. replaying a captured request) even
+    // though the UI never let a learner reach the form.
+    if (!(await this.isLessonGateOpen(quiz, params.userId))) {
+      throw new BadRequestException("ต้องเรียนให้ครบทุกบทเรียนก่อนจึงจะทำแบบทดสอบนี้ได้");
+    }
+
+    // Enforces `timeLimitMinutes` server-side (Workflow 16 ขั้นตอน 5) — a
+    // grace buffer absorbs normal network/submit latency without opening a
+    // real loophole (a learner who genuinely ran out of time and stalls a
+    // few minutes past the limit still gets rejected). The stale draft is
+    // deleted so the NEXT startAttempt() builds a fresh one instead of
+    // resuming a draft that's already timed out (drafts are unique per
+    // user+course).
+    if (quiz.timeLimitMinutes) {
+      const draft = await this.draftRepo.findOneBy({ userId: params.userId, courseId: params.courseId });
+      if (draft) {
+        const elapsedMinutes = (Date.now() - draft.startedAt.getTime()) / 60000;
+        const GRACE_MINUTES = 2;
+        if (elapsedMinutes > quiz.timeLimitMinutes + GRACE_MINUTES) {
+          await this.draftRepo.delete({ userId: params.userId, courseId: params.courseId });
+          throw new BadRequestException("หมดเวลาทำแบบทดสอบ กรุณาเริ่มทำใหม่");
+        }
+      }
+    }
+
+    // Counted SINCE THE LAST RESET (same boundary as the 3-strikes check
+    // below), not lifetime-all — otherwise a reset (chapters + this quiz,
+    // manual or automatic) would relock the chapters but leave maxAttempts
+    // permanently exhausted forever, silently locking the learner out for
+    // good. QuizAttempt rows themselves are never deleted (real history for
+    // the Manager Dashboard); only the counting WINDOW moves.
+    if (quiz.maxAttempts) {
+      const attemptsUsed = await this.getAttemptsUsedSinceReset(params.userId, params.courseId);
+      if (attemptsUsed >= quiz.maxAttempts) {
+        throw new BadRequestException(
+          `ใช้สิทธิ์ทำแบบทดสอบครบ ${quiz.maxAttempts} ครั้งแล้วสำหรับรายวิชานี้`
+        );
+      }
+    }
+
+    // Restricted to the presented set (see presentedIndices' comment above)
+    // — otherwise a 3-question-set course would score/count against all 60
+    // stored questions instead of just the 20 the learner actually answered.
+    const presentedSet = params.presentedIndices ? new Set(params.presentedIndices) : null;
+    const wasPresented = (i: number) => !presentedSet || presentedSet.has(i);
+
+    // Draft/need_review questions never counted toward the denominator
+    // either — otherwise a question the learner was never shown (see
+    // getForLearner above) would still silently drag their score down.
+    const totalPoints = quiz.questions.reduce(
+      (sum, q, i) => (wasPresented(i) && this.isQuestionReady(q.status) ? sum + (q.points ?? 1) : sum),
+      0
+    );
+    const earnedPoints = quiz.questions.reduce(
+      (sum, q, i) =>
+        wasPresented(i) && this.isQuestionReady(q.status) && params.answers[i] === q.correctIndex ? sum + (q.points ?? 1) : sum,
+      0
+    );
+    const score = totalPoints > 0 ? Math.round((earnedPoints / totalPoints) * 100) : 0;
+
+    // Same range this attempt's questions came from — recorded so the NEXT
+    // getForLearner() call knows which set to exclude (see
+    // pickQuestionSetRange). Derived independently rather than trusting a
+    // client-sent index, same reasoning as scoring against presentedIndices.
+    const setIndex =
+      quiz.questionsPerSet > 0 && params.presentedIndices && params.presentedIndices.length > 0
+        ? Math.floor(Math.min(...params.presentedIndices) / quiz.questionsPerSet)
+        : null;
+
+    const skillBreakdown = quiz.questions
+      .map((q, i) => {
+        if (!wasPresented(i) || !this.isQuestionReady(q.status)) return null;
+        const tag = this.questionSkillTag(q);
+        if (!tag) return null;
+        return {
+          skill: tag.skill,
+          subSkill: tag.subSkill,
+          correct: params.answers[i] === q.correctIndex,
+          weight: q.weight ?? q.points ?? 1,
+        };
+      })
+      .filter((x): x is { skill: string; subSkill: string; correct: boolean; weight: number } => x !== null);
+
+    const savedAttempt = await this.attemptRepo.save({
+      userId: params.userId,
+      courseId: params.courseId,
+      enrollmentId: params.enrollmentId,
+      score,
+      passed: score >= quiz.passScore,
+      tabSwitchCount: params.tabSwitchCount ?? null,
+      setIndex,
+      skillBreakdown: skillBreakdown.length > 0 ? skillBreakdown : null,
+    });
+
+    // The in-progress draft (if any — older clients that never called
+    // startAttempt won't have one) is now consumed: this submission is the
+    // real QuizAttempt record from here on.
+    await this.draftRepo.delete({ userId: params.userId, courseId: params.courseId });
+
+    // "Keep best score" means the learner's best-ever attempt is what
+    // decides pass/fail and certificate issuance from here on — a later,
+    // lower-scoring retake can't take away a pass they already earned.
+    let effectiveScore = score;
+    if (quiz.keepBestScore) {
+      const priorAttempts = await this.attemptRepo.find({
+        where: { userId: params.userId, courseId: params.courseId },
+      });
+      effectiveScore = Math.max(score, ...priorAttempts.map((a) => a.score));
+    }
+    const passed = effectiveScore >= quiz.passScore;
+
+    // Force-reveal after N attempts (revealAnswersAfterAttempts), on top of
+    // whatever showAnswersAfter already does. When revealAnswersOnAutoReset
+    // is true (the default), this counts attempts SINCE THE LAST RESET — the
+    // same boundary submit()'s maxAttempts check already uses — so pressing
+    // "รีเซ็ตบทเรียนของฉัน" naturally makes the reveal disappear again,
+    // since the counter drops back to 0. When false, it counts lifetime
+    // attempts instead, so a reveal earned once is never taken back.
+    let answersRevealed = false;
+    if (quiz.revealAnswersAfterAttempts && quiz.revealAnswersAfterAttempts > 0) {
+      const attemptsForReveal = quiz.revealAnswersOnAutoReset
+        ? await this.getAttemptsUsedSinceReset(params.userId, params.courseId)
+        : await this.attemptRepo.count({ where: { userId: params.userId, courseId: params.courseId } });
+      answersRevealed = attemptsForReveal >= quiz.revealAnswersAfterAttempts;
+    }
+    const revealNow = quiz.showAnswersAfter || answersRevealed;
+
+    // Kept as full-length arrays (indexable by original question index, same
+    // convention the frontend already relies on via questionOrder) but only
+    // the PRESENTED indices get a real value — the other two question sets'
+    // answers must never leak through here even though they live in the
+    // same stored `quiz.questions` array.
+    const correctAnswers = revealNow
+      ? quiz.questions.map((q, i) => (wasPresented(i) ? q.correctIndex : undefined))
+      : undefined;
+    const explanations = revealNow
+      ? quiz.questions.map((q, i) => (wasPresented(i) ? q.explanation : undefined))
+      : undefined;
+
+    const skillBreakdownOrUndefined = skillBreakdown.length > 0 ? skillBreakdown : undefined;
+
+    if (passed) {
+      await this.enrollments.markPassed(params.enrollmentId);
+      // Workflow 28 ("การประเมินโดยหัวหน้า") ขั้นตอน 1-2: "พนักงานเรียนจบ
+      // หลักสูตร" -> "ระบบแจ้งหัวหน้างาน" — จุดเดียวกับที่ enrollment กลาย
+      // เป็น "passed" ทั่วทั้งระบบ, ไม่บล็อค submit() ถ้าแจ้งเตือนพลาด
+      // (เช่น หา manager ไม่เจอ) เพราะไม่ใช่เงื่อนไขที่ทำให้สอบผ่าน/ไม่ผ่าน
+      this.notifications
+        .notifyManagerCourseCompleted(params.userId, params.userDisplayName, params.courseId, params.courseTitle, params.tabSwitchCount)
+        .catch(() => undefined);
+      // ขั้น "ปฏิบัติจริง": ถ้าวิชานี้มีงานปฏิบัติภาคบังคับที่ยังไม่ผ่าน
+      // การสอบผ่าน quiz อย่างเดียวยังไม่พอ — certificate จะออกให้ตอน
+      // PracticalService.review() ตรวจงานชิ้นสุดท้ายผ่านแทน (วิชาที่ไม่ได้
+      // ตั้งงานปฏิบัติไว้ ไม่กระทบ: ออกทันทีเหมือนเดิมทุกอย่าง)
+      const practicalPending = await this.practicals.hasUnpassedRequiredPractical(params.userId, params.courseId);
+      // Workflow 29 ขั้นตอน "ตรวจ Manager Approval ถ้ากำหนด" — เมื่อ quiz
+      // ตั้ง requireManagerApproval ไว้ ต้องมีแถว ManagerCourseEvaluation
+      // (Workflow 27/28) ของ user+course นี้อยู่จริงก่อน ถ้าไม่ตั้งไว้ ถือว่า
+      // ผ่านเงื่อนไขนี้เสมอ (ไม่มีการอนุมัติให้ตรวจ)
+      const managerApprovalPending =
+        quiz.requireManagerApproval && !(await this.managerEvalRepo.findOneBy({ userId: params.userId, courseId: params.courseId }));
+      if (quiz.issuesCertificate && !practicalPending && !managerApprovalPending) {
+        // With keepBestScore, `passed` here reflects the best-EVER attempt,
+        // not necessarily this one — so a course already passed once keeps
+        // calling submit() "passed" on every later retake, including failing
+        // ones. Without this check, every one of those retakes issued a
+        // brand new duplicate certificate (certificates.issue() itself has
+        // no dedupe of its own). Same guard correctAttempt() already uses.
+        const existingCerts = await this.certificates.findForUser(params.userId);
+        const existing = existingCerts.find((c) => c.courseId === params.courseId);
+        if (existing) {
+          return { score, passed, certificateId: existing.certificateId, correctAnswers, explanations, skillBreakdown: skillBreakdownOrUndefined, quizAttemptId: savedAttempt.quizAttemptId };
+        }
+        const cert = await this.certificates.issue(
+          params.userId,
+          params.userDisplayName,
+          params.courseId,
+          params.courseTitle
+        );
+        // Best-effort, same reasoning as notifyManagerCourseCompleted above —
+        // a failed notification insert shouldn't undo an already-issued cert.
+        this.notifications.notifyCertificateIssued(params.userId, params.courseId, params.courseTitle).catch(() => undefined);
+        return { score, passed, certificateId: cert.certificateId, correctAnswers, explanations, skillBreakdown: skillBreakdownOrUndefined, quizAttemptId: savedAttempt.quizAttemptId };
+      }
+      if (quiz.issuesCertificate && (practicalPending || managerApprovalPending)) {
+        const certificateBlockedReasons: string[] = [];
+        if (practicalPending) certificateBlockedReasons.push("ต้องทำงานปฏิบัติภาคบังคับให้ผ่านก่อนจึงจะได้รับใบประกาศนียบัตร");
+        if (managerApprovalPending) certificateBlockedReasons.push("รอหัวหน้างานประเมินผล (Manager Assessment) ก่อนจึงจะได้รับใบประกาศนียบัตร");
+        return {
+          score,
+          passed,
+          certificatePending: true,
+          certificateBlockedReasons,
+          correctAnswers,
+          explanations,
+          skillBreakdown: skillBreakdownOrUndefined,
+          quizAttemptId: savedAttempt.quizAttemptId,
+        };
+      }
+      return { score, passed, correctAnswers, explanations, skillBreakdown: skillBreakdownOrUndefined, quizAttemptId: savedAttempt.quizAttemptId };
+    }
+
+    await this.enrollments.markQuizFailed(params.enrollmentId);
+
+    // The only reset mechanism now is the employee's own "รีเซ็ตบทเรียนของฉัน"
+    // button (content.controller.ts's POST /chapters/reset, gated by
+    // ContentService.getSelfServiceResetGate) — repeatedly failing the quiz
+    // no longer auto-resets chapters on its own; a failed attempt here just
+    // stays a failed attempt.
+    return { score, passed, correctAnswers, explanations, skillBreakdown: skillBreakdownOrUndefined, quizAttemptId: savedAttempt.quizAttemptId };
+  }
+}

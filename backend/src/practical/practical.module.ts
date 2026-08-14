@@ -1,0 +1,479 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Injectable,
+  Module,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  Res,
+  UploadedFile,
+  UseInterceptors,
+} from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
+import type { Response } from "express";
+import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
+import { Repository } from "typeorm";
+import { randomUUID } from "crypto";
+import {
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+  ValidateNested,
+} from "class-validator";
+import { Type } from "class-transformer";
+import { Roles } from "../auth/roles.guard";
+import { PracticalAssessment } from "./practical-assessment.entity";
+import { PracticalAttempt, PracticalAttemptStatus } from "./practical-attempt.entity";
+import { PracticalAttemptAttachment } from "./practical-attempt-attachment.entity";
+import { Quiz } from "../quiz/quiz.entity";
+import { QuizAttempt } from "../quiz/quiz-attempt.entity";
+import { Certificate } from "../certificates/certificate.entity";
+import { CertificatesModule } from "../certificates/certificates.module";
+import { CertificatesService } from "../certificates/certificates.service";
+import { CoursesModule, CoursesService } from "../courses/courses.module";
+import { KeycloakAdminModule } from "../common/keycloak/keycloak-admin.module";
+import { KeycloakAdminClient, displayName } from "../common/keycloak/keycloak-admin.client";
+import { MinioStorageClient } from "../common/storage/minio.client";
+import { NotificationsModule } from "../notifications/notifications.module";
+import { NotificationsService } from "../notifications/notifications.service";
+// Entity-only import (not ProgressModule) — ProgressModule imports THIS
+// module for the Overall Progress calculation, so importing it back would be
+// circular (same reasoning as the Quiz/QuizAttempt/Certificate entity-only
+// imports already above). Only needs a read for Workflow 29's "ตรวจ Manager
+// Approval ถ้ากำหนด" gate.
+import { ManagerCourseEvaluation } from "../progress/manager-course-evaluation.entity";
+
+const MAX_ATTACHMENT_SIZE = 25 * 1024 * 1024; // 25MB — screenshots/logs/PDFs, same ceiling as discussion attachments
+
+class RubricItemDto {
+  @IsString() @IsNotEmpty() criterion: string;
+  @IsNumber() @Min(0) maxPoints: number;
+}
+
+class CreateAssessmentDto {
+  @IsString() @IsNotEmpty() courseId: string;
+  @IsString() @IsNotEmpty() title: string;
+  @IsString() @IsNotEmpty() instructions: string;
+  @IsString() @IsNotEmpty() deliverables: string;
+  @IsOptional() @IsString() passCriteria?: string;
+  @IsOptional() @IsString() expectedResult?: string;
+  @IsOptional() @IsInt() @Min(1) maxScore?: number;
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => RubricItemDto) rubric?: RubricItemDto[];
+  @IsOptional() @IsBoolean() isRequired?: boolean;
+  @IsOptional() @IsInt() sortOrder?: number;
+  @IsOptional() @IsArray() @IsString({ each: true }) skillTags?: string[];
+}
+
+class UpdateAssessmentDto {
+  @IsOptional() @IsString() title?: string;
+  @IsOptional() @IsString() instructions?: string;
+  @IsOptional() @IsString() deliverables?: string;
+  @IsOptional() @IsString() passCriteria?: string;
+  @IsOptional() @IsString() expectedResult?: string;
+  @IsOptional() @IsInt() @Min(1) maxScore?: number;
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => RubricItemDto) rubric?: RubricItemDto[];
+  @IsOptional() @IsBoolean() isRequired?: boolean;
+  @IsOptional() @IsInt() sortOrder?: number;
+  @IsOptional() @IsArray() @IsString({ each: true }) skillTags?: string[];
+}
+
+class SubmitAttemptDto {
+  @IsOptional() @IsString() submissionText?: string;
+  @IsOptional() @IsString() submissionLink?: string;
+}
+
+class RubricScoreDto {
+  @IsString() @IsNotEmpty() criterion: string;
+  @IsNumber() @Min(0) points: number;
+  @IsNumber() @Min(0) maxPoints: number;
+}
+
+class ReviewAttemptDto {
+  @IsIn(["passed", "failed"])
+  status: "passed" | "failed";
+
+  @IsOptional() @IsString() comment?: string;
+
+  // คะแนนรวม — ใช้เมื่อ assessment ไม่มี rubric (ให้คะแนนตรงๆ)
+  @IsOptional() @IsNumber() @Min(0) score?: number;
+
+  // คะแนนแยกตาม rubric — เมื่อส่งมา จะคำนวณ score รวมจากผลบวกของ points ให้เอง
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => RubricScoreDto) rubricScores?: RubricScoreDto[];
+}
+
+// ขั้น "ปฏิบัติจริง" ของเส้นทางการเรียน: เรียน → สอบ (quiz) → ปฏิบัติ →
+// certificate. QuizService.submit() already defers certificate issuance when
+// this course has a required assessment the learner hasn't passed yet (see
+// hasUnpassedRequiredPractical); the review() path here picks issuance back
+// up the moment the last required practical is marked passed.
+@Injectable()
+export class PracticalService {
+  constructor(
+    @InjectRepository(PracticalAssessment) private assessmentRepo: Repository<PracticalAssessment>,
+    @InjectRepository(PracticalAttempt) private attemptRepo: Repository<PracticalAttempt>,
+    @InjectRepository(PracticalAttemptAttachment) private attachmentRepo: Repository<PracticalAttemptAttachment>,
+    @InjectRepository(Quiz) private quizRepo: Repository<Quiz>,
+    @InjectRepository(QuizAttempt) private quizAttemptRepo: Repository<QuizAttempt>,
+    @InjectRepository(ManagerCourseEvaluation) private managerEvalRepo: Repository<ManagerCourseEvaluation>,
+    private certificates: CertificatesService,
+    private courses: CoursesService,
+    private keycloakAdmin: KeycloakAdminClient,
+    private storage: MinioStorageClient,
+    private notifications: NotificationsService
+  ) {}
+
+  // Learners only ever see published assessments; admin/manager (isStaff)
+  // sees everything, including drafts still being authored — same "who
+  // sees drafts" split as CoursesService.listAll's admin-only status filter.
+  listForCourse(courseId: string, isStaff: boolean): Promise<PracticalAssessment[]> {
+    return this.assessmentRepo.find({
+      where: isStaff ? { courseId } : { courseId, isPublished: true },
+      order: { sortOrder: "ASC", createdAt: "ASC" },
+    });
+  }
+
+  private validateRubric(dto: { maxScore?: number; rubric?: { criterion: string; maxPoints: number }[] }): void {
+    if (!dto.rubric?.length) return;
+    const rubricTotal = dto.rubric.reduce((sum, r) => sum + r.maxPoints, 0);
+    if (dto.maxScore !== undefined && rubricTotal !== dto.maxScore) {
+      throw new BadRequestException(`ผลรวมคะแนน rubric (${rubricTotal}) ต้องเท่ากับคะแนนเต็ม (${dto.maxScore})`);
+    }
+  }
+
+  createAssessment(dto: CreateAssessmentDto, createdBy?: string): Promise<PracticalAssessment> {
+    this.validateRubric(dto);
+    return this.assessmentRepo.save({ ...dto, createdBy });
+  }
+
+  async updateAssessment(assessmentId: string, dto: UpdateAssessmentDto): Promise<PracticalAssessment> {
+    const existing = await this.assessmentRepo.findOneBy({ assessmentId });
+    if (!existing) throw new NotFoundException("Assessment not found");
+    this.validateRubric({ maxScore: dto.maxScore ?? existing.maxScore, rubric: dto.rubric ?? existing.rubric ?? undefined });
+    return this.assessmentRepo.save({ ...existing, ...dto });
+  }
+
+  async deleteAssessment(assessmentId: string): Promise<void> {
+    await this.assessmentRepo.delete({ assessmentId });
+  }
+
+  async publishAssessment(assessmentId: string): Promise<PracticalAssessment> {
+    const existing = await this.assessmentRepo.findOneBy({ assessmentId });
+    if (!existing) throw new NotFoundException("Assessment not found");
+    existing.isPublished = true;
+    existing.publishedAt = new Date();
+    return this.assessmentRepo.save(existing);
+  }
+
+  async unpublishAssessment(assessmentId: string): Promise<PracticalAssessment> {
+    const existing = await this.assessmentRepo.findOneBy({ assessmentId });
+    if (!existing) throw new NotFoundException("Assessment not found");
+    existing.isPublished = false;
+    return this.assessmentRepo.save(existing);
+  }
+
+  async submit(assessmentId: string, userId: string, dto: SubmitAttemptDto): Promise<PracticalAttempt> {
+    const assessment = await this.assessmentRepo.findOneBy({ assessmentId });
+    if (!assessment) throw new NotFoundException("Assessment not found");
+    if (!assessment.isPublished) {
+      throw new BadRequestException("กิจกรรมนี้ยังไม่เผยแพร่ ส่งงานไม่ได้");
+    }
+    if (!dto.submissionText?.trim() && !dto.submissionLink?.trim()) {
+      throw new BadRequestException("ต้องแนบคำอธิบายงานหรือลิงก์หลักฐานอย่างน้อยหนึ่งอย่าง");
+    }
+    return this.attemptRepo.save({
+      assessmentId,
+      courseId: assessment.courseId,
+      userId,
+      submissionText: dto.submissionText,
+      submissionLink: dto.submissionLink,
+      status: "submitted" as PracticalAttemptStatus,
+    });
+  }
+
+  listAttemptsForUser(userId: string, courseId?: string): Promise<PracticalAttempt[]> {
+    return this.attemptRepo.find({
+      where: courseId ? { userId, courseId } : { userId },
+      order: { submittedAt: "DESC" },
+    });
+  }
+
+  // Reviewer queue — every submitted-and-waiting attempt, oldest first so
+  // nobody's submission rots at the bottom.
+  listPendingAttempts(): Promise<PracticalAttempt[]> {
+    return this.attemptRepo.find({ where: { status: "submitted" }, order: { submittedAt: "ASC" } });
+  }
+
+  async review(attemptId: string, dto: ReviewAttemptDto, reviewerId?: string): Promise<PracticalAttempt> {
+    const attempt = await this.attemptRepo.findOneBy({ attemptId });
+    if (!attempt) throw new NotFoundException("Attempt not found");
+    const assessment = await this.assessmentRepo.findOneBy({ assessmentId: attempt.assessmentId });
+
+    attempt.status = dto.status;
+    attempt.reviewerComment = dto.comment;
+    attempt.reviewedBy = reviewerId;
+    attempt.reviewedAt = new Date();
+
+    // "ให้คะแนนตาม Rubric" + "อัปเดต Practical Score" — rubricScores wins
+    // when given (score is derived, never trusted from the client alongside
+    // it); otherwise fall back to a flat score if the reviewer sent one.
+    if (dto.rubricScores?.length) {
+      if (assessment?.maxScore !== undefined) {
+        const total = dto.rubricScores.reduce((sum, r) => sum + r.points, 0);
+        if (total > assessment.maxScore) {
+          throw new BadRequestException(`คะแนนรวม (${total}) เกินคะแนนเต็ม (${assessment.maxScore})`);
+        }
+      }
+      attempt.rubricScores = dto.rubricScores;
+      attempt.score = dto.rubricScores.reduce((sum, r) => sum + r.points, 0);
+    } else if (dto.score !== undefined) {
+      if (assessment && dto.score > assessment.maxScore) {
+        throw new BadRequestException(`คะแนน (${dto.score}) เกินคะแนนเต็ม (${assessment.maxScore})`);
+      }
+      attempt.score = dto.score;
+    }
+
+    const saved = await this.attemptRepo.save(attempt);
+    if (dto.status === "passed") {
+      // อาจเป็นด่านสุดท้ายที่ค้างอยู่ — ถ้าครบทุกเงื่อนไขแล้ว ออก certificate ตรงนี้
+      await this.maybeIssueCertificate(attempt.userId, attempt.courseId);
+    }
+    return saved;
+  }
+
+  // "อัปเดต Practical Score" ที่ผู้เรียนดูได้เอง — best (highest-scoring)
+  // graded attempt per assessment, so a failed retake doesn't overwrite a
+  // learner's already-passed score in this summary.
+  async getScoreSummary(userId: string, courseId?: string): Promise<{ assessmentId: string; title: string; maxScore: number; bestScore: number | null; status: PracticalAttemptStatus | null }[]> {
+    const assessments = await this.assessmentRepo.find({ where: courseId ? { courseId } : {} });
+    const attempts = await this.attemptRepo.find({ where: courseId ? { userId, courseId } : { userId } });
+    return assessments.map((a) => {
+      const mine = attempts.filter((t) => t.assessmentId === a.assessmentId && t.score !== null && t.score !== undefined);
+      const best = mine.sort((x, y) => (y.score ?? 0) - (x.score ?? 0))[0];
+      return {
+        assessmentId: a.assessmentId,
+        title: a.title,
+        maxScore: a.maxScore,
+        bestScore: best?.score ?? null,
+        status: best?.status ?? null,
+      };
+    });
+  }
+
+  async uploadAttachment(attemptId: string, file: Express.Multer.File | undefined, uploadedBy: string): Promise<PracticalAttemptAttachment> {
+    if (!file) throw new BadRequestException("กรุณาแนบไฟล์");
+    const attempt = await this.attemptRepo.findOneBy({ attemptId });
+    if (!attempt) throw new NotFoundException("Attempt not found");
+    if (file.size > MAX_ATTACHMENT_SIZE) throw new BadRequestException("ไฟล์มีขนาดใหญ่เกินไป (สูงสุด 25MB)");
+
+    const storageKey = `${attemptId}/${randomUUID()}-${file.originalname}`;
+    await this.storage.upload(storageKey, file.buffer, file.mimetype);
+    return this.attachmentRepo.save(
+      this.attachmentRepo.create({
+        attemptId,
+        storageKey,
+        fileName: file.originalname,
+        mimeType: file.mimetype,
+        fileSizeBytes: file.size,
+        uploadedBy,
+      })
+    );
+  }
+
+  listAttachments(attemptId: string): Promise<PracticalAttemptAttachment[]> {
+    return this.attachmentRepo.find({ where: { attemptId }, order: { createdAt: "ASC" } });
+  }
+
+  async getAttachmentDownloadStream(attachmentId: string) {
+    const file = await this.attachmentRepo.findOneBy({ attachmentId });
+    if (!file) throw new NotFoundException("ไม่พบไฟล์แนบนี้");
+    const stream = await this.storage.getStream(file.storageKey);
+    return { file, stream };
+  }
+
+  async removeAttachment(attachmentId: string): Promise<void> {
+    const file = await this.attachmentRepo.findOneBy({ attachmentId });
+    if (!file) throw new NotFoundException("ไม่พบไฟล์แนบนี้");
+    await this.storage.remove(file.storageKey);
+    await this.attachmentRepo.delete(attachmentId);
+  }
+
+  /** วิชานี้ยังมีงานปฏิบัติภาคบังคับที่ user คนนี้ยังไม่ผ่านเหลืออยู่ไหม */
+  async hasUnpassedRequiredPractical(userId: string, courseId: string): Promise<boolean> {
+    const required = await this.assessmentRepo.find({ where: { courseId, isRequired: true } });
+    if (required.length === 0) return false;
+    const passed = await this.attemptRepo.find({ where: { userId, courseId, status: "passed" } });
+    const passedIds = new Set(passed.map((a) => a.assessmentId));
+    return required.some((r) => !passedIds.has(r.assessmentId));
+  }
+
+  // Issues the certificate iff (1) the course's quiz is passed (best-ever
+  // attempt, same rule as QuizService), (2) no required practical is still
+  // unpassed, (3) manager approval isn't required or already given (Workflow
+  // 29 "ตรวจ Manager Approval ถ้ากำหนด" — same gate QuizService.submit()
+  // uses), (4) no certificate already exists. Safe to call repeatedly.
+  private async maybeIssueCertificate(userId: string, courseId: string): Promise<void> {
+    const quiz = await this.quizRepo.findOneBy({ courseId });
+    if (!quiz || !(quiz.issuesCertificate ?? true)) return;
+    const attempts = await this.quizAttemptRepo.find({ where: { userId, courseId } });
+    if (!attempts.some((a) => a.passed)) return;
+    if (await this.hasUnpassedRequiredPractical(userId, courseId)) return;
+    if (quiz.requireManagerApproval && !(await this.managerEvalRepo.findOneBy({ userId, courseId }))) return;
+    const existing = (await this.certificates.findForUser(userId)).find((c) => c.courseId === courseId);
+    if (existing) return;
+    const [course, kcUser] = await Promise.all([
+      this.courses.get(courseId),
+      this.keycloakAdmin.listAllUsers().then((users) => users.find((u) => u.id === userId)),
+    ]);
+    await this.certificates.issue(userId, displayName(kcUser), courseId, course.title);
+    // Workflow 29 ขั้นตอน "แจ้งผู้เรียน" — this is the SECOND place a
+    // certificate can be issued (see QuizService.submit()'s own identical
+    // call for the first), since the practical/lab may be the last gate to
+    // clear after the quiz was already passed earlier.
+    this.notifications.notifyCertificateIssued(userId, courseId, course.title).catch(() => undefined);
+  }
+}
+
+// GET    /practical/courses/:courseId              — โจทย์ปฏิบัติของวิชา (learner เห็นเฉพาะที่ publish แล้ว)
+// POST   /practical/assessments                    — สร้างโจทย์ (admin)
+// PATCH  /practical/assessments/:id                — แก้โจทย์ (admin)
+// DELETE /practical/assessments/:id                — ลบโจทย์ (admin)
+// POST   /practical/assessments/:id/publish        — เผยแพร่กิจกรรม (admin)
+// POST   /practical/assessments/:id/unpublish      — ถอนการเผยแพร่ (admin)
+// POST   /practical/assessments/:id/submit         — พนักงานส่งงาน
+// GET    /practical/attempts/mine?courseId=        — ประวัติการส่งของตัวเอง
+// GET    /practical/attempts/pending               — คิวรอตรวจ (manager/admin)
+// PATCH  /practical/attempts/:id/review            — ตรวจให้คะแนนตาม rubric + ผ่าน/ไม่ผ่าน (manager/admin)
+// GET    /practical/score/mine?courseId=           — Practical Score ของตัวเอง
+// POST   /practical/attempts/:id/attachments       — แนบไฟล์กับ submission
+// GET    /practical/attempts/:id/attachments        — ไฟล์แนบของ submission
+// GET    /practical/attachments/:id/download        — ดาวน์โหลดไฟล์แนบ
+// DELETE /practical/attachments/:id                 — ลบไฟล์แนบ
+@Controller("practical")
+export class PracticalController {
+  constructor(private readonly service: PracticalService) {}
+
+  @Get("courses/:courseId")
+  listForCourse(@Param("courseId") courseId: string, @Req() req: any) {
+    const isStaff = !!req.user?.roles?.some((r: string) => ["admin", "manager"].includes(r));
+    return this.service.listForCourse(courseId, isStaff);
+  }
+
+  @Post("assessments")
+  @Roles("admin")
+  create(@Body() dto: CreateAssessmentDto, @Req() req: any) {
+    return this.service.createAssessment(dto, req.user?.sub);
+  }
+
+  @Patch("assessments/:id")
+  @Roles("admin")
+  update(@Param("id") id: string, @Body() dto: UpdateAssessmentDto) {
+    return this.service.updateAssessment(id, dto);
+  }
+
+  @Delete("assessments/:id")
+  @Roles("admin")
+  remove(@Param("id") id: string) {
+    return this.service.deleteAssessment(id);
+  }
+
+  @Post("assessments/:id/publish")
+  @Roles("admin")
+  publish(@Param("id") id: string) {
+    return this.service.publishAssessment(id);
+  }
+
+  @Post("assessments/:id/unpublish")
+  @Roles("admin")
+  unpublish(@Param("id") id: string) {
+    return this.service.unpublishAssessment(id);
+  }
+
+  @Post("assessments/:id/submit")
+  submit(@Param("id") id: string, @Body() dto: SubmitAttemptDto, @Req() req: any) {
+    return this.service.submit(id, req.user?.sub, dto);
+  }
+
+  @Get("attempts/mine")
+  mine(@Req() req: any, @Query("courseId") courseId?: string) {
+    return this.service.listAttemptsForUser(req.user?.sub, courseId);
+  }
+
+  @Get("attempts/pending")
+  @Roles("manager", "admin")
+  pending() {
+    return this.service.listPendingAttempts();
+  }
+
+  @Get("score/mine")
+  myScore(@Req() req: any, @Query("courseId") courseId?: string) {
+    return this.service.getScoreSummary(req.user?.sub, courseId);
+  }
+
+  @Post("attempts/:id/attachments")
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: MAX_ATTACHMENT_SIZE } }))
+  uploadAttachment(@Param("id") attemptId: string, @UploadedFile() file: Express.Multer.File | undefined, @Req() req: any) {
+    return this.service.uploadAttachment(attemptId, file, req.user?.sub);
+  }
+
+  @Get("attempts/:id/attachments")
+  listAttachments(@Param("id") attemptId: string) {
+    return this.service.listAttachments(attemptId);
+  }
+
+  @Get("attachments/:id/download")
+  async downloadAttachment(@Param("id") id: string, @Res() res: Response) {
+    const { file, stream } = await this.service.getAttachmentDownloadStream(id);
+    res.setHeader("Content-Type", file.mimeType || "application/octet-stream");
+    res.setHeader("Content-Disposition", `inline; filename="${file.fileName}"`);
+    (stream as any).pipe(res);
+  }
+
+  @Delete("attachments/:id")
+  removeAttachment(@Param("id") id: string) {
+    return this.service.removeAttachment(id);
+  }
+
+  @Patch("attempts/:id/review")
+  @Roles("manager", "admin")
+  review(@Param("id") id: string, @Body() dto: ReviewAttemptDto, @Req() req: any) {
+    return this.service.review(id, dto, req.user?.sub);
+  }
+}
+
+@Module({
+  imports: [
+    // Quiz/QuizAttempt/Certificate repos registered here directly (not via
+    // QuizModule) — QuizModule imports THIS module for the certificate gate,
+    // so importing it back would be circular.
+    TypeOrmModule.forFeature([
+      PracticalAssessment,
+      PracticalAttempt,
+      PracticalAttemptAttachment,
+      Quiz,
+      QuizAttempt,
+      Certificate,
+      ManagerCourseEvaluation,
+    ]),
+    CertificatesModule,
+    CoursesModule,
+    KeycloakAdminModule,
+    NotificationsModule,
+  ],
+  controllers: [PracticalController],
+  providers: [PracticalService, MinioStorageClient],
+  exports: [PracticalService],
+})
+export class PracticalModule {}
