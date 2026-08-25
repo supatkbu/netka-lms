@@ -38,6 +38,10 @@ dist/
 backup-before-delete-all-courses/
 *.sql
 *.sql.gz
+!backend/src/pdpa/migrations/
+!backend/src/pdpa/migrations/*.sql
+!backend/src/discussion/migrations/
+!backend/src/discussion/migrations/*.sql
 *.dump
 backups/
 

@@ -110,6 +110,7 @@ export default function ManagerPage() {
   const [coachResult, setCoachResult] = useState<string | null>(null);
 
   const [highGapCount, setHighGapCount] = useState(0);
+  const [unverifiedGapCount, setUnverifiedGapCount] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const load = () => {
@@ -124,6 +125,7 @@ export default function ManagerPage() {
       .then(([s, gaps, profile]) => {
         setSummary(s);
         setHighGapCount(gaps.filter((g) => g.bucket === "สูง").length);
+        setUnverifiedGapCount(gaps.filter((g) => g.verificationStatus === "UNVERIFIED").length);
         setManagerProfile(profile);
         setLoadedAt(new Date());
       })
@@ -288,7 +290,12 @@ export default function ManagerPage() {
       trend: summary.trends?.mandatoryComplianceRate,
       tone: mandatoryHasData ? rateTone(summary.mandatoryCompliance.rate) : undefined,
     },
-    { label: "Skill Gap สูง", v: `${highGapCount} คน`, tone: highGapCount > 0 ? "red" : "teal" },
+    {
+      label: "สถานะ Skill Gap",
+      v: unverifiedGapCount > 0 ? "ยังไม่มีข้อมูลยืนยัน" : `${highGapCount} คนมี Gap สูง`,
+      sub: unverifiedGapCount > 0 ? `${unverifiedGapCount} คนไม่มีหลักฐานทักษะที่ผ่านการรับรอง` : undefined,
+      tone: unverifiedGapCount > 0 ? undefined : highGapCount > 0 ? "red" : "teal",
+    },
     { label: "พนักงานต้องติดตาม", v: `${watchAndUp} คน`, tone: watchAndUp > 0 ? "red" : "teal" },
     { label: "ชั่วโมงการเรียน", v: summary.learningHours.toLocaleString(), trend: summary.trends?.learningHours, unit: "" as const },
   ];

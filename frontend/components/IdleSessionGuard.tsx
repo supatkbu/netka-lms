@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { signOut, useSession } from "next-auth/react";
+import { useSession } from "next-auth/react";
 
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -12,17 +12,31 @@ const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 // have kept the session alive forever under that alone. This tracks actual
 // user interaction directly and forces a real sign-out after 30 minutes of
 // none, matching "if there's mouse movement, restart the count".
-export function IdleSessionGuard() {
+type IdleSessionGuardProps = {
+  navigateTo?: (url: string) => void;
+};
+
+const navigateToFederatedLogout = (url: string) => {
+  window.location.assign(url);
+};
+
+export function IdleSessionGuard({
+  navigateTo = navigateToFederatedLogout,
+}: IdleSessionGuardProps = {}) {
   const { data: session } = useSession();
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!session) return;
+    if ((session as { error?: string }).error === "RefreshAccessTokenError") {
+      navigateTo("/api/auth/federated-logout");
+      return;
+    }
 
     const resetTimer = () => {
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => {
-        signOut({ callbackUrl: "/" });
+        navigateTo("/api/auth/federated-logout");
       }, IDLE_TIMEOUT_MS);
     };
 
@@ -34,7 +48,7 @@ export function IdleSessionGuard() {
       events.forEach((e) => window.removeEventListener(e, resetTimer));
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [session]);
+  }, [navigateTo, session]);
 
   return null;
 }

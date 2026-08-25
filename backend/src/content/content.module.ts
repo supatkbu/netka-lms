@@ -10,6 +10,7 @@ import { LessonProgress } from "./lesson-progress.entity";
 import { LearningResetLog } from "./learning-reset-log.entity";
 import { VideoWatchProgress } from "./video-watch-progress.entity";
 import { DocumentReadProgress } from "./document-read-progress.entity";
+import { LearningTimeDaily } from "./learning-time-daily.entity";
 import { ContentService } from "./content.service";
 import { ContentController } from "./content.controller";
 import { MinioStorageClient } from "../common/storage/minio.client";
@@ -38,6 +39,16 @@ import { EnrollmentsModule } from "../enrollments/enrollments.module";
 // TrainingSessionBooking rows directly avoids that entirely.
 import { TrainingSession } from "../training-sessions/training-session.entity";
 import { TrainingSessionBooking } from "../training-sessions/training-session-booking.entity";
+// Real module import (not entity-only) — resetChapterProgressAndLog needs
+// to call CertificatesService.revokeForCourseReset, not just read the
+// certificates table. Checked for circularity first: CertificatesModule ->
+// CoursesModule -> EnrollmentsModule/DepartmentModule/KeycloakAdminModule,
+// none of which import ContentModule back (CoursesModule's own comment
+// explicitly avoids that — see courses.module.ts), so this doesn't close a
+// loop the way importing TrainingSessionsModule would have (see that
+// comment below).
+import { CertificatesModule } from "../certificates/certificates.module";
+import { CoursesModule } from "../courses/courses.module";
 
 @Module({
   imports: [
@@ -52,6 +63,7 @@ import { TrainingSessionBooking } from "../training-sessions/training-session-bo
       LearningResetLog,
       VideoWatchProgress,
       DocumentReadProgress,
+      LearningTimeDaily,
       TeamMembership,
       Quiz,
       QuizAttempt,
@@ -59,6 +71,8 @@ import { TrainingSessionBooking } from "../training-sessions/training-session-bo
       TrainingSessionBooking,
     ]),
     EnrollmentsModule,
+    CertificatesModule,
+    CoursesModule,
   ],
   controllers: [ContentController],
   providers: [ContentService, MinioStorageClient],

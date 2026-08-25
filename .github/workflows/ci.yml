@@ -38,6 +38,11 @@ jobs:
         run: ./scripts/check-repository.ps1
 
       - name: Validate Compose
+        # Interpolation-only CI value. This is not a Keycloak mapper choice,
+        # deployment default, secret, or evidence that real tokens contain it.
+        env:
+          KEYCLOAK_AUDIENCE: ci-compose-validation-only
+          KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/ci-validation-only/protocol/openid-connect/certs
         run: docker compose config --quiet
 
       - name: Backend install and quality gates
@@ -66,6 +71,11 @@ jobs:
           npm audit
 
       - name: Build application images
+        # `docker compose build` parses the full Compose model too, so it needs
+        # the same explicit non-production interpolation value.
+        env:
+          KEYCLOAK_AUDIENCE: ci-compose-validation-only
+          KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/ci-validation-only/protocol/openid-connect/certs
         run: docker compose build backend frontend
 
   sso-smoke:

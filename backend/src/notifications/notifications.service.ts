@@ -7,24 +7,13 @@ import { EnrollmentsService } from "../enrollments/enrollments.service";
 import { DepartmentService } from "../department/department.service";
 import { TeamService } from "../team/team.service";
 import { CoursesService } from "../courses/courses.module";
+import { daysUntilDueBangkok } from "../common/due-status";
 
 // The only two notification types a user can actually silence today (see
 // the "การแจ้งเตือน" card on the account settings page) — every other type
 // (due_soon, overdue, certificate_issued, ...) always fires regardless.
 type ToggleableType = "course_assigned" | "discussion_reply";
 const TOGGLEABLE_TYPES: ToggleableType[] = ["course_assigned", "discussion_reply"];
-
-// ISO week bucket ("2026-W28") — used so recurring notifications (overdue,
-// manager_overdue) re-surface periodically instead of firing exactly once
-// forever, without needing a cron job to re-trigger them.
-function weekBucket(d: Date): string {
-  const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-  const dayNum = date.getUTCDay() || 7;
-  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
-  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
-  const weekNo = Math.ceil(((date.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
-  return `${date.getUTCFullYear()}-W${weekNo}`;
-}
 
 @Injectable()
 export class NotificationsService {
@@ -60,7 +49,18 @@ export class NotificationsService {
 
   async getForUser(userId: string) {
     await this.computeForUser(userId);
-    const items = await this.repo.find({ where: { userId }, order: { read: "ASC", createdAt: "DESC" } });
+    const [storedItems, enrollments] = await Promise.all([
+      this.repo.find({ where: { userId }, order: { read: "ASC", createdAt: "DESC" } }),
+      this.enrollments.findAllForUser(userId),
+    ]);
+    const activeOverdueCourseIds = new Set(
+      enrollments
+        .filter((e) => e.status !== "passed" && e.status !== "withdrawn" && !!e.dueDate && (daysUntilDueBangkok(e.dueDate!) ?? 0) < 0)
+        .map((e) => e.courseId)
+    );
+    // Keep history in the database, but stop presenting an overdue alert as
+    // active as soon as the enrollment is completed or cancelled.
+    const items = storedItems.filter((n) => n.type !== "overdue" || (!!n.courseId && activeOverdueCourseIds.has(n.courseId)));
     return { items, unreadCount: items.filter((n) => !n.read).length };
   }
 
@@ -293,8 +293,7 @@ export class NotificationsService {
       }
     }
 
-    const today = new Date();
-    const todayStr = today.toISOString().slice(0, 10);
+    const now = new Date();
 
     for (const e of enrollments) {
       // "ส่ง Notification" (Workflow 22) — fires once per real one-off
@@ -320,21 +319,21 @@ export class NotificationsService {
         } as any);
       }
 
-      if (e.type !== "assigned" || e.status === "passed" || !e.dueDate) continue;
+      if (e.status === "passed" || e.status === "withdrawn" || !e.dueDate) continue;
       const rule = ruleByCourseId.get(e.courseId);
-      const daysUntilDue = Math.ceil((new Date(e.dueDate).getTime() - new Date(todayStr).getTime()) / 86400000);
+      const daysUntilDue = daysUntilDueBangkok(e.dueDate, now);
+      if (daysUntilDue === null) continue;
 
-      if (e.dueDate < todayStr) {
-        const bucket = weekBucket(today);
+      if (daysUntilDue < 0) {
         const course = await this.courses.get(e.courseId).catch(() => null);
         const courseName = course?.title ?? e.courseId;
 
         await this.upsert({
           userId,
           type: "overdue",
-          message: `รายวิชา "${courseName}" เกินกำหนดส่งแล้ว`,
+          message: `${courseName} เกินกำหนด ${Math.abs(daysUntilDue)} วัน (ครบกำหนด ${e.dueDate}) — เรียนต่อ`,
           courseId: e.courseId,
-          dedupeKey: `${userId}::overdue::${e.courseId}::${bucket}`,
+          dedupeKey: `${userId}::overdue::${e.enrollmentId}`,
         } as any);
 
         if (rule?.notifyManagerOnOverdue) {
@@ -347,7 +346,7 @@ export class NotificationsService {
               courseId: e.courseId,
               relatedUserId: userId,
               relatedUserDisplayName: membership.userDisplayName,
-              dedupeKey: `${membership.managerId}::manager_overdue::${e.courseId}::${userId}::${bucket}`,
+              dedupeKey: `${membership.managerId}::manager_overdue::${e.enrollmentId}::${userId}`,
             } as any);
           }
         }

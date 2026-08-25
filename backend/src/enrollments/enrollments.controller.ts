@@ -34,8 +34,22 @@ export class EnrollmentsController {
   constructor(private readonly service: EnrollmentsService) {}
 
   @Post()
-  create(@Body() dto: CreateEnrollmentDto) {
-    return this.service.create(dto);
+  create(@Body() dto: CreateEnrollmentDto, @Req() req: any) {
+    const callerId = req.user?.sub;
+    if (!callerId) throw new ForbiddenException("ไม่พบตัวตนผู้ใช้งาน");
+    const isAdmin = !!req.user?.roles?.includes("admin");
+    const targetUserId = isAdmin && dto.userId ? dto.userId : callerId;
+    return this.service.create({
+      ...dto,
+      userId: targetUserId,
+      type: "self",
+      assignedBy: undefined,
+      assignedByDisplayName: undefined,
+      assignmentType: undefined,
+      assignmentId: undefined,
+      dueDate: undefined,
+      reason: undefined,
+    });
   }
 
   // Previously neither branch checked ownership at all — any logged-in user
@@ -52,10 +66,12 @@ export class EnrollmentsController {
       }
       return this.service.findAllAssignedBy(assignedBy);
     }
-    if (userId && !isAdmin && req?.user?.sub !== userId) {
+    const targetUserId = userId ?? req?.user?.sub;
+    if (!targetUserId) throw new ForbiddenException("ไม่พบตัวตนผู้ใช้งาน");
+    if (!isAdmin && req?.user?.sub !== targetUserId) {
       throw new ForbiddenException("ดูรายการลงทะเบียนของผู้อื่นไม่ได้");
     }
-    return this.service.findAllForUser(userId);
+    return this.service.findAllForUser(targetUserId);
   }
 
   // Admin-only manual override — a learner must pass through a real quiz

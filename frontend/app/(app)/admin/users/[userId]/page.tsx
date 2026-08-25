@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { ArrowLeft, History, ShieldCheck, Users } from "lucide-react";
+import { ArrowLeft, History, ShieldCheck, UserX, Users } from "lucide-react";
 import Link from "next/link";
 import { api, DEPARTMENTS, Department, RoleTier } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
@@ -22,6 +22,7 @@ const FIELD_LABEL: Record<string, string> = {
   managerId: "หัวหน้างาน (Manager ID)",
   mentorId: "Mentor ID",
   role: "บทบาทระบบ",
+  accountStatus: "สถานะบัญชี",
 };
 
 // Consolidated single-user edit page (P2 of the admin/users brief) — brings
@@ -63,6 +64,13 @@ export default function AdminUserDetailPage() {
     { logId: string; field: string; oldValue?: string; newValue?: string; changedByDisplayName?: string; changedBy: string; createdAt: string }[]
   >([]);
 
+  // Real Keycloak enabled/disabled flag (see api.bulkImport.getEmployeeStatus)
+  // — undefined while loading/unknown, never guessed at.
+  const [accountEnabled, setAccountEnabled] = useState<boolean | undefined>();
+  const [statusSaving, setStatusSaving] = useState(false);
+  const [statusResult, setStatusResult] = useState<string | null>(null);
+  const [confirmingDeactivate, setConfirmingDeactivate] = useState(false);
+
   const load = () => {
     if (!userId) return;
     setLoading(true);
@@ -74,7 +82,8 @@ export default function AdminUserDetailPage() {
       api.team.listManagers(),
       api.team.listEmployees(),
       api.audit.listForUser(userId).catch(() => []),
-    ]).then(([allUsers, dept, membership, role, mgrs, emps, audit]) => {
+      api.bulkImport.getEmployeeStatus(userId).catch(() => null),
+    ]).then(([allUsers, dept, membership, role, mgrs, emps, audit, status]) => {
       const match = allUsers.find((u) => u.userId === userId);
       setUserDisplayName(match?.userDisplayName ?? membership?.userDisplayName);
       setDepartment(dept?.department ?? "");
@@ -87,10 +96,49 @@ export default function AdminUserDetailPage() {
       setManagers(mgrs);
       setPeople(emps);
       setAuditLog(audit);
+      setAccountEnabled(status?.enabled ?? match?.enabled ?? true);
       setLoading(false);
     });
   };
   useEffect(load, [userId]);
+
+  // Deactivate = the "remove employee" action — disables Keycloak login
+  // only (see BulkImportService.deactivateEmployee's header comment).
+  // Never deletes enrollment/progress/audit history.
+  const deactivate = async () => {
+    setStatusSaving(true);
+    setStatusResult(null);
+    try {
+      await api.bulkImport.deactivateEmployee(userId, {
+        changedByDisplayName: session?.user?.name ?? undefined,
+        targetUserDisplayName: userDisplayName,
+      });
+      setStatusResult("ปิดใช้งานบัญชีแล้ว — พนักงานคนนี้จะเข้าสู่ระบบไม่ได้อีก แต่ประวัติการเรียน/คะแนน/audit log ยังอยู่ครบ");
+      setConfirmingDeactivate(false);
+      load();
+    } catch (err: any) {
+      setStatusResult(`ปิดใช้งานไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setStatusSaving(false);
+    }
+  };
+
+  const reactivate = async () => {
+    setStatusSaving(true);
+    setStatusResult(null);
+    try {
+      await api.bulkImport.reactivateEmployee(userId, {
+        changedByDisplayName: session?.user?.name ?? undefined,
+        targetUserDisplayName: userDisplayName,
+      });
+      setStatusResult("เปิดใช้งานบัญชีอีกครั้งแล้ว");
+      load();
+    } catch (err: any) {
+      setStatusResult(`เปิดใช้งานไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setStatusSaving(false);
+    }
+  };
 
   const saveDepartment = async () => {
     if (!department) return;
@@ -165,7 +213,10 @@ export default function AdminUserDetailPage() {
           <h1 className="font-bold text-2xl text-ink">{userDisplayName ?? userId}</h1>
           <p className="text-[12px] text-muted mt-1 font-mono">{userId}</p>
         </div>
-        {roleTier && <Pill tone="teal">{ROLE_LABEL[roleTier]}</Pill>}
+        <div className="flex items-center gap-2">
+          {accountEnabled === false && <Pill tone="red">ปิดใช้งานบัญชี</Pill>}
+          {roleTier && <Pill tone="teal">{ROLE_LABEL[roleTier]}</Pill>}
+        </div>
       </div>
 
       <div className="flex flex-col gap-6">
@@ -315,6 +366,59 @@ export default function AdminUserDetailPage() {
             </div>
           )}
           {roleResult && <p className="text-xs text-muted mt-3">{roleResult}</p>}
+        </div>
+
+        <div className="rounded-2xl border border-red p-6 bg-redbg">
+          <div className="flex items-center gap-2 mb-2">
+            <UserX size={18} className="text-red" />
+            <span className="text-[14px] font-bold text-ink">ลบ / ปิดใช้งานพนักงาน</span>
+          </div>
+          <p className="text-[12px] text-muted mb-4">
+            สถานะปัจจุบัน:{" "}
+            <strong>{accountEnabled === undefined ? "กำลังตรวจสอบ..." : accountEnabled ? "ใช้งานอยู่" : "ปิดใช้งานแล้ว"}</strong> —
+            การปิดใช้งานจะบล็อกการเข้าสู่ระบบของบัญชีนี้ทันที <strong>แต่ไม่ลบข้อมูล</strong> ประวัติการเรียน คะแนนแบบทดสอบ
+            ใบรับรอง และ audit log ของพนักงานคนนี้ยังคงอยู่ในระบบครบถ้วน สามารถเปิดใช้งานกลับได้ทุกเมื่อ
+          </p>
+          {accountEnabled === false ? (
+            <button
+              onClick={reactivate}
+              disabled={statusSaving}
+              className="rounded-lg px-4 py-2 bg-teal text-white text-[13px] font-semibold disabled:opacity-50"
+            >
+              {statusSaving ? "กำลังเปิดใช้งาน..." : "เปิดใช้งานอีกครั้ง"}
+            </button>
+          ) : !confirmingDeactivate ? (
+            <button
+              onClick={() => setConfirmingDeactivate(true)}
+              disabled={accountEnabled === undefined}
+              className="rounded-lg px-4 py-2 bg-red text-white text-[13px] font-semibold disabled:opacity-50"
+            >
+              ปิดใช้งานบัญชี (ลบพนักงาน)
+            </button>
+          ) : (
+            <div className="rounded-xl border border-red bg-white p-4">
+              <p className="text-[13px] text-ink mb-3">
+                ยืนยันปิดใช้งานบัญชีของ <strong>{userDisplayName ?? userId}</strong>? พนักงานคนนี้จะเข้าสู่ระบบไม่ได้ทันที
+                จนกว่าจะมีการเปิดใช้งานกลับ
+              </p>
+              <div className="flex gap-2">
+                <button
+                  onClick={deactivate}
+                  disabled={statusSaving}
+                  className="rounded-lg px-4 py-2 bg-red text-white text-[13px] font-semibold disabled:opacity-50"
+                >
+                  {statusSaving ? "กำลังปิดใช้งาน..." : "ยืนยันปิดใช้งาน"}
+                </button>
+                <button
+                  onClick={() => setConfirmingDeactivate(false)}
+                  className="rounded-lg px-4 py-2 border border-gray-200 text-[13px] font-semibold"
+                >
+                  ยกเลิก
+                </button>
+              </div>
+            </div>
+          )}
+          {statusResult && <p className="text-xs text-muted mt-3">{statusResult}</p>}
         </div>
 
         <div className="rounded-2xl border border-gray-200 bg-white p-6">

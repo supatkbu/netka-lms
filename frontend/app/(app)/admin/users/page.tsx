@@ -35,6 +35,7 @@ interface DirectoryRow {
   roleTier: RoleTier;
   department?: string;
   position?: string;
+  enabled: boolean;
 }
 
 // Directory table (P3 of the admin/users brief) — previously there was no
@@ -65,6 +66,7 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
               roleTier: u.roleTier,
               department: dept?.department,
               position: dept?.position ?? membership?.position,
+              enabled: u.enabled,
             };
           })
         );
@@ -113,7 +115,14 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
           <tbody>
             {filtered.map((r) => (
               <tr key={r.userId} className="border-b border-[#F0F0EC] last:border-0">
-                <td className="px-5 py-2.5 font-semibold text-ink">{r.userDisplayName}</td>
+                <td className="px-5 py-2.5 font-semibold text-ink">
+                  {r.userDisplayName}
+                  {!r.enabled && (
+                    <span className="ml-2">
+                      <Pill tone="red">ปิดใช้งาน</Pill>
+                    </span>
+                  )}
+                </td>
                 <td className="py-2.5"><Pill tone="neutral">{ROLE_LABEL[r.roleTier]}</Pill></td>
                 <td className="py-2.5 text-muted">{r.department ?? "-"}</td>
                 <td className="py-2.5 text-muted">{r.position ?? "-"}</td>

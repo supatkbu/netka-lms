@@ -44,6 +44,7 @@ export interface OverallProgressBreakdown {
   lab: OverallProgressComponent;
   manager: OverallProgressComponent;
   overallPercent: number;
+  requiredActivityPercent: number;
 }
 
 // Workflow 27 ("Course Progress") — สร้าง Overall Progress ถ่วงน้ำหนักจาก 4
@@ -210,6 +211,17 @@ export class ProgressService {
     const applicableWeightSum = Object.values(components)
       .filter((c) => c.applicable)
       .reduce((s, c) => s + c.weight, 0);
+    const completedRequiredActivities =
+      completedLessonIds.length +
+      (hasQuiz && quizAttempts.length > 0 ? 1 : 0) +
+      requiredLabAssessments.filter((assessment) =>
+        labAttempts.some((attempt) => attempt.assessmentId === assessment.assessmentId && attempt.status === "passed")
+      ).length;
+    const totalRequiredActivities = totalLessons + (hasQuiz ? 1 : 0) + requiredLabAssessments.length;
+    const requiredActivityPercent = totalRequiredActivities > 0
+      ? Math.round((completedRequiredActivities / totalRequiredActivities) * 100)
+      : 0;
+
     const overallPercent =
       applicableWeightSum > 0
         ? Object.values(components)
@@ -217,6 +229,6 @@ export class ProgressService {
             .reduce((s, c) => s + (c.percent * c.weight) / applicableWeightSum, 0)
         : 0;
 
-    return { ...components, overallPercent: Math.round(overallPercent * 10) / 10 };
+    return { ...components, overallPercent: Math.round(overallPercent * 10) / 10, requiredActivityPercent };
   }
 }

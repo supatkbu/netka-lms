@@ -176,8 +176,12 @@ export class EnrollmentRequestController {
   constructor(private readonly service: TeamService) {}
 
   @Post()
-  create(@Body() dto: CreateRequestDto) {
-    return this.service.createRequest(dto.userId, dto.courseId, dto.reason, dto.userDisplayName);
+  create(@Body() dto: CreateRequestDto, @Req() req: any) {
+    const callerId = req.user?.sub;
+    if (!callerId) throw new ForbiddenException("ไม่พบตัวตนผู้ใช้งาน");
+    const isAdmin = !!req.user?.roles?.includes("admin");
+    const targetUserId = isAdmin && dto.userId ? dto.userId : callerId;
+    return this.service.createRequest(targetUserId, dto.courseId, dto.reason);
   }
 
   @Get()

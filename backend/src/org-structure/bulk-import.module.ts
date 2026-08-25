@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Injectable, Module, Post, Req, Res, UploadedFile, UseInterceptors } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Injectable, Module, NotFoundException, Param, Post, Req, Res, UploadedFile, UseInterceptors } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
 import { IsIn, IsNotEmpty, IsOptional, IsString } from "class-validator";
@@ -12,14 +12,17 @@ import { ImportJob } from "./import-job.entity";
 import { DepartmentModule } from "../department/department.module";
 import { DepartmentService } from "../department/department.service";
 import { DEPARTMENTS, Department } from "../department/user-department.entity";
+import { AuditModule } from "../audit/audit.module";
+import { AuditService } from "../audit/audit.service";
+import { LogsPiiAccess } from "../audit/pii-access.decorator";
 
 // เดียวกับ employees_template.csv แต่มีแถวตัวอย่างที่กรอกครบ (org_unit_slug=hrm
 // เป็น slug จริงจาก org_unit_slugs_reference.csv) ให้แอดมินเห็นรูปแบบข้อมูล
 // ที่ถูกต้องก่อนแก้เป็นของจริง — ต้องลบแถวตัวอย่างนี้ออกก่อนอัปโหลดจริง
 // ไม่งั้น BulkImportService.import จะพยายามสร้างผู้ใช้ "somchai.j" จริง
 const TEMPLATE_CSV =
-  "username,first_name,last_name,email,org_unit_slug,position,role_level\n" +
-  "somchai.j,Somchai,Jaidee,somchai.j@netka.example,hrm,HR Officer,employee\n";
+  "username,first_name,last_name,email,org_unit_slug,position,role_level,department\n" +
+  "somchai.j,Somchai,Jaidee,somchai.j@netka.example,hrm,HR Officer,employee,Marketing\n";
 
 const TIER_ROLES = ["employee", "manager", "executive", "admin"];
 
@@ -31,6 +34,9 @@ interface EmployeeRow {
   org_unit_slug: string;
   position: string;
   role_level: string;
+  // Added alongside the CSV-path user_department fix below — see the
+  // DEPARTMENTS.includes() check and setUserDepartment() call in import().
+  department: string;
 }
 
 // Single-user counterpart to the CSV bulk-import row above — same fields,
@@ -59,10 +65,27 @@ class CreateEmployeeDto {
   @IsOptional() @IsString() createdByDisplayName?: string;
 }
 
-// CSV columns: username,first_name,last_name,email,org_unit_slug,position,role_level
+// Body for both POST .../deactivate and POST .../reactivate — same shape as
+// SetRoleTierDto's display-name convention (permissions.controller.ts):
+// req.user only carries sub/email/roles (see keycloak.guard.ts), not a
+// display name, so the acting admin's name for the audit-log row comes from
+// the frontend's session instead.
+class SetAccountStatusDto {
+  @IsOptional()
+  @IsString()
+  changedByDisplayName?: string;
+
+  @IsOptional()
+  @IsString()
+  targetUserDisplayName?: string;
+}
+
+// CSV columns: username,first_name,last_name,email,org_unit_slug,position,role_level,department
 // เดียวกับ import-employees.script.ts (employees_template.csv) — ปุ่มนี้ทำสิ่งเดียวกัน
 // แค่เรียกผ่าน HTTP endpoint แทน CLI, ใช้ KeycloakAdminClient/TypeORM repo แทน
 // raw fetch + pg.Client ตรงๆ ให้ตรง pattern มาตรฐานของโปรเจกต์
+// (department เพิ่มเข้ามาทีหลัง import-employees.script.ts เดิม — ปิด gap ที่แถวนี้
+// เคยไม่มี user_department เลย ดู setUserDepartment() ใน import() ด้านล่าง)
 function parseCsv(buffer: Buffer): EmployeeRow[] {
   const lines = buffer.toString("utf-8").split(/\r?\n/).filter((l) => l.trim().length > 0);
   if (lines.length === 0) return [];
@@ -80,7 +103,8 @@ export class BulkImportService {
     @InjectRepository(UserOrgUnit) private userOrgUnitRepo: Repository<UserOrgUnit>,
     @InjectRepository(ImportJob) private jobRepo: Repository<ImportJob>,
     private keycloak: KeycloakAdminClient,
-    private departments: DepartmentService
+    private departments: DepartmentService,
+    private audit: AuditService
   ) {}
 
   // Return type extends ImportJob with an extra `temporaryPassword` per
@@ -106,6 +130,9 @@ export class BulkImportService {
         if (!TIER_ROLES.includes(row.role_level)) {
           throw new Error(`role_level "${row.role_level}" ไม่ถูกต้อง (ต้องเป็น ${TIER_ROLES.join("/")})`);
         }
+        if (!DEPARTMENTS.includes(row.department as Department)) {
+          throw new Error(`department "${row.department}" ไม่ถูกต้อง (ต้องเป็นหนึ่งใน ${DEPARTMENTS.join(", ")})`);
+        }
         const orgUnit = await this.orgUnitRepo.findOneBy({ orgUnitId: row.org_unit_slug });
         if (!orgUnit) throw new Error(`org_unit_slug "${row.org_unit_slug}" ไม่มีอยู่จริง`);
 
@@ -116,6 +143,12 @@ export class BulkImportService {
           email: row.email,
         });
         await this.keycloak.setUserRealmRole(userId, row.role_level, TIER_ROLES);
+        // Same user_department write as createEmployee() does below — this was
+        // previously missing here, which left every CSV-imported user with no
+        // user_department row and therefore invisible to DashboardService's
+        // inScope() gate and any department-targeted mandatory-learning rule
+        // (see CreateEmployeeDto comment above and NETKA_IMPROVEMENTS.md).
+        await this.departments.setUserDepartment(userId, row.department as Department, row.position || undefined, importedBy);
         await this.userOrgUnitRepo.save(
           this.userOrgUnitRepo.create({ userId, orgUnitId: row.org_unit_slug, position: row.position || undefined })
         );
@@ -202,12 +235,84 @@ export class BulkImportService {
       temporaryPassword,
     };
   }
+
+  // Real Keycloak enabled/disabled flag for one user — used by the admin
+  // user-detail page to render the correct "ปิดใช้งานบัญชี" vs
+  // "เปิดใช้งานอีกครั้ง" button without guessing from local state.
+  async getEmployeeStatus(userId: string): Promise<{ userId: string; enabled: boolean }> {
+    const user = await this.keycloak.getUser(userId);
+    if (!user) throw new NotFoundException(`ไม่พบผู้ใช้นี้ใน Keycloak (userId: ${userId})`);
+    return { userId, enabled: user.enabled ?? true };
+  }
+
+  // Safe "remove an employee" default — see keycloak-admin.client.ts's
+  // setUserEnabled() header comment for the full reasoning: this only flips
+  // Keycloak's own login gate. It deliberately does NOT touch
+  // user_department/team_membership/enrollments/quiz_attempts/certificates/
+  // org_audit_logs/pii_access_logs/PDPA consent history — every one of
+  // those rows is keyed by this same userId and stays exactly as it was, so
+  // a deactivated employee's manager/HR can still see their real learning
+  // history. True hard-delete (of the Keycloak account, or of any of that
+  // historical data) is a separate, more destructive action this method
+  // never performs.
+  async deactivateEmployee(
+    userId: string,
+    changedBy?: string,
+    changedByDisplayName?: string,
+    targetUserDisplayName?: string
+  ): Promise<{ userId: string; enabled: boolean }> {
+    const user = await this.keycloak.getUser(userId);
+    if (!user) throw new NotFoundException(`ไม่พบผู้ใช้นี้ใน Keycloak (userId: ${userId})`);
+    await this.keycloak.setUserEnabled(userId, false);
+    if (changedBy) {
+      await this.audit.record({
+        targetUserId: userId,
+        targetUserDisplayName,
+        field: "accountStatus",
+        oldValue: "active",
+        newValue: "deactivated",
+        changedBy,
+        changedByDisplayName,
+      });
+    }
+    return { userId, enabled: false };
+  }
+
+  // Reinstates a previously deactivated employee's login — same Keycloak
+  // enabled flag, reversed. Nothing else needs restoring: department/team/
+  // enrollment rows were never touched by deactivateEmployee() above.
+  async reactivateEmployee(
+    userId: string,
+    changedBy?: string,
+    changedByDisplayName?: string,
+    targetUserDisplayName?: string
+  ): Promise<{ userId: string; enabled: boolean }> {
+    const user = await this.keycloak.getUser(userId);
+    if (!user) throw new NotFoundException(`ไม่พบผู้ใช้นี้ใน Keycloak (userId: ${userId})`);
+    await this.keycloak.setUserEnabled(userId, true);
+    if (changedBy) {
+      await this.audit.record({
+        targetUserId: userId,
+        targetUserDisplayName,
+        field: "accountStatus",
+        oldValue: "deactivated",
+        newValue: "active",
+        changedBy,
+        changedByDisplayName,
+      });
+    }
+    return { userId, enabled: true };
+  }
 }
 
 // POST /org-units/employees               — admin สร้างพนักงานทีละคน (Keycloak + role + แผนก + หน่วยงาน)
 // POST /org-units/employees/bulk-import   — admin อัปโหลด CSV นำเข้าพนักงานเป็นชุด
 // GET  /org-units/employees/import-jobs   — ประวัติการนำเข้า
 // GET  /org-units/employees/import-template — CSV เปล่า (แถวตัวอย่าง 1 แถว) ให้โหลดไปกรอก
+// GET  /org-units/employees/:userId/status     — สถานะบัญชี Keycloak ปัจจุบัน (enabled/disabled)
+// POST /org-units/employees/:userId/deactivate — "ลบ/ปิดใช้งาน" พนักงาน (safe default — ดู
+//   BulkImportService.deactivateEmployee: ปิดล็อกอินเท่านั้น ไม่แตะประวัติการเรียน/audit log)
+// POST /org-units/employees/:userId/reactivate — เปิดใช้งานอีกครั้ง
 @Controller("org-units/employees")
 export class BulkImportController {
   constructor(private readonly service: BulkImportService) {}
@@ -238,10 +343,36 @@ export class BulkImportController {
   jobs() {
     return this.service.list();
   }
+
+  // Real account-enabled flag from Keycloak, not a locally-invented status
+  // field — mirrors permissions.controller.ts's GET :userId/role-tier.
+  @Get(":userId/status")
+  @Roles("admin")
+  @LogsPiiAccess()
+  status(@Param("userId") userId: string) {
+    return this.service.getEmployeeStatus(userId);
+  }
+
+  // The "remove employee" action in /admin/users/:userId — see
+  // BulkImportService.deactivateEmployee for why this disables Keycloak
+  // login instead of deleting anything (PDPA/audit history preservation).
+  @Post(":userId/deactivate")
+  @Roles("admin")
+  @LogsPiiAccess()
+  deactivate(@Param("userId") userId: string, @Body() dto: SetAccountStatusDto, @Req() req: any) {
+    return this.service.deactivateEmployee(userId, req.user?.sub, dto.changedByDisplayName, dto.targetUserDisplayName);
+  }
+
+  @Post(":userId/reactivate")
+  @Roles("admin")
+  @LogsPiiAccess()
+  reactivate(@Param("userId") userId: string, @Body() dto: SetAccountStatusDto, @Req() req: any) {
+    return this.service.reactivateEmployee(userId, req.user?.sub, dto.changedByDisplayName, dto.targetUserDisplayName);
+  }
 }
 
 @Module({
-  imports: [TypeOrmModule.forFeature([OrgUnit, UserOrgUnit, ImportJob]), DepartmentModule],
+  imports: [TypeOrmModule.forFeature([OrgUnit, UserOrgUnit, ImportJob]), DepartmentModule, AuditModule],
   controllers: [BulkImportController],
   providers: [BulkImportService, KeycloakAdminClient],
 })

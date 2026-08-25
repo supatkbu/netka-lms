@@ -14,7 +14,10 @@ import { NavItem } from "@/components/ui/NavItem";
 import { NetkaLogo } from "@/components/ui/NetkaLogo";
 import { NotificationBell } from "@/components/ui/NotificationBell";
 import { IdleSessionGuard } from "@/components/IdleSessionGuard";
+import { PrivacyNoticeGate } from "@/components/PrivacyNoticeGate";
 import { Role } from "@/lib/role";
+import { getAllowedViews, getAppRoles } from "@/lib/dashboard-model";
+import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
 
 const ROLE_TABS: { role: Role; href: string; label: string }[] = [
   { role: "employee", href: "/dashboard", label: "พนักงาน" },
@@ -87,6 +90,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { data: session } = useSession();
   const isAdmin = !!session?.roles?.includes("admin");
+  const appRoles = getAppRoles(session?.roles);
+  const allowedViews = getAllowedViews(session?.roles);
 
   const [q, setQ] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -103,6 +108,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     : pathname?.startsWith("/admin")
     ? "admin"
     : "employee";
+  const effectiveUser = useEffectiveUserId(activeTab === "employee");
+  const viewedUserName =
+    activeTab === "employee"
+      ? effectiveUser.selectedEmployee?.userDisplayName ?? session?.user?.name ?? "-"
+      : session?.user?.name ?? "-";
+  const viewedRoleLabel = activeTab === "employee" ? ROLE_LABEL.employee : ROLE_LABEL[activeTab];
   const nav = NAV_BY_ROLE[activeTab];
   const activeHref = nav
     .filter((n) => pathname === n.href || pathname?.startsWith(n.href + "/"))
@@ -125,6 +136,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex overflow-hidden" style={{ height: "100vh", background: "#f4f5f7" }}>
       <IdleSessionGuard />
+      <PrivacyNoticeGate />
       {sidebarOpen && <div className="fixed inset-0 z-30 bg-black/40 md:hidden" onClick={() => setSidebarOpen(false)} />}
       <div
         className={`flex flex-col justify-between bg-white border-r border-gray-200 fixed md:static inset-y-0 left-0 z-40 transition-transform duration-200 md:translate-x-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}
@@ -140,8 +152,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
         <div className="p-4 m-3 rounded-xl shrink-0" style={{ background: "#f4f5f7" }}>
-          <div className="text-[11px] text-muted mb-1">กำลังดูมุมมอง</div>
-          <div className="text-[12.5px] font-bold text-ink">{ROLE_LABEL[activeTab]}</div>
+          <div className="text-[11px] text-muted mb-1">กำลังดูข้อมูลของ</div>
+          <div className="text-[12.5px] font-bold text-ink truncate" title={viewedUserName}>{viewedUserName}</div>
+          <div className="text-[11.5px] font-semibold text-ink mt-0.5">{viewedRoleLabel}</div>
+          <div className="text-[10.5px] text-muted mt-0.5" aria-label={isAdmin ? `ผู้ใช้เข้าถึงได้ ${allowedViews.length} มุมมอง` : `ผู้ใช้มี ${appRoles.length} บทบาทในระบบ LMS`}>
+            {isAdmin && effectiveUser.isPreviewing
+              ? `ดูแทนโดย ${session?.user?.name ?? "แอดมิน"}`
+              : isAdmin
+              ? `${allowedViews.length} มุมมองที่อนุญาต`
+              : `${appRoles.length} บทบาทในระบบ LMS`}
+          </div>
         </div>
       </div>
 
@@ -159,7 +179,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-2 md:gap-4 shrink-0">
             {isAdmin && (
               <div className="hidden lg:flex rounded-lg p-1 gap-1" style={{ background: "#f4f5f7" }}>
-                {ROLE_TABS.map((t) => <Link key={t.role} href={t.href} className="px-3 py-1 rounded-md text-xs font-semibold" style={{ background: activeTab === t.role ? "#fff" : "transparent", color: activeTab === t.role ? "#14213D" : "#6B7280", boxShadow: activeTab === t.role ? "0 1px 3px rgba(0,0,0,0.08)" : "none" }}>{t.label}</Link>)}
+                {ROLE_TABS.filter((t) => allowedViews.includes(t.role)).map((t) => <Link key={t.role} href={t.href} className="px-3 py-1 rounded-md text-xs font-semibold" style={{ background: activeTab === t.role ? "#fff" : "transparent", color: activeTab === t.role ? "#14213D" : "#6B7280", boxShadow: activeTab === t.role ? "0 1px 3px rgba(0,0,0,0.08)" : "none" }}>{t.label}</Link>)}
               </div>
             )}
             <NotificationBell />

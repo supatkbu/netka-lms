@@ -7,6 +7,12 @@ export interface KeycloakUser {
   firstName?: string;
   lastName?: string;
   email?: string;
+  // Keycloak's own login-gate flag — false means the account exists (and
+  // keeps every historical foreign-keyed row: enrollments, quiz attempts,
+  // certificates, audit trail) but can no longer authenticate. This is the
+  // "offboard an employee" flag (see setUserEnabled below); Keycloak
+  // already returns it on every user representation, this just types it.
+  enabled?: boolean;
 }
 
 // Charset avoids visually-ambiguous glyphs (0/O, 1/l/I) and stays within a
@@ -44,8 +50,11 @@ export function generateTemporaryPassword(length = 20): string {
  */
 @Injectable()
 export class KeycloakAdminClient {
-  private readonly issuer = process.env.KEYCLOAK_ISSUER || "http://keycloak:8080/realms/netka-academy";
-  private readonly baseUrl = this.issuer.split("/realms/")[0];
+  private readonly issuer = process.env.KEYCLOAK_ISSUER || "http://localhost:8081/realms/netka-academy";
+  // Token issuer is browser-facing and must match the JWT `iss` claim, while
+  // Admin REST calls originate inside Docker and must use the network-local
+  // Keycloak address. Never derive server-to-server reachability from issuer.
+  private readonly baseUrl = (process.env.KEYCLOAK_INTERNAL_URL || this.issuer.split("/realms/")[0]).replace(/\/+$/, "");
   private readonly realm = this.issuer.split("/realms/")[1];
   private readonly adminUser = process.env.KEYCLOAK_ADMIN_USERNAME || "admin";
   private readonly adminPassword = process.env.KEYCLOAK_ADMIN_PASSWORD || "";
@@ -170,6 +179,33 @@ export class KeycloakAdminClient {
     });
     if (!res.ok && res.status !== 404) {
       throw new Error(`ลบผู้ใช้ Keycloak (userId: ${userId}) ไม่สำเร็จ (${res.status}): ${await res.text()}`);
+    }
+  }
+
+  /**
+   * Offboard/reinstate an employee's login WITHOUT deleting the Keycloak
+   * account or anything foreign-keyed to their userId elsewhere in this app
+   * (enrollments, quiz attempts, certificates, department/team assignment,
+   * org_audit_logs, pii_access_logs, PDPA consent history — none of that is
+   * keyed by anything Keycloak owns, so none of it is touched here). This is
+   * the safe default for "remove an employee" — see deleteUser() above for
+   * the separate, genuinely destructive hard-delete path, which this method
+   * deliberately does NOT call.
+   *
+   * enabled: false immediately blocks login (Keycloak enforces this at
+   * token-issuance time — an existing session's access token still works
+   * until it naturally expires, same as any other Keycloak account change;
+   * this app has no server-side session-revocation list).
+   */
+  async setUserEnabled(userId: string, enabled: boolean): Promise<void> {
+    const token = await this.getToken();
+    const res = await fetch(`${this.baseUrl}/admin/realms/${this.realm}/users/${userId}`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    });
+    if (!res.ok) {
+      throw new Error(`${enabled ? "เปิด" : "ปิด"}ใช้งานบัญชี Keycloak (userId: ${userId}) ไม่สำเร็จ (${res.status}): ${await res.text()}`);
     }
   }
 

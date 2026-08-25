@@ -302,8 +302,14 @@ export class DashboardService {
     const attempts = allAttempts.filter(
       (a) => inScope(a.userId) && courseInScope(a.courseId) && (!cutoff || a.attemptedAt >= cutoff)
     );
+    // !c.revoked — a certificate pulled back by an admin/self-service
+    // progress reset (see CertificatesService.revokeForCourseReset) no
+    // longer represents a real completed certification, so it shouldn't
+    // inflate the Executive Dashboard's "certificates issued" KPI. Same
+    // exclusion CertificatesService.findForUser already applies to the
+    // learner-facing list; this is the org-wide aggregate's equivalent.
     const certificates = allCertificates.filter(
-      (c) => inScope(c.userId) && courseInScope(c.courseId) && (!cutoff || c.issuedAt >= cutoff)
+      (c) => !c.revoked && inScope(c.userId) && courseInScope(c.courseId) && (!cutoff || c.issuedAt >= cutoff)
     );
 
     // Real scalar KPIs for a given (enrollment, attempt) slice — shared by

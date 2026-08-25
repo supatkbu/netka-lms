@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useSession } from "next-auth/react";
 import { usePathname } from "next/navigation";
 import { api } from "./api";
@@ -11,61 +11,112 @@ export interface EmployeeOption {
   position?: string;
 }
 
-// Module-scope (not component/hook state) on purpose: this hook is called
-// independently on every page that has a "view as" selector (dashboard,
-// certificates, catalog, ...), each with its own local `selected` state that
-// resets on remount and re-defaults to the same employee (list[0]). Without
-// this module-level dedup, simply navigating between two pages while
-// previewing the SAME employee would log a fresh "started previewing" event
-// on every single page load — exactly the per-navigation noise the audit
-// trail should NOT produce (a real switch to a DIFFERENT employee always
-// still logs, since that changes this value). Persists for the lifetime of
-// the JS bundle in this browser tab (client-side navigation keeps it; a hard
-// refresh clears it, which is fine — that's a genuinely new browsing session).
+type PreviewState = {
+  employees: EmployeeOption[];
+  selected: string | null;
+  loading: boolean;
+  error: string | null;
+};
+
+let previewState: PreviewState = { employees: [], selected: null, loading: false, error: null };
+let employeeRequest: Promise<EmployeeOption[]> | null = null;
+const previewListeners = new Set<() => void>();
 let lastLoggedTargetUserId: string | null = null;
 
-// Same reasoning as useEffectiveManagerId, one zone over: admin's own
-// account has no real enrollments/goals/certificates worth looking at in
-// the employee zone, so this swaps in a real employee's id (defaulting to
-// the first one) for an admin session, and exposes the employee list so
-// pages can render a selector. Real employees viewing their own zone are
-// unaffected — this only ever swaps the id out for an admin session.
-export function useEffectiveUserId() {
+function publishPreviewState(next: PreviewState) {
+  previewState = next;
+  previewListeners.forEach((listener) => listener());
+}
+
+function subscribePreview(listener: () => void) {
+  previewListeners.add(listener);
+  return () => previewListeners.delete(listener);
+}
+
+function selectPreviewUser(userId: string | null) {
+  if (previewState.selected === userId) return;
+  publishPreviewState({ ...previewState, selected: userId });
+}
+
+function loadPreviewEmployees() {
+  if (previewState.employees.length > 0 || employeeRequest) return employeeRequest;
+  publishPreviewState({ ...previewState, loading: true, error: null });
+  employeeRequest = api.team.listEmployees()
+    .then((list) => {
+      const selected = list.some((item) => item.userId === previewState.selected)
+        ? previewState.selected
+        : list[0]?.userId ?? null;
+      publishPreviewState({ employees: list, selected, loading: false, error: null });
+      return list;
+    })
+    .catch(() => {
+      publishPreviewState({
+        employees: [],
+        selected: null,
+        loading: false,
+        error: "ไม่สามารถโหลดรายชื่อพนักงานได้",
+      });
+      return [];
+    })
+    .finally(() => {
+      employeeRequest = null;
+    });
+  return employeeRequest;
+}
+
+function retryPreviewEmployees() {
+  if (employeeRequest) return;
+  publishPreviewState({ ...previewState, error: null });
+  void loadPreviewEmployees();
+}
+
+/**
+ * Returns the one effective learner context shared by AppShell and every
+ * employee-facing page. Admin preview selection lives outside individual
+ * page components so navigation and rapid switches cannot fall back to the
+ * admin account or to a different page-local default.
+ */
+export function useEffectiveUserId(enabled = true) {
   const { data: session } = useSession();
   const pathname = usePathname();
   const isAdmin = !!session?.roles?.includes("admin");
-  const [employees, setEmployees] = useState<EmployeeOption[]>([]);
-  const [selected, setSelected] = useState<string | null>(null);
+  const snapshot = useSyncExternalStore(subscribePreview, () => previewState, () => previewState);
 
   useEffect(() => {
-    if (!isAdmin) return;
-    api.team.listEmployees().then((list) => {
-      setEmployees(list);
-      setSelected((cur) => cur ?? list[0]?.userId ?? null);
+    if (!enabled || !isAdmin) return;
+    void loadPreviewEmployees();
+  }, [enabled, isAdmin]);
+
+  useEffect(() => {
+    if (!enabled || !isAdmin || !snapshot.selected || snapshot.selected === lastLoggedTargetUserId) return;
+    lastLoggedTargetUserId = snapshot.selected;
+    const target = snapshot.employees.find((employee) => employee.userId === snapshot.selected);
+    api.audit.logImpersonation({
+      targetUserId: snapshot.selected,
+      targetDisplayName: target?.userDisplayName,
+      adminDisplayName: session?.user?.name ?? undefined,
+      route: pathname ?? undefined,
+    }).catch(() => {
+      // Audit telemetry must not break the preview itself.
     });
-  }, [isAdmin]);
+  }, [enabled, isAdmin, snapshot.selected, snapshot.employees, pathname, session]);
 
-  // Audit trail for the impersonation/"view as" feature (previously had ZERO
-  // record anywhere — see backend/src/audit/impersonation-audit-log.entity.ts).
-  // Fires once per real employee switch, not per page navigation/API call —
-  // see the lastLoggedTargetUserId comment above for how that's enforced.
-  useEffect(() => {
-    if (!isAdmin || !selected || selected === lastLoggedTargetUserId) return;
-    lastLoggedTargetUserId = selected;
-    const target = employees.find((e) => e.userId === selected);
-    api.audit
-      .logImpersonation({
-        targetUserId: selected,
-        targetDisplayName: target?.userDisplayName,
-        adminDisplayName: session?.user?.name ?? undefined,
-        route: pathname ?? undefined,
-      })
-      .catch(() => {
-        // Best-effort — a failed audit call must never block or degrade the
-        // actual "view as" feature for the admin using it.
-      });
-  }, [isAdmin, selected, employees, pathname, session]);
+  const previewEnabled = enabled && isAdmin;
+  const userId = previewEnabled ? snapshot.selected ?? undefined : session?.userId;
+  const selectedEmployee = previewEnabled
+    ? snapshot.employees.find((employee) => employee.userId === snapshot.selected) ?? null
+    : null;
 
-  const userId = isAdmin ? selected ?? undefined : session?.userId;
-  return { userId, isPreviewing: isAdmin, employees, selected, setSelected };
+  return {
+    userId,
+    isPreviewing: previewEnabled && !!snapshot.selected,
+    isAdmin,
+    employees: snapshot.employees,
+    selected: snapshot.selected,
+    selectedEmployee,
+    setSelected: selectPreviewUser,
+    retryEmployeeList: retryPreviewEmployees,
+    employeeListLoading: previewEnabled && snapshot.loading,
+    employeeListError: previewEnabled ? snapshot.error : null,
+  };
 }

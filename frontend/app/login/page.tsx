@@ -1,43 +1,96 @@
 "use client";
 
-import { signIn, useSession } from "next-auth/react";
-import { useRouter } from "next/navigation";
-import { useEffect } from "react";
-import { Lock } from "lucide-react";
-import { NetkaLogo } from "@/components/ui/NetkaLogo";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+const CALLBACK_URL = "/";
+
+interface SignInResponse {
+  url?: unknown;
+}
+
+export const loginRuntime = {
+  navigate(url: string) {
+    window.location.assign(url);
+  },
+};
+
+export async function requestKeycloakRedirect(fetcher: typeof fetch = fetch): Promise<string> {
+  const csrfResponse = await fetcher("/api/auth/csrf", {
+    cache: "no-store",
+    credentials: "same-origin",
+  });
+  if (!csrfResponse.ok) throw new Error("Unable to initialize SSO");
+  const csrf = (await csrfResponse.json()) as { csrfToken?: unknown };
+  if (typeof csrf.csrfToken !== "string" || !csrf.csrfToken) throw new Error("Missing SSO CSRF token");
+
+  const signInResponse = await fetcher("/api/auth/signin/keycloak", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      csrfToken: csrf.csrfToken,
+      callbackUrl: CALLBACK_URL,
+      json: "true",
+    }),
+  });
+  const result = (await signInResponse.json()) as SignInResponse;
+  if (!signInResponse.ok || typeof result.url !== "string" || !result.url) throw new Error("Unable to open SSO");
+  return result.url;
+}
 
 export default function LoginPage() {
-  const { data: session, status } = useSession();
-  const router = useRouter();
+  const hasStartedSignIn = useRef(false);
+  const [signInFailed, setSignInFailed] = useState(false);
 
-  // Already logged in? Skip straight to the dashboard (Section 1 of the workflow).
+  const startKeycloakSignIn = useCallback(async () => {
+    setSignInFailed(false);
+
+    try {
+      loginRuntime.navigate(await requestKeycloakRedirect());
+    } catch {
+      setSignInFailed(true);
+    }
+  }, []);
+
   useEffect(() => {
-    if (status === "authenticated") router.push("/dashboard");
-  }, [status, router]);
+    if (new URLSearchParams(window.location.search).has("error")) {
+      hasStartedSignIn.current = true;
+      setSignInFailed(true);
+      return;
+    }
+
+    if (!hasStartedSignIn.current) {
+      hasStartedSignIn.current = true;
+      void startKeycloakSignIn();
+    }
+  }, [startKeycloakSignIn]);
 
   return (
-    <div
-      className="flex min-h-screen w-full items-center justify-center overflow-x-hidden px-4 sm:px-6"
-      style={{ background: "#14213D" }}
-    >
-      <div className="w-full min-w-0 max-w-[460px] rounded-2xl bg-white px-5 py-8 shadow-xl sm:p-10">
-        <div className="mb-7 flex max-w-full items-center justify-center overflow-hidden sm:mb-8">
-          <NetkaLogo height={32} />
-        </div>
-
-        <button
-          onClick={() => signIn("keycloak", { callbackUrl: "/dashboard" })}
-          className="mb-3 flex min-h-12 w-full min-w-0 items-center justify-center gap-2 rounded-xl px-3 py-3 text-center text-xs font-bold leading-snug text-white sm:text-sm"
-          style={{ background: "#14213D" }}
+    <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
+      {!signInFailed ? (
+        <p className="sr-only" role="status" aria-live="polite">
+          Opening SSO Portal
+        </p>
+      ) : (
+        <section
+          className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm"
+          aria-labelledby="sso-error-title"
         >
-          <Lock className="shrink-0" size={15} />
-          <span className="min-w-0">เข้าสู่ระบบผ่าน SSO องค์กร</span>
-        </button>
-
-        <div className="mt-4 break-words px-1 text-center text-xs leading-relaxed text-muted">
-          ยืนยันตัวตนผ่าน Keycloak เชื่อมกับ Active Directory ขององค์กร
-        </div>
-      </div>
-    </div>
+          <h1 id="sso-error-title" className="text-lg font-semibold text-slate-900">
+            Unable to open SSO Portal
+          </h1>
+          <p className="mt-2 text-sm text-slate-600" role="status">
+            Check your connection and try again.
+          </p>
+          <button
+            type="button"
+            onClick={() => void startKeycloakSignIn()}
+            className="mt-5 min-h-11 rounded-lg bg-slate-900 px-5 py-2 text-sm font-semibold text-white"
+          >
+            Try SSO Portal again
+          </button>
+        </section>
+      )}
+    </main>
   );
 }

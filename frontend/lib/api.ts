@@ -128,11 +128,16 @@ export interface Course {
   code: string; // e.g. "NDPP101"
   title: string;
   titleTh?: string;
+  startDate?: string;
+  endDate?: string;
   level: CourseLevel;
   hours: number;
   tag: string;
   passScore: number;
   prerequisiteCourseId?: string;
+  prerequisites?: Array<{ courseId: string; code?: string; title?: string; satisfied: boolean }>;
+  locked?: boolean;
+  lockReason?: string;
   prerequisiteCourseCode?: string;
   prerequisiteCourseTitle?: string;
   status: CourseStatus;
@@ -765,6 +770,9 @@ export interface Badge {
   label: string;
   description: string;
   earned: boolean;
+  status: "LOCKED" | "UNLOCKED";
+  progressCurrent: number;
+  progressRequired: number;
   earnedAt?: string;
 }
 
@@ -784,6 +792,7 @@ export interface ProfileSummary {
   badges: Badge[];
   latestBadge?: Badge;
   avgScore: number;
+  attemptCount: number;
   avgPracticalScore: number | null;
   teamInfo?: {
     position?: string;
@@ -800,6 +809,8 @@ export type DevelopmentPlanGoalType = "COURSE_COMPLETION" | "CERTIFICATION_PREP"
 export interface DevelopmentPlanItemView {
   itemId: string;
   title: string;
+  description?: string;
+  responsibleDisplayName?: string;
   goalType?: DevelopmentPlanGoalType;
   relatedCourseId?: string;
   relatedCourseTitle?: string;
@@ -859,6 +870,15 @@ export interface ReadinessSummary {
   complianceRate: number | null;
   metCriteria: string[];
   pendingCriteria: string[];
+  overallStatus: "NOT_READY" | "IN_PROGRESS" | "READY_FOR_REVIEW" | "APPROVED";
+  criteria: Array<{
+    key: "PROJECT_EXPERIENCE" | "CAREER_COURSES" | "MANAGER_REVIEW";
+    status: "NOT_CONFIGURED" | "PENDING" | "IN_PROGRESS" | "MET";
+    owner: "HR" | "MANAGER" | "EMPLOYEE";
+    requirement: string;
+    currentValue: string;
+    nextAction: string;
+  }>;
   careerGoal?: {
     targetPosition: string;
     requiredCourseIds: string[];
@@ -1072,13 +1092,24 @@ export interface SkillGap {
   competencyName: string;
   category?: string;
   gapScore: number; // 0-100, higher = bigger gap
-  // Workflow 21 ("การคำนวณ Skill Gap") — proficiencyScore is the blended
-  // readiness (course completion + quiz + practical/lab + manager
-  // evaluation, 0-100 higher = better); targetLevel is what it's compared
-  // against for this user's position (see backend SkillTargetLevel).
-  // gapScore = max(0, targetLevel - proficiencyScore).
+  // Populated only after certified evidence and approved policy are available.
   proficiencyScore: number;
   targetLevel: number;
+}
+
+export interface IndividualSkillStatus {
+  status: "NOT_CONFIGURED" | "NOT_ASSESSED" | "NO_GAP" | "HAS_GAP";
+  readinessAverage: number | null;
+  nextAction: string;
+  gaps: SkillGap[];
+}
+
+export interface TeamSkillGapSummary {
+  userId: string;
+  verificationStatus: "VERIFIED" | "UNVERIFIED";
+  worstGapScore: number | null;
+  bucket: "สูง" | "ปานกลาง" | "ต่ำ" | null;
+  unavailableReason?: string;
 }
 
 export interface RecommendedCourse {
@@ -1092,6 +1123,8 @@ export interface RecommendedCourse {
 export interface LearningPathStep {
   courseId: string;
   titleTh?: string;
+  startDate?: string;
+  endDate?: string;
   level: string;
   competencyName: string;
   gapScore: number;
@@ -1147,6 +1180,7 @@ export interface OverallProgressBreakdown {
   lab: OverallProgressComponent;
   manager: OverallProgressComponent;
   overallPercent: number;
+  requiredActivityPercent: number;
 }
 
 // Workflow 21 — "เปรียบเทียบกับ Target Level": admin-authored target
@@ -1202,6 +1236,8 @@ export interface SkillWorkspaceData {
   evidence: SkillEvidence[];
   history: SkillHistoryPoint[];
   isMock: boolean;
+  verificationStatus: "VERIFIED" | "UNVERIFIED";
+  unavailableReason?: string;
 }
 
 export interface ExecutiveSummary {
@@ -1350,6 +1386,8 @@ export interface TrainingSession {
   endAt?: string;
   location: string;
   capacity: number;
+  // ผู้สอน — free-text, optional (older rounds predate this field).
+  instructor?: string;
   status: TrainingSessionStatus;
   createdBy: string;
   createdByDisplayName?: string;
@@ -1544,6 +1582,9 @@ export interface DiscussionTopic {
   status: DiscussionTopicStatus;
   isPinned: boolean;
   acceptedReplyId?: string;
+  acceptedBy?: string;
+  acceptedByDisplayName?: string;
+  acceptedAt?: string;
   rootCauseSummary?: string;
   promotedToKnowledgeBase: boolean;
   promotedToKBBy?: string;
@@ -1573,6 +1614,9 @@ export interface DiscussionTopic {
   createdAt: string;
   updatedAt: string;
   lastActivityAt?: string;
+  closedBy?: string;
+  closedAt?: string;
+  closeReason?: string;
   isRedactedRequested: boolean;
   redactReason?: string;
   isHidden: boolean;
@@ -1809,9 +1853,31 @@ export interface CreateQuestionBankItemInput {
 // ---- Endpoints (mirrors LMS_Project_Readiness_Package.docx section 1) ----
 
 export const api = {
+  pdpa: {
+    getMyConsent: () => request<{
+      consentId: string;
+      userId: string;
+      recordType: "privacy_notice_acknowledgement";
+      noticeVersion?: string;
+      consentType: "data_processing";
+      granted: boolean;
+      source?: string;
+      createdAt: string;
+    } | null>("/pdpa/consent/mine"),
+    acknowledgePrivacyNotice: (noticeVersion: string) =>
+      request<{ consentId: string; granted: boolean; source?: string; createdAt: string }>("/pdpa/consent", {
+        method: "POST",
+        body: JSON.stringify({
+          granted: true,
+          recordType: "privacy_notice_acknowledgement",
+          noticeVersion,
+          source: `privacy-notice:${noticeVersion}`,
+        }),
+      }),
+  },
   courses: {
-    list: () => request<Course[]>("/courses"),
-    get: (courseId: string) => request<Course>(`/courses/${courseId}`),
+    list: (userId?: string) => request<Course[]>(`/courses${userId ? `?userId=${encodeURIComponent(userId)}` : ""}`),
+    get: (courseId: string, userId?: string) => request<Course>(`/courses/${courseId}${userId ? `?userId=${encodeURIComponent(userId)}` : ""}`),
   },
   enrollments: {
     create: (data: {
@@ -1839,10 +1905,11 @@ export const api = {
   },
   skillGap: {
     forUser: (userId: string) => request<SkillGap[]>(`/skill-gap/${userId}`),
+    status: (userId: string) => request<IndividualSkillStatus>(`/skill-gap/${userId}/status`),
     recommendations: (userId: string) => request<RecommendedCourse[]>(`/skill-gap/${userId}/recommendations`),
     learningPath: (userId: string) => request<LearningPath[]>(`/skill-gap/${userId}/learning-path`),
     teamSummary: (managerId: string) =>
-      request<{ userId: string; worstGapScore: number; bucket: "สูง" | "ปานกลาง" | "ต่ำ" }[]>(`/skill-gap/team/${managerId}`),
+      request<TeamSkillGapSummary[]>(`/skill-gap/team/${managerId}`),
     departmentSummary: (department: string) =>
       request<{ competencyName: string; category: string; avgReadiness: number; employeeCount: number }[]>(
         `/skill-gap/department/${department}`
@@ -1955,14 +2022,17 @@ export const api = {
     createDevelopmentPlanItem: (data: {
       userId: string;
       title: string;
+      description?: string;
+      responsibleDisplayName?: string;
       goalType?: DevelopmentPlanGoalType;
       relatedCourseId?: string;
       deadline?: string;
       mentorId?: string;
       mentorDisplayName?: string;
       createdBy?: string;
+      status?: DevelopmentPlanStatus;
     }) => request<DevelopmentPlanItemView>("/profile/development-plan", { method: "POST", body: JSON.stringify(data) }),
-    updateDevelopmentPlanItem: (itemId: string, data: { status?: DevelopmentPlanStatus; title?: string; deadline?: string }) =>
+    updateDevelopmentPlanItem: (itemId: string, data: { status?: DevelopmentPlanStatus; title?: string; description?: string; responsibleDisplayName?: string; deadline?: string }) =>
       request<DevelopmentPlanItemView>(`/profile/development-plan/${itemId}`, { method: "PATCH", body: JSON.stringify(data) }),
     deleteDevelopmentPlanItem: (itemId: string) =>
       request<{ itemId: string; deleted: boolean }>(`/profile/development-plan/${itemId}`, { method: "DELETE" }),
@@ -2095,6 +2165,29 @@ export const api = {
       learningOutcome?: string;
     }) => request<{ id: number; shortname: string }>("/courses", { method: "POST", body: JSON.stringify(data) }),
     listAllCourses: () => request<Course[]>("/courses/admin"),
+    updateCourseDetails: (
+      courseId: string,
+      data: {
+        fullname?: string;
+        summary?: string;
+        titleTh?: string;
+        hours?: number;
+        durationUnit?: "hours" | "days";
+        passScore?: number;
+        category?: CourseCategory;
+        targetAudience?: string[];
+        formats?: LearningFormat[];
+        objectives?: string;
+        learningOutcome?: string;
+        startDate?: string;
+        endDate?: string;
+      }
+    ) => request<Course>(`/courses/${courseId}/details`, { method: "PATCH", body: JSON.stringify(data) }),
+    updateCourseSkillTags: (courseId: string, skillTags: string[]) =>
+      request<{ courseId: string; skillTags: string[] }>(`/courses/${courseId}/skill-tags`, {
+        method: "PATCH",
+        body: JSON.stringify({ skillTags }),
+      }),
     setCourseStatus: (courseId: string, status: CourseStatus) =>
       request<{ courseId: string; status: CourseStatus }>(`/courses/${courseId}/status`, {
         method: "PATCH",
@@ -2236,10 +2329,10 @@ export const api = {
       }),
     getWatchProgress: (lessonId: string, userId: string, courseId: string) =>
       request<VideoWatchProgress | null>(`/lessons/${lessonId}/watch-progress?userId=${userId}&courseId=${courseId}`),
-    resetChapterProgress: (userId: string, courseId: string) =>
+    resetChapterProgress: (userId: string, courseId: string, adminOverride = false) =>
       request<{ userId: string; courseId: string; reset: boolean; reason: "manual_admin" | "self_service" }>("/chapters/reset", {
         method: "POST",
-        body: JSON.stringify({ userId, courseId }),
+        body: JSON.stringify({ userId, courseId, adminOverride }),
       }),
     getResetStatus: (userId: string, courseId: string) =>
       request<ResetGate>(`/chapters/reset-status?userId=${userId}&courseId=${courseId}`),
@@ -2267,6 +2360,13 @@ export const api = {
     remove: (contentFileId: string) =>
       request<{ contentFileId: string; deleted: boolean }>(`/content-files/${contentFileId}`, { method: "DELETE" }),
     download: (contentFileId: string) => requestBlob(`/content-files/${contentFileId}/download`),
+    // Presigned MinIO URL — used by the video player (learning/[id]/page.tsx)
+    // instead of download() above: the browser then talks to MinIO directly
+    // (Range-request seeking, no proxying through this backend). Access
+    // control happens server-side at the point this URL is generated, same
+    // check as download() — see ContentController.presignedUrl.
+    getPresignedUrl: (contentFileId: string) =>
+      request<{ url: string; expiresInSeconds: number; file: ContentFile }>(`/content-files/${contentFileId}/presigned-url`),
     downloadThumbnail: (contentFileId: string) => requestBlob(`/content-files/${contentFileId}/thumbnail`),
     downloadSubtitle: (contentFileId: string) => requestBlob(`/content-files/${contentFileId}/subtitle`),
     setPublished: (contentFileId: string, published: boolean) =>
@@ -2394,6 +2494,11 @@ export const api = {
       }
       return res.json() as Promise<{
         valid: boolean;
+        // A certificate pulled back by CertificatesService.revokeForCourseReset
+        // (learner was reset to chapter 1 after this was issued) — distinct
+        // from `expired`, so the verify page can tell the two apart instead
+        // of both just collapsing into "invalid".
+        revoked: boolean;
         certificateNumber: string;
         userDisplayName: string;
         courseTitle: string;
@@ -2500,7 +2605,7 @@ export const api = {
       request<RoleTierDefinition>(`/role-tiers/${roleTier}/permissions`, { method: "PATCH", body: JSON.stringify({ permissions }) }),
   },
   permissions: {
-    listUsers: () => request<{ userId: string; userDisplayName: string; roleTier: RoleTier }[]>("/permissions/users"),
+    listUsers: () => request<{ userId: string; userDisplayName: string; roleTier: RoleTier; enabled: boolean }[]>("/permissions/users"),
     getEffective: (userId: string, roleTier: RoleTier) =>
       request<EffectivePermissions>(`/permissions/${userId}?roleTier=${roleTier}`),
     setOverride: (
@@ -2522,7 +2627,7 @@ export const api = {
           logId: string;
           targetUserId: string;
           targetUserDisplayName?: string;
-          field: "department" | "position" | "managerId" | "mentorId" | "role";
+          field: "department" | "position" | "managerId" | "mentorId" | "role" | "accountStatus";
           oldValue?: string;
           newValue?: string;
           changedBy: string;
@@ -2567,12 +2672,13 @@ export const api = {
         request<{ topicId: string; title: string; status: DiscussionTopicStatus }[]>(
           `/discussion/topics/similar?title=${encodeURIComponent(title)}`
         ),
-      list: (filters: { categoryId?: string; courseId?: string; productTag?: string; mine?: boolean } = {}) => {
+      list: (filters: { categoryId?: string; courseId?: string; productTag?: string; mine?: boolean; q?: string } = {}) => {
         const params = new URLSearchParams();
         if (filters.categoryId) params.set("categoryId", filters.categoryId);
         if (filters.courseId) params.set("courseId", filters.courseId);
         if (filters.productTag) params.set("productTag", filters.productTag);
         if (filters.mine) params.set("mine", "true");
+        if (filters.q?.trim()) params.set("q", filters.q.trim());
         const qs = params.toString();
         return request<DiscussionTopic[]>(`/discussion/topics${qs ? `?${qs}` : ""}`);
       },
@@ -2581,12 +2687,16 @@ export const api = {
         request<DiscussionTopic>("/discussion/topics", { method: "POST", body: JSON.stringify(data) }),
       setStatus: (id: string, status: DiscussionTopicStatus) =>
         request<DiscussionTopic>(`/discussion/topics/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
-      resolve: (id: string, rootCauseSummary: string, acceptedReplyId?: string) =>
+      resolve: (id: string, rootCauseSummary: string, acceptedReplyId: string) =>
         request<DiscussionTopic>(`/discussion/topics/${id}/resolve`, {
           method: "POST",
           body: JSON.stringify({ rootCauseSummary, acceptedReplyId }),
         }),
-      close: (id: string) => request<DiscussionTopic>(`/discussion/topics/${id}/close`, { method: "POST" }),
+      close: (id: string, closeReason: string, userDisplayName?: string) =>
+        request<DiscussionTopic>(`/discussion/topics/${id}/close`, {
+          method: "POST",
+          body: JSON.stringify({ closeReason, userDisplayName }),
+        }),
       reopen: (id: string) => request<DiscussionTopic>(`/discussion/topics/${id}/reopen`, { method: "POST" }),
       // Workflow 33 ("Discussion") ขั้นตอน "เผยแพร่หัวข้อ"
       publish: (id: string) => request<DiscussionTopic>(`/discussion/topics/${id}/publish`, { method: "POST" }),
@@ -2686,6 +2796,21 @@ export const api = {
       position?: string;
       createdByDisplayName?: string;
     }) => request<CreateEmployeeResult>("/org-units/employees", { method: "POST", body: JSON.stringify(data) }),
+    // "ลบพนักงาน" action on /admin/users/:userId — safe default: disables
+    // Keycloak login only, preserves enrollment/progress/audit history (see
+    // backend/src/org-structure/bulk-import.module.ts
+    // BulkImportService.deactivateEmployee for the full reasoning).
+    getEmployeeStatus: (userId: string) => request<{ userId: string; enabled: boolean }>(`/org-units/employees/${userId}/status`),
+    deactivateEmployee: (userId: string, data?: { changedByDisplayName?: string; targetUserDisplayName?: string }) =>
+      request<{ userId: string; enabled: boolean }>(`/org-units/employees/${userId}/deactivate`, {
+        method: "POST",
+        body: JSON.stringify(data ?? {}),
+      }),
+    reactivateEmployee: (userId: string, data?: { changedByDisplayName?: string; targetUserDisplayName?: string }) =>
+      request<{ userId: string; enabled: boolean }>(`/org-units/employees/${userId}/reactivate`, {
+        method: "POST",
+        body: JSON.stringify(data ?? {}),
+      }),
     upload: (file: File) => {
       const form = new FormData();
       form.append("file", file);
@@ -2745,13 +2870,14 @@ export const api = {
       endAt?: string;
       location: string;
       capacity: number;
+      instructor?: string;
       createdByDisplayName?: string;
     }) => request<TrainingSession>("/training-sessions", { method: "POST", body: JSON.stringify(data) }),
     // Admin — edit a round's fields, or cancel the whole round
     // (status:"cancelled" auto-cancels every active booking under it).
     update: (
       sessionId: string,
-      data: Partial<{ title: string; startAt: string; endAt: string | null; location: string; capacity: number; status: "cancelled" }>
+      data: Partial<{ title: string; startAt: string; endAt: string | null; location: string; capacity: number; instructor: string; status: "cancelled" }>
     ) => request<TrainingSession>(`/training-sessions/${sessionId}`, { method: "PATCH", body: JSON.stringify(data) }),
     // Any logged-in user — open rounds for a Lesson, with real-time seat
     // counts and (only) the caller's own booking status folded in.

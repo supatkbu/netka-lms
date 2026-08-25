@@ -12,7 +12,7 @@ class UpdateChangeSummaryDto {
 }
 
 class SubmitReviewDto {
-  @IsOptional() @IsString() reviewerId?: string;
+  @IsString() @IsNotEmpty() reviewerId: string;
   @IsOptional() @IsString() reviewerDisplayName?: string;
 }
 

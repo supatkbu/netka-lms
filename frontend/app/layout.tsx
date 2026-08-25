@@ -26,6 +26,8 @@ const prompt = Prompt({
 export const metadata: Metadata = {
   title: "Netka Academy",
   description: "ระบบ Learning Management System ภายในองค์กร",
+  manifest: "/manifest.webmanifest",
+  icons: { icon: "/icon.svg" },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

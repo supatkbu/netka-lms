@@ -7,6 +7,14 @@ import { Roles } from "../auth/roles.guard";
 export class SkillGapController {
   constructor(private readonly service: SkillGapService) {}
 
+  @Get(":userId/status")
+  async getStatus(@Param("userId") userId: string, @Req() req: any) {
+    if (!(await this.service.canViewSkillGap(req.user?.sub, req.user?.roles, userId))) {
+      throw new ForbiddenException("ดูสถานะทักษะได้เฉพาะของตัวเองหรือสมาชิกในทีมของคุณเท่านั้น");
+    }
+    return this.service.getIndividualStatus(userId);
+  }
+
   @Get(":userId")
   async findForUser(@Param("userId") userId: string, @Req() req: any) {
     if (!(await this.service.canViewSkillGap(req.user?.sub, req.user?.roles, userId))) {

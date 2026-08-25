@@ -104,8 +104,14 @@ export class CertificatesService {
   // frontend — courseCode comes from a single listAll() rather than one
   // Moodle lookup per certificate.
   async findForUser(userId: string): Promise<CertificateWithStatus[]> {
+    // revoked:false — a revoked certificate (see revokeForCourseReset) is
+    // never shown on the learner's own "My Certificates" list, and this is
+    // also what QuizService's "already has a certificate for this course"
+    // dedupe check reads (via this same method), so a revoked cert doesn't
+    // block a fresh one from being issued once the learner actually passes
+    // the course again.
     const [certs, allCourses] = await Promise.all([
-      this.repo.find({ where: { userId }, order: { issuedAt: "DESC" } }),
+      this.repo.find({ where: { userId, revoked: false }, order: { issuedAt: "DESC" } }),
       this.courses.listAll().catch(() => []),
     ]);
     const codeByCourseId = new Map<string, string>(allCourses.map((c: any): [string, string] => [c.courseId, c.code]));
@@ -120,6 +126,18 @@ export class CertificatesService {
     const cert = await this.repo.findOneBy({ certificateId });
     if (!cert) throw new NotFoundException("Certificate not found");
     return cert;
+  }
+
+  // Called from ContentService.resetChapterProgressAndLog — every reset
+  // (admin or self-service) puts chapter progress and the enrollment itself
+  // back to "in-progress", so a certificate that's still marked valid for
+  // this (userId, courseId) would be lying about what the learner actually
+  // has left in the system. Soft-revoke, not delete (see the entity's own
+  // comment on revoked/revokedAt) — silently no-ops when there's nothing to
+  // revoke, which is the common case (most resets happen before a
+  // certificate was ever issued, e.g. a quiz-fail reset before passing).
+  async revokeForCourseReset(userId: string, courseId: string): Promise<void> {
+    await this.repo.update({ userId, courseId, revoked: false }, { revoked: true, revokedAt: new Date() });
   }
 
   // Public verification (Workflow 29) — deliberately returns only what's

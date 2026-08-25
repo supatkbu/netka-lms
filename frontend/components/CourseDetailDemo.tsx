@@ -143,6 +143,7 @@ export interface CourseDetailDemoProps {
   // owned by the parent page (course/[id]/page.tsx) and passed down so this
   // component stays presentation-only.
   enrollment?: Enrollment | null;
+  courseProgress?: number | null;
   enrolling?: boolean;
   enrollError?: string | null;
   withdrawing?: boolean;
@@ -459,6 +460,18 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
           <span className="text-sm text-amber-800">
             <b>มอบหมายโดยหัวหน้างาน</b> — รายวิชานี้เป็นรายวิชาบังคับ ต้องเรียนให้ผ่านภายใน {enrollment.dueDate ?? "-"}
           </span>
+        </div>
+      )}
+
+      {real && enrollment && enrollment.status !== "withdrawn" && props.courseProgress != null && (
+        <div className="rounded-xl p-4 mb-5 bg-white shadow-sm" title="ความคืบหน้าคำนวณจากกิจกรรมบังคับของรายวิชา ได้แก่ บทเรียน แบบทดสอบที่เผยแพร่ และ Lab บังคับ">
+          <div className="flex items-center justify-between text-sm mb-2">
+            <span className="font-semibold">ความคืบหน้ารายวิชา</span>
+            <span className="font-bold">{enrollment.status === "passed" ? 100 : props.courseProgress}%</span>
+          </div>
+          <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+            <div className="h-full rounded-full bg-teal-500" style={{ width: `${enrollment.status === "passed" ? 100 : props.courseProgress}%` }} />
+          </div>
         </div>
       )}
 

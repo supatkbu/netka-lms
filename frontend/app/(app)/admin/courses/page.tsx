@@ -5,6 +5,36 @@ import { api, Course, CourseStatus } from "@/lib/api";
 import { STATUS_ORDER, STATUS_META } from "@/lib/courseStatus";
 import { CourseStatusBadge } from "@/components/ui/CourseStatusBadge";
 
+type CourseEditDraft = {
+  fullname: string;
+  summary: string;
+  titleTh: string;
+  hours: number;
+  durationUnit: "hours" | "days";
+  passScore: number;
+  category: Course["category"] | "";
+  objectives: string;
+  learningOutcome: string;
+  startDate: string;
+  endDate: string;
+};
+
+function editDraftFor(course: Course): CourseEditDraft {
+  return {
+    fullname: course.title,
+    summary: course.description ?? "",
+    titleTh: course.titleTh ?? "",
+    hours: course.hours,
+    durationUnit: course.durationUnit,
+    passScore: course.passScore,
+    category: course.category ?? "",
+    objectives: course.objectives ?? "",
+    learningOutcome: course.learningOutcome ?? "",
+    startDate: course.startDate ?? "",
+    endDate: course.endDate ?? "",
+  };
+}
+
 // Full course list with inline status control — every status (not just
 // "published"), via the admin-only /courses/admin endpoint. Changing a
 // course's status here immediately affects whether CoursesService.list()
@@ -16,6 +46,10 @@ export default function AdminCoursesPage() {
   const [loading, setLoading] = useState(true);
   const [statusChangingId, setStatusChangingId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [editingCourse, setEditingCourse] = useState<Course | null>(null);
+  const [editDraft, setEditDraft] = useState<CourseEditDraft | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   const load = () => {
     setLoading(true);
@@ -60,15 +94,65 @@ export default function AdminCoursesPage() {
     }
   };
 
+  const openEdit = (course: Course) => {
+    setEditingCourse(course);
+    setEditDraft(editDraftFor(course));
+    setEditError(null);
+  };
+
+  const saveEdit = async () => {
+    if (!editingCourse || !editDraft) return;
+    if (!editDraft.fullname.trim()) {
+      setEditError("กรุณาระบุชื่อรายวิชา");
+      return;
+    }
+    if (editDraft.startDate && editDraft.endDate && editDraft.endDate < editDraft.startDate) {
+      setEditError("วันสิ้นสุดรายวิชาต้องไม่ก่อนวันเริ่มรายวิชา");
+      return;
+    }
+    setSavingEdit(true);
+    setEditError(null);
+    try {
+      const schedule = {
+        startDate: editDraft.startDate || undefined,
+        endDate: editDraft.endDate || undefined,
+      };
+      const updated = await api.admin.updateCourseDetails(
+        editingCourse.courseId,
+        editingCourse.status === "published"
+          ? schedule
+          : {
+              ...schedule,
+              fullname: editDraft.fullname.trim(),
+              summary: editDraft.summary,
+              titleTh: editDraft.titleTh,
+              hours: editDraft.hours,
+              durationUnit: editDraft.durationUnit,
+              passScore: editDraft.passScore,
+              category: editDraft.category || undefined,
+              objectives: editDraft.objectives,
+              learningOutcome: editDraft.learningOutcome,
+            }
+      );
+      setCourses((items) => items.map((course) => (course.courseId === updated.courseId ? updated : course)));
+      setEditingCourse(null);
+      setEditDraft(null);
+    } catch (err: any) {
+      setEditError(err.message);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
   const statusCounts = STATUS_ORDER.map((s) => ({
     status: s,
     count: courses.filter((c) => c.status === s).length,
   }));
 
   return (
-    <div className="p-8 max-w-5xl mx-auto">
+    <div className="p-8 max-w-7xl mx-auto">
       <h1 className="font-bold text-2xl text-ink mb-1">รายวิชาทั้งหมด</h1>
-      <p className="text-[13px] text-muted mb-4">รายวิชาทุกสถานะในระบบ พร้อมเปลี่ยนสถานะได้ทันที</p>
+      <p className="text-[13px] text-muted mb-4">รายวิชาทุกสถานะในระบบ พร้อมแก้ไขข้อมูล ช่วงวันเรียน เนื้อหา และสถานะ</p>
 
       <input
         value={search}
@@ -118,7 +202,8 @@ export default function AdminCoursesPage() {
                 <th className="pb-2 pr-3">ชื่อรายวิชา</th>
                 <th className="pb-2 pr-3">เวอร์ชัน</th>
                 <th className="pb-2 pr-3">สถานะ</th>
-                <th className="pb-2">เปลี่ยนสถานะ</th>
+                <th className="pb-2 pr-3">เปลี่ยนสถานะ</th>
+                <th className="pb-2">จัดการ</th>
               </tr>
             </thead>
             <tbody>
@@ -130,7 +215,7 @@ export default function AdminCoursesPage() {
                   <td className="py-2 pr-3">
                     <CourseStatusBadge status={c.status} />
                   </td>
-                  <td className="py-2">
+                  <td className="py-2 pr-3">
                     <select
                       value={c.status}
                       disabled={statusChangingId === c.courseId}
@@ -149,10 +234,97 @@ export default function AdminCoursesPage() {
                       ))}
                     </select>
                   </td>
+                  <td className="py-2">
+                    <div className="flex gap-2 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => openEdit(c)}
+                        className="rounded-lg border border-gray-200 px-2.5 py-1 text-[11.5px] font-semibold text-ink hover:bg-gray-50"
+                      >
+                        แก้ไขข้อมูล/เวลา
+                      </button>
+                      <a
+                        href={`/admin/new-course?courseId=${encodeURIComponent(c.courseId)}&step=content`}
+                        className="rounded-lg border border-teal px-2.5 py-1 text-[11.5px] font-semibold text-teal hover:bg-tealbg"
+                      >
+                        แก้ไขเนื้อหา
+                      </a>
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {editingCourse && editDraft && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="edit-course-title" onMouseDown={(event) => { if (event.target === event.currentTarget && !savingEdit) setEditingCourse(null); }}>
+          <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+            <div className="mb-4 flex items-start justify-between gap-4">
+              <div>
+                <h2 id="edit-course-title" className="text-lg font-bold text-ink">แก้ไข {editingCourse.code}</h2>
+                <p className="text-[12px] text-muted">แก้ข้อมูลรายวิชาและช่วงวันที่เปิดเรียน (Asia/Bangkok)</p>
+              </div>
+              <button type="button" onClick={() => setEditingCourse(null)} disabled={savingEdit} aria-label="ปิดหน้าต่างแก้ไขรายวิชา" className="rounded-lg px-2 py-1 text-xl text-muted hover:bg-gray-100 disabled:opacity-50">×</button>
+            </div>
+
+            {editingCourse.status === "published" && (
+              <div className="mb-4 rounded-xl border border-amber/30 bg-amberbg p-3 text-[12px] text-ink">
+                เวอร์ชันที่เผยแพร่แล้วแก้ไขรายละเอียดไม่ได้เพื่อรักษาประวัติเวอร์ชัน แต่ยังขยายหรือปรับช่วงวันเรียนได้
+              </div>
+            )}
+
+            <fieldset disabled={editingCourse.status === "published" || savingEdit} className="grid grid-cols-1 gap-4 disabled:opacity-60 sm:grid-cols-2">
+              <label className="text-[12px] font-semibold text-ink sm:col-span-2">ชื่อรายวิชา
+                <input value={editDraft.fullname} onChange={(e) => setEditDraft({ ...editDraft, fullname: e.target.value })} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 font-normal" />
+              </label>
+              <label className="text-[12px] font-semibold text-ink sm:col-span-2">ชื่อภาษาไทย
+                <input value={editDraft.titleTh} onChange={(e) => setEditDraft({ ...editDraft, titleTh: e.target.value })} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 font-normal" />
+              </label>
+              <label className="text-[12px] font-semibold text-ink sm:col-span-2">คำอธิบายรายวิชา
+                <textarea value={editDraft.summary} onChange={(e) => setEditDraft({ ...editDraft, summary: e.target.value })} rows={3} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 font-normal" />
+              </label>
+              <label className="text-[12px] font-semibold text-ink">ระยะเวลาเรียน
+                <input type="number" min={0} value={editDraft.hours} onChange={(e) => setEditDraft({ ...editDraft, hours: Number(e.target.value) })} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 font-normal" />
+              </label>
+              <label className="text-[12px] font-semibold text-ink">หน่วยระยะเวลา
+                <select value={editDraft.durationUnit} onChange={(e) => setEditDraft({ ...editDraft, durationUnit: e.target.value as "hours" | "days" })} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 font-normal">
+                  <option value="hours">ชั่วโมง</option><option value="days">วัน</option>
+                </select>
+              </label>
+              <label className="text-[12px] font-semibold text-ink">คะแนนผ่าน (%)
+                <input type="number" min={0} max={100} value={editDraft.passScore} onChange={(e) => setEditDraft({ ...editDraft, passScore: Number(e.target.value) })} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 font-normal" />
+              </label>
+              <label className="text-[12px] font-semibold text-ink">หมวดหมู่
+                <select value={editDraft.category} onChange={(e) => setEditDraft({ ...editDraft, category: e.target.value as CourseEditDraft["category"] })} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 font-normal">
+                  <option value="">— ไม่ระบุ —</option>
+                  {(["Product", "Technical", "Sales", "Support", "Management"] as const).map((value) => <option key={value} value={value}>{value}</option>)}
+                </select>
+              </label>
+              <label className="text-[12px] font-semibold text-ink sm:col-span-2">วัตถุประสงค์ของรายวิชา
+                <textarea value={editDraft.objectives} onChange={(e) => setEditDraft({ ...editDraft, objectives: e.target.value })} rows={2} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 font-normal" />
+              </label>
+              <label className="text-[12px] font-semibold text-ink sm:col-span-2">ผลลัพธ์การเรียนรู้
+                <textarea value={editDraft.learningOutcome} onChange={(e) => setEditDraft({ ...editDraft, learningOutcome: e.target.value })} rows={2} className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 font-normal" />
+              </label>
+            </fieldset>
+
+            <div className="mt-5 grid grid-cols-1 gap-4 rounded-xl bg-gray-50 p-4 sm:grid-cols-2">
+              <label className="text-[12px] font-semibold text-ink">วันเริ่มเรียน
+                <input type="date" value={editDraft.startDate} disabled={savingEdit} onChange={(e) => setEditDraft({ ...editDraft, startDate: e.target.value })} className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-normal" />
+              </label>
+              <label className="text-[12px] font-semibold text-ink">วันสิ้นสุด / ขยายเวลาเรียนถึง
+                <input type="date" value={editDraft.endDate} min={editDraft.startDate || undefined} disabled={savingEdit} onChange={(e) => setEditDraft({ ...editDraft, endDate: e.target.value })} className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-normal" />
+              </label>
+            </div>
+
+            {editError && <div className="mt-3 text-[12px] text-red">{editError}</div>}
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" onClick={() => setEditingCourse(null)} disabled={savingEdit} className="rounded-lg border border-gray-200 px-4 py-2 text-[12px] font-semibold text-ink disabled:opacity-50">ยกเลิก</button>
+              <button type="button" onClick={() => void saveEdit()} disabled={savingEdit} className="rounded-lg bg-teal px-4 py-2 text-[12px] font-bold text-white disabled:opacity-50">{savingEdit ? "กำลังบันทึก..." : "บันทึกการแก้ไข"}</button>
+            </div>
+          </div>
         </div>
       )}
     </div>

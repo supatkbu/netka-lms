@@ -1,5 +1,6 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus, Logger } from "@nestjs/common";
 import type { Request, Response } from "express";
+import { EntityNotFoundError } from "typeorm";
 
 /**
  * Global error boundary — NestJS's default behavior already dumps a stack
@@ -37,7 +38,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const request = ctx.getRequest<Request>();
 
     const isHttpException = exception instanceof HttpException;
-    const status = isHttpException ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
+    const status = isHttpException
+      ? exception.getStatus()
+      : exception instanceof EntityNotFoundError ? HttpStatus.NOT_FOUND : HttpStatus.INTERNAL_SERVER_ERROR;
     const rawBody = isHttpException ? exception.getResponse() : undefined;
     const normalizedBody: Record<string, unknown> =
       typeof rawBody === "string"

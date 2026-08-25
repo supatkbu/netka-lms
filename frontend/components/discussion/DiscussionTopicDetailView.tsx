@@ -203,7 +203,8 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
   const submitResolve = () =>
     runAction(async () => {
       if (rootCauseSummary.trim().length < 15) throw new Error("กรุณาเขียนสรุป Root Cause อย่างน้อย 15 ตัวอักษร (กฎข้อ 8)");
-      await api.discussion.topics.resolve(topicId, rootCauseSummary.trim());
+      if (!topic?.acceptedReplyId) throw new Error("กรุณาเลือกคำตอบที่ช่วยแก้ปัญหาก่อนเปลี่ยนสถานะเป็น RESOLVED");
+      await api.discussion.topics.resolve(topicId, rootCauseSummary.trim(), topic.acceptedReplyId);
       setResolving(false);
       setRootCauseSummary("");
     });
@@ -242,6 +243,20 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
 
   const isAuthor = topic.authorId === userId;
   const isClosed = topic.status === "closed";
+  const resolvedIntegrityValid = topic.status !== "resolved" || !!(topic.acceptedReplyId && topic.acceptedBy && topic.acceptedAt);
+  const closedIntegrityValid = topic.status !== "closed" || !!(topic.closedBy && topic.closedAt && topic.closeReason?.trim());
+  const statusIntegrityValid = resolvedIntegrityValid && closedIntegrityValid;
+  const displayedStatus = statusIntegrityValid
+    ? STATUS_META[topic.status]
+    : { label: "ข้อมูลสถานะไม่สมบูรณ์", tone: "red" as const };
+  const orderedReplies = topic.acceptedReplyId
+    ? [...replies].sort((a, b) => Number(b.replyId === topic.acceptedReplyId) - Number(a.replyId === topic.acceptedReplyId))
+    : replies;
+  const closeTopic = () => {
+    const reason = window.prompt("ระบุเหตุผลที่ปิดกระทู้");
+    if (!reason?.trim()) return;
+    runAction(() => api.discussion.topics.close(topicId, reason.trim(), session?.user?.name ?? undefined));
+  };
 
   return (
     <div className="p-8 max-w-4xl mx-auto">
@@ -255,7 +270,7 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
             {topic.isPinned && <Pin size={14} className="text-amber" />}
             <h1 className="font-bold text-xl text-ink">{topic.title}</h1>
           </div>
-          <Pill tone={STATUS_META[topic.status].tone}>{STATUS_META[topic.status].label}</Pill>
+          <Pill tone={displayedStatus.tone}>{displayedStatus.label}</Pill>
         </div>
 
         {topic.status === "draft" && isAuthor && (
@@ -279,6 +294,11 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
             </div>
           </div>
         )}
+        {!statusIntegrityValid && (
+          <div className="rounded-lg bg-redbg border border-red/30 p-3 mb-4 text-[12px] text-red" role="alert">
+            สถานะกระทู้นี้ขาดข้อมูลบังคับ ระบบจึงไม่แสดงสถานะสำเร็จและไม่อนุญาตให้ดำเนินขั้นต่อไปจนกว่าผู้มีสิทธิ์จะแก้ข้อมูล
+          </div>
+        )}
 
         <div className="flex items-center gap-2 text-[12px] text-muted mb-4 flex-wrap">
           <span>{categoryName}</span>
@@ -287,7 +307,7 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
           <span>· {new Date(topic.createdAt).toLocaleString("th-TH")}</span>
           {topic.productTag && <Pill tone="neutral">{topic.productTag}</Pill>}
           {topic.relatedSkill && <Pill tone="neutral">{topic.relatedSkill}</Pill>}
-          {topic.urgency === "high" && <Pill tone="red">เร่งด่วน</Pill>}
+          {topic.urgency === "high" && <Pill tone="red">ความสำคัญสูง</Pill>}
           {topic.promotedToKnowledgeBase && (
             <span className="flex items-center gap-1 text-teal font-semibold">
               <ShieldCheck size={12} /> อยู่ใน Knowledge Base
@@ -349,6 +369,15 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
             <div className="text-[12.5px] text-gray-700 whitespace-pre-wrap">{topic.rootCauseSummary}</div>
           </div>
         )}
+        {topic.status === "resolved" && topic.acceptedReplyId && (
+          <div className="rounded-lg border border-teal/30 bg-tealbg p-3 mb-4" role="status">
+            <div className="text-[12px] font-bold text-teal">คำตอบที่ได้รับการยอมรับ</div>
+            <div className="text-[11.5px] text-gray-700 mt-1">
+              เลือกโดย {topic.acceptedByDisplayName ?? topic.acceptedBy ?? "ไม่พบข้อมูลผู้เลือก"}
+              {topic.acceptedAt ? ` · ${new Date(topic.acceptedAt).toLocaleString("th-TH")}` : ""}
+            </div>
+          </div>
+        )}
 
         {actionError && <div className="text-[12px] text-red mb-3">{actionError}</div>}
 
@@ -369,13 +398,13 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
               </button>
             )
           )}
-          {isAuthor && topic.status === "resolved" && (
-            <button onClick={() => runAction(() => api.discussion.topics.close(topicId))} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold border border-gray-200 text-gray-600">
+          {isAuthor && topic.status === "resolved" && resolvedIntegrityValid && (
+            <button onClick={closeTopic} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold border border-gray-200 text-gray-600">
               <Lock size={13} /> ปิดการสนทนา
             </button>
           )}
           {canModerateHint && !isClosed && (
-            <button onClick={() => runAction(() => api.discussion.topics.close(topicId))} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold border border-gray-200 text-gray-600">
+            <button onClick={closeTopic} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold border border-gray-200 text-gray-600">
               <Lock size={13} /> ปิดกระทู้ (ผู้ดูแล)
             </button>
           )}
@@ -389,7 +418,7 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
               {topic.isPinned ? <PinOff size={13} /> : <Pin size={13} />} {topic.isPinned ? "เลิกปักหมุด" : "ปักหมุด"}
             </button>
           )}
-          {canModerateHint && topic.status === "resolved" && !topic.promotedToKnowledgeBase && (
+          {canModerateHint && topic.status === "resolved" && resolvedIntegrityValid && !topic.promotedToKnowledgeBase && (
             <button
               onClick={() => runAction(() => api.discussion.topics.promoteToKb(topicId, session?.user?.name ?? undefined))}
               className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold border border-gray-200 text-teal"
@@ -431,7 +460,7 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
         {replies.length === 0 ? (
           <div className="px-5 py-8 text-center text-[13px] text-muted">ยังไม่มีคำตอบ — เป็นคนแรกที่ช่วยตอบ</div>
         ) : (
-          replies.map((r, i) => (
+          orderedReplies.map((r, i) => (
             <div key={r.replyId} className={`px-5 py-4 ${i > 0 ? "border-t border-[#F0F0EC]" : ""}`}>
               <div className="flex items-center justify-between gap-3 flex-wrap mb-1.5">
                 <div className="flex items-center gap-2 flex-wrap text-[12px]">

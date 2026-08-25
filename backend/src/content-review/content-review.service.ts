@@ -4,6 +4,7 @@ import { Repository } from "typeorm";
 import { ContentReview, ContentReviewStatus } from "./content-review.entity";
 import { CoursesService } from "../courses/courses.module";
 import { NotificationsService } from "../notifications/notifications.service";
+import { isReviewChecklistComplete } from "./content-review.policy";
 
 // Workflow 30 ("Content Review") ผลตรวจไหน = Approved (พร้อม Publish) กับ
 // ไหน = Revision Required (ส่งกลับผู้สร้าง) — ใช้ที่เดียวทั้ง sync
@@ -44,9 +45,24 @@ export class ContentReviewService {
     courseId: string;
     submittedBy: string;
     submittedByDisplayName?: string;
-    reviewerId?: string;
+    reviewerId: string;
     reviewerDisplayName?: string;
   }): Promise<ContentReview> {
+    const reviewerId = dto.reviewerId?.trim();
+    if (!reviewerId) {
+      throw new BadRequestException("MISSING_DEPENDENCY: reviewer assignment is required");
+    }
+    if (reviewerId === dto.submittedBy) {
+      throw new BadRequestException("Reviewer must be different from the submitter");
+    }
+    const course = await this.courses.get(dto.courseId);
+    if (course.ownerUserId && reviewerId === course.ownerUserId) {
+      throw new BadRequestException("Reviewer must be different from the course creator/owner");
+    }
+    const latest = await this.getLatest(dto.courseId);
+    if (latest?.status === "pending") {
+      throw new BadRequestException("A review is already pending for this course");
+    }
     const priorCount = await this.repo.count({ where: { courseId: dto.courseId } });
     const saved = await this.repo.save(
       this.repo.create({
@@ -54,7 +70,7 @@ export class ContentReviewService {
         roundNumber: priorCount + 1,
         submittedBy: dto.submittedBy,
         submittedByDisplayName: dto.submittedByDisplayName,
-        reviewerId: dto.reviewerId,
+        reviewerId,
         reviewerDisplayName: dto.reviewerDisplayName,
         status: "pending",
       })
@@ -62,11 +78,10 @@ export class ContentReviewService {
     // "ส่ง Review" ทำให้วิชานี้เข้าสถานะ "รอตรวจสอบ" ทันที (CourseStatus =
     // "review") — เดียวกับที่ updateStatus ใช้ที่อื่นในระบบ
     await this.courses.updateStatus(dto.courseId, "review");
-    if (dto.reviewerId) {
-      const course = await this.courses.get(dto.courseId).catch(() => null);
+    if (reviewerId) {
       await this.notifications
         .notifyContentReviewRequested({
-          reviewerId: dto.reviewerId,
+          reviewerId,
           courseId: dto.courseId,
           courseTitle: course?.title ?? dto.courseId,
           reviewId: saved.reviewId,
@@ -81,9 +96,11 @@ export class ContentReviewService {
 
   // "ตรวจเนื้อหา" (ขั้นตอน 5) — บันทึกทันทีทีละข้อ เหมือน UX เดิมของ
   // ContentReviewStep (toggleItem auto-save), ก่อนที่จะกด "ผล Review" จริง
-  async updateChecklist(reviewId: string, checklist: Record<string, boolean>): Promise<ContentReview> {
+  async updateChecklist(reviewId: string, checklist: Record<string, boolean>, actorId?: string): Promise<ContentReview> {
     const review = await this.repo.findOneBy({ reviewId });
     if (!review) throw new NotFoundException("ไม่พบรอบการตรวจนี้");
+    this.assertAssignedReviewer(review, actorId);
+    if (review.status !== "pending") throw new BadRequestException("A completed review is immutable; submit a new review round");
     review.checklist = checklist;
     return this.repo.save(review);
   }
@@ -103,6 +120,11 @@ export class ContentReviewService {
     }
     const review = await this.repo.findOneBy({ reviewId });
     if (!review) throw new NotFoundException("ไม่พบรอบการตรวจนี้");
+    this.assertAssignedReviewer(review, reviewedBy);
+    if (review.status !== "pending") throw new BadRequestException("A completed review is immutable; submit a new review round");
+    if (dto.status === "passed" && !isReviewChecklistComplete(review.checklist)) {
+      throw new BadRequestException("Review checklist must be complete before approval");
+    }
     review.status = dto.status;
     review.comment = dto.comment;
     review.reviewedBy = reviewedBy;
@@ -111,7 +133,7 @@ export class ContentReviewService {
     const saved = await this.repo.save(review);
 
     const approved = isApproved(dto.status);
-    await this.courses.updateStatus(review.courseId, approved ? "ready" : "needs_revision");
+    await this.courses.applyContentReviewOutcome(review.courseId, approved);
 
     const course = await this.courses.get(review.courseId).catch(() => null);
     await this.notifications
@@ -128,5 +150,15 @@ export class ContentReviewService {
       .catch(() => undefined);
 
     return saved;
+  }
+
+  private assertAssignedReviewer(review: ContentReview, actorId?: string): void {
+    if (!review.reviewerId) throw new BadRequestException("MISSING_DEPENDENCY: reviewer assignment is required");
+    if (!actorId || actorId !== review.reviewerId) {
+      throw new BadRequestException("Only the assigned reviewer may update or complete this review");
+    }
+    if (actorId === review.submittedBy) {
+      throw new BadRequestException("Reviewer must be different from the submitter");
+    }
   }
 }

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Req } from "@nestjs/common";
+import { Body, Controller, Get, Param, Post, Query, Req } from "@nestjs/common";
 import { IsOptional, IsString } from "class-validator";
 import { AuditService } from "./audit.service";
 import { Roles } from "../auth/roles.guard";
@@ -63,5 +63,39 @@ export class ImpersonationAuditController {
   @Get()
   list() {
     return this.service.listImpersonation();
+  }
+}
+
+// GET /audit/dsr/:requestId — admin-only history for a single PDPA
+// data-subject-request (pdpa/data-subject-request.entity.ts): every view,
+// export, status change, note edit, and erasure-checklist edit made to it,
+// newest first. Writes happen from pdpa.module.ts (PdpaService), not here —
+// this controller is read-only, same split as AuditController above (org
+// edits are written from department.controller.ts/team.controller.ts, read
+// back here).
+@Controller("audit/dsr")
+@Roles("admin")
+export class DsrAuditController {
+  constructor(private readonly service: AuditService) {}
+
+  @Get(":requestId")
+  listForRequest(@Param("requestId") requestId: string) {
+    return this.service.listDsrHistory(requestId);
+  }
+}
+
+// GET /audit/pii-access — admin-only read-back for pii_access_logs, written
+// by PiiAccessInterceptor (registered globally in main.ts) for every route
+// tagged @LogsPiiAccess() (profile, org/HR, per-user progress, PDPA DSR —
+// see the interceptor's own module wiring for the current route list).
+// Optional ?targetUserId= narrows to "who has looked at this person's data".
+@Controller("audit/pii-access")
+@Roles("admin")
+export class PiiAccessAuditController {
+  constructor(private readonly service: AuditService) {}
+
+  @Get()
+  list(@Query("targetUserId") targetUserId?: string) {
+    return this.service.listPiiAccess(targetUserId);
   }
 }

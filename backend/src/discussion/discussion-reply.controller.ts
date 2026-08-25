@@ -24,14 +24,14 @@ export class DiscussionReplyController {
   constructor(private readonly service: DiscussionReplyService, private readonly moderation: DiscussionModerationService) {}
 
   @Get("discussion/topics/:topicId/replies")
-  list(@Param("topicId") topicId: string) {
-    return this.service.listForTopic(topicId);
+  list(@Param("topicId") topicId: string, @Req() req: any) {
+    return this.service.listForTopic(topicId, req.user?.sub, req.user?.roles);
   }
 
   @Post("discussion/topics/:topicId/replies")
   async create(@Param("topicId") topicId: string, @Body() dto: CreateReplyDto, @Req() req: any) {
     await this.moderation.assertNotSuspended(req.user?.sub);
-    return this.service.create(topicId, dto, req.user?.sub, dto.authorDisplayName, dto.authorPosition, dto.authorDepartment);
+    return this.service.create(topicId, dto, req.user?.sub, dto.authorDisplayName, dto.authorPosition, dto.authorDepartment, req.user?.roles);
   }
 
   @Post("discussion/replies/:id/vote-helpful")
@@ -51,6 +51,6 @@ export class DiscussionReplyController {
 
   @Post("discussion/replies/:id/accept")
   accept(@Param("id") id: string, @Req() req: any) {
-    return this.service.acceptAsSolution(id, req.user?.sub);
+    return this.service.acceptAsSolution(id, req.user?.sub, req.user?.name ?? req.user?.email);
   }
 }

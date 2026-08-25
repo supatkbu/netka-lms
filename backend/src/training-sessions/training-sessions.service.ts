@@ -32,6 +32,7 @@ export class TrainingSessionsService {
     endAt?: string;
     location: string;
     capacity: number;
+    instructor?: string;
     createdBy: string;
     createdByDisplayName?: string;
   }): Promise<TrainingSession> {
@@ -44,6 +45,7 @@ export class TrainingSessionsService {
         endAt: input.endAt ? new Date(input.endAt) : undefined,
         location: input.location,
         capacity: input.capacity,
+        instructor: input.instructor,
         createdBy: input.createdBy,
         createdByDisplayName: input.createdByDisplayName,
       })
@@ -59,7 +61,7 @@ export class TrainingSessionsService {
   // needed.
   async update(
     sessionId: string,
-    dto: Partial<{ title: string; startAt: string; endAt: string | null; location: string; capacity: number; status: "cancelled" }>
+    dto: Partial<{ title: string; startAt: string; endAt: string | null; location: string; capacity: number; instructor: string; status: "cancelled" }>
   ): Promise<TrainingSession> {
     if (dto.status === "cancelled") {
       return this.cancelWholeSession(sessionId);
@@ -72,6 +74,7 @@ export class TrainingSessionsService {
     if (dto.endAt !== undefined) session.endAt = dto.endAt ? new Date(dto.endAt) : undefined;
     if (dto.location !== undefined) session.location = dto.location;
     if (dto.capacity !== undefined) session.capacity = dto.capacity;
+    if (dto.instructor !== undefined) session.instructor = dto.instructor;
     return this.sessionRepo.save(session);
   }
 

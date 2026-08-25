@@ -38,9 +38,17 @@ export class MoodleClient {
         url,
         { method: "POST", headers: { Host: this.wwwrootHost } },
         (res) => {
-          let body = "";
-          res.on("data", (chunk) => (body += chunk));
+          // Buffer raw chunks and decode once at the end — `body += chunk`
+          // implicitly calls chunk.toString("utf8") on each fragment
+          // separately, corrupting any multi-byte UTF-8 character (e.g.
+          // Thai course names/summaries) that lands across a chunk
+          // boundary. Same bug class that corrupted 7 live lesson
+          // documents during a MinIO upload/verify pass on 2026-08-17
+          // (see agent-log.json log-94/95/96) — fixed the same way there.
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk) => chunks.push(chunk));
           res.on("end", () => {
+            const body = Buffer.concat(chunks).toString("utf8");
             if (res.statusCode !== 200) {
               reject(new Error(`Moodle WS call failed: ${wsfunction} (${res.statusCode})`));
               return;
@@ -69,9 +77,8 @@ export class MoodleClient {
 
   // Section 0 (Admin — Course & Content Management): "เผยแพร่รายวิชา" step of
   // the Admin course wizard. Only the fields Moodle's course object actually
-  // has are sent here; skill tags / mandatory-position rules collected by
-  // later wizard steps aren't Moodle-native and aren't persisted yet (see
-  // TODO in CoursesService.create).
+  // has are sent here. Netka-specific metadata is persisted separately in
+  // CourseMeta by CoursesService.create/updateSkillTags.
   createCourse(params: { shortname: string; fullname: string; categoryid?: number; summary?: string }) {
     return this.call<any[]>("core_course_create_courses", {
       "courses[0][shortname]": params.shortname,
@@ -79,6 +86,21 @@ export class MoodleClient {
       "courses[0][categoryid]": params.categoryid ?? 1,
       "courses[0][summary]": params.summary ?? "",
     });
+  }
+
+  // Course title/summary and the course-wide availability window are native
+  // Moodle fields. Keep updates on the supported Web Service boundary rather
+  // than writing Moodle's MariaDB tables directly.
+  updateCourse(
+    courseId: string,
+    params: { fullname?: string; summary?: string; startdate?: number; enddate?: number }
+  ) {
+    const payload: Record<string, string | number> = { "courses[0][id]": courseId };
+    if (params.fullname !== undefined) payload["courses[0][fullname]"] = params.fullname;
+    if (params.summary !== undefined) payload["courses[0][summary]"] = params.summary;
+    if (params.startdate !== undefined) payload["courses[0][startdate]"] = params.startdate;
+    if (params.enddate !== undefined) payload["courses[0][enddate]"] = params.enddate;
+    return this.call<void>("core_course_update_courses", payload);
   }
 
   // moodleUserId is Moodle's own internal integer user id — NOT the

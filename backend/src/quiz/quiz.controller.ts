@@ -55,7 +55,6 @@ class UpsertQuizDto {
   @IsOptional() @IsIn(LEVELS) level?: string;
   @IsOptional() @IsArray() @IsString({ each: true }) targetAudience?: string[];
   @IsOptional() @IsString() version?: string;
-  @IsOptional() @IsString() ownerUserId?: string;
   @IsOptional() @IsString() reviewerUserId?: string;
 
   @IsOptional() @IsBoolean() randomizeQuestions?: boolean;
@@ -222,7 +221,7 @@ export class QuizController {
 
   @Post()
   @Roles("admin")
-  upsert(@Param("id") courseId: string, @Body() dto: UpsertQuizDto) {
+  upsert(@Param("id") courseId: string, @Body() dto: UpsertQuizDto, @Req() req: any) {
     return this.service.upsertForCourse(courseId, dto.passScore ?? 70, dto.questions as any, {
       chapterId: dto.chapterId,
       lessonId: dto.lessonId,
@@ -234,7 +233,7 @@ export class QuizController {
       level: dto.level as any,
       targetAudience: dto.targetAudience,
       version: dto.version,
-      ownerUserId: dto.ownerUserId,
+      ownerUserId: req.user?.sub,
       reviewerUserId: dto.reviewerUserId,
       randomizeQuestions: dto.randomizeQuestions,
       shuffleChoices: dto.shuffleChoices,

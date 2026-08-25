@@ -8,6 +8,8 @@ import { ContentFile, ContentStatus, ContentType, DocumentType } from "./content
 import { ContentAcknowledgment } from "./content-acknowledgment.entity";
 import { VideoWatchProgress } from "./video-watch-progress.entity";
 import { DocumentReadProgress } from "./document-read-progress.entity";
+import { LearningTimeDaily } from "./learning-time-daily.entity";
+import { bangkokDateKey, weekStartDateKeyBangkok } from "../common/due-status";
 import { ContentFileReviewStatus, ContentFileVersion } from "./content-file-version.entity";
 import { ChapterProgress } from "./chapter-progress.entity";
 import { LessonProgress } from "./lesson-progress.entity";
@@ -20,6 +22,8 @@ import { QuizAttempt } from "../quiz/quiz-attempt.entity";
 // circular (it pulls in NotificationsModule -> TeamModule -> ContentModule).
 import { TrainingSession } from "../training-sessions/training-session.entity";
 import { TrainingSessionBooking } from "../training-sessions/training-session-booking.entity";
+import { CertificatesService } from "../certificates/certificates.service";
+import { CoursesService } from "../courses/courses.module";
 
 // Enforced per contentType even though Nest's FileInterceptor only takes one
 // global ceiling (set to the largest of these, 2GB, at the controller) —
@@ -32,12 +36,81 @@ const MAX_SIZE_BY_TYPE: Record<ContentType, number> = {
   H5P: 200 * 1024 * 1024,
 };
 
+// Reading pace used for the Workflow 26 read-progress target below — kept
+// equal to the frontend's own READING_CHARS_PER_MINUTE (learning/[id]/
+// page.tsx), which uses this same constant purely to render the live
+// countdown number while a document is open. This copy is the one that
+// actually matters: it drives recordReadProgress's real, persisted
+// readPercent/status, which is what gates the "mark lesson complete" button.
+const READING_CHARS_PER_MINUTE = 500;
+
 // Workflow 13 ข้อ 3 "ระบบตรวจสอบไฟล์" — เดิม frontend มีแค่ accept="..." บน
 // input (แค่ hint ของเบราว์เซอร์ เลี่ยงได้ง่ายถ้ายิง API ตรงๆ) ไม่เคยมีการ
 // ตรวจสอบจริงฝั่ง backend เลย รายการนามสกุลเดียวกับ ACCEPTED_EXTENSIONS ใน
 // UploadContentStep.tsx — เพิ่มเป็นการตรวจสอบจริงคู่กัน ไม่กระทบไฟล์เดิมที่
 // อัปโหลดไปแล้ว (เช็คเฉพาะตอนอัปโหลดใหม่)
 const ALLOWED_EXTENSIONS = [".mp4", ".mov", ".pdf", ".pptx", ".docx", ".xlsx", ".png", ".jpg", ".jpeg", ".zip", ".h5p"];
+
+// How long a presigned content download URL (getPresignedDownloadUrl below)
+// stays valid before MinIO itself starts rejecting requests against it —
+// short enough to limit exposure if a URL leaks (a signed URL is a bearer
+// credential for that one object until it expires — no per-request auth
+// check happens once it's handed out), long enough that a normal viewing
+// session's Range requests (native <video> seeking) don't get cut off
+// mid-watch. The frontend also proactively re-requests a fresh URL well
+// before this expires for long videos (see learning/[id]/page.tsx) rather
+// than relying on this alone to cover arbitrarily long sessions.
+const CONTENT_PRESIGNED_URL_TTL_SECONDS = Number(process.env.CONTENT_PRESIGNED_URL_TTL_SECONDS) || 20 * 60;
+
+export interface ByteRange {
+  start: number;
+  end: number; // inclusive
+}
+
+// HTTP Range support for content-file streaming (video seeking/scrubbing).
+// Parses a single-range `Range: bytes=...` request header against the
+// object's real total size and returns one of:
+//   - null       — no Range header, or its syntax doesn't match `bytes=`
+//                  at all. Per RFC 7233 §3.1 malformed syntax means the
+//                  header is ignored and the request is served as an
+//                  ordinary full 200 response, not an error.
+//   - "unsatisfiable" — it parsed, but is out of bounds (start beyond the
+//                  end of the file, or start > end, or the file is empty).
+//                  Caller must respond 416 Range Not Satisfiable.
+//   - {start, end} — a concrete, inclusive, 0-indexed byte range clamped
+//                  to the object's actual last byte.
+// Only single ranges are handled (multipart "bytes=0-10,20-30" isn't —
+// no real HTML5 <video> player ever sends more than one range in practice,
+// and adding multipart/byteranges response support would be a lot of
+// complexity for a case that never actually happens here), but the three
+// common single-range forms browsers use are all covered: "start-end",
+// "start-" (to EOF), and "-suffixLength" (last N bytes).
+export function parseRangeHeader(rangeHeader: string | undefined, totalSize: number): ByteRange | "unsatisfiable" | null {
+  if (!rangeHeader) return null;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+  if (!match) return null; // malformed -> ignore, serve full file
+
+  const [, startStr, endStr] = match;
+  if (startStr === "" && endStr === "") return null; // "bytes=-" — malformed, ignore
+
+  let start: number;
+  let end: number;
+  if (startStr === "") {
+    // Suffix range, e.g. "bytes=-500" -> last 500 bytes of the file.
+    if (totalSize <= 0) return "unsatisfiable";
+    const suffixLength = Number(endStr);
+    start = Math.max(0, totalSize - suffixLength);
+    end = totalSize - 1;
+  } else {
+    start = Number(startStr);
+    end = endStr === "" ? totalSize - 1 : Number(endStr);
+  }
+
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= totalSize) {
+    return "unsatisfiable";
+  }
+  return { start, end: Math.min(end, totalSize - 1) };
+}
 
 // Workflow 12 (การอัปโหลดวิดีโอ) — thumbnail/subtitle are small side files
 // attached alongside a Video upload, validated the same way as the main
@@ -87,25 +160,40 @@ export class ContentService {
     @InjectRepository(ContentFileVersion) private versionRepo: Repository<ContentFileVersion>,
     @InjectRepository(ChapterProgress) private progressRepo: Repository<ChapterProgress>,
     @InjectRepository(LessonProgress) private lessonProgressRepo: Repository<LessonProgress>,
+    @InjectRepository(LearningTimeDaily) private learningTimeDailyRepo: Repository<LearningTimeDaily>,
     @InjectRepository(LearningResetLog) private resetLogRepo: Repository<LearningResetLog>,
     @InjectRepository(Quiz) private quizRepo: Repository<Quiz>,
     @InjectRepository(QuizAttempt) private quizAttemptRepo: Repository<QuizAttempt>,
     @InjectRepository(TrainingSession) private trainingSessionRepo: Repository<TrainingSession>,
     @InjectRepository(TrainingSessionBooking) private trainingSessionBookingRepo: Repository<TrainingSessionBooking>,
-    private storage: MinioStorageClient
+    private storage: MinioStorageClient,
+    private certificates: CertificatesService,
+    private courses: CoursesService
   ) {}
+
+  private async assertLessonMutable(lessonId: string): Promise<void> {
+    const courseId = await this.getCourseIdForLesson(lessonId);
+    if (!courseId) throw new NotFoundException("Lesson or owning course not found");
+    await this.courses.assertCourseMutable(courseId);
+  }
+
+  private async assertContentFileMutable(file: ContentFile): Promise<void> {
+    await this.assertLessonMutable(file.lessonId);
+  }
 
   listChapters(courseId: string): Promise<Chapter[]> {
     return this.chapterRepo.find({ where: { courseId }, order: { order: "ASC" } });
   }
 
   async createChapter(courseId: string, title: string, objective?: string, order?: number): Promise<Chapter> {
+    await this.courses.assertCourseMutable(courseId);
     const count = await this.chapterRepo.count({ where: { courseId } });
     return this.chapterRepo.save(this.chapterRepo.create({ courseId, title, objective, order: order ?? count }));
   }
 
   async updateChapter(chapterId: string, title?: string, objective?: string): Promise<Chapter> {
     const chapter = await this.chapterRepo.findOneByOrFail({ chapterId });
+    await this.courses.assertCourseMutable(chapter.courseId);
     if (title !== undefined) chapter.title = title;
     if (objective !== undefined) chapter.objective = objective;
     return this.chapterRepo.save(chapter);
@@ -117,6 +205,7 @@ export class ContentService {
   // otherwise only ever set once, at creation time.
   async moveChapter(chapterId: string, direction: "up" | "down"): Promise<Chapter[]> {
     const chapter = await this.chapterRepo.findOneByOrFail({ chapterId });
+    await this.courses.assertCourseMutable(chapter.courseId);
     const siblings = await this.listChapters(chapter.courseId);
     const idx = siblings.findIndex((c) => c.chapterId === chapterId);
     const swapIdx = direction === "up" ? idx - 1 : idx + 1;
@@ -127,8 +216,32 @@ export class ContentService {
     return this.listChapters(chapter.courseId);
   }
 
-  listLessons(chapterId: string): Promise<Lesson[]> {
-    return this.lessonRepo.find({ where: { chapterId }, order: { order: "ASC" } });
+  async listLessons(chapterId?: string, courseId?: string): Promise<Lesson[]> {
+    // Lesson has no duplicated courseId column. Resolve course filtering
+    // through Chapter while retaining the original chapterId contract.
+    if (chapterId) {
+      if (courseId) {
+        const chapter = await this.chapterRepo.findOneBy({ chapterId, courseId });
+        if (!chapter) return [];
+      }
+      return this.lessonRepo.find({ where: { chapterId }, order: { order: "ASC" } });
+    }
+
+    if (!courseId) return [];
+    const chapters = await this.chapterRepo.find({ where: { courseId }, order: { order: "ASC" } });
+    if (chapters.length === 0) return [];
+
+    const chapterOrder = new Map(chapters.map((chapter, index) => [chapter.chapterId, index]));
+    const lessons = await this.lessonRepo.find({
+      where: { chapterId: In(chapters.map((chapter) => chapter.chapterId)) },
+      order: { order: "ASC" },
+    });
+    return lessons.sort(
+      (left, right) =>
+        (chapterOrder.get(left.chapterId) ?? Number.MAX_SAFE_INTEGER) -
+          (chapterOrder.get(right.chapterId) ?? Number.MAX_SAFE_INTEGER) ||
+        left.order - right.order,
+    );
   }
 
   async createLesson(
@@ -140,6 +253,9 @@ export class ContentService {
     completionThreshold?: number,
     order?: number
   ): Promise<Lesson> {
+    const chapter = await this.chapterRepo.findOneBy({ chapterId });
+    if (!chapter) throw new NotFoundException("Chapter not found");
+    await this.courses.assertCourseMutable(chapter.courseId);
     const count = await this.lessonRepo.count({ where: { chapterId } });
     return this.lessonRepo.save(
       this.lessonRepo.create({
@@ -163,6 +279,7 @@ export class ContentService {
     completionThreshold?: number
   ): Promise<Lesson> {
     const lesson = await this.lessonRepo.findOneByOrFail({ lessonId });
+    await this.assertLessonMutable(lesson.lessonId);
     if (title !== undefined) lesson.title = title;
     if (type !== undefined) lesson.type = type;
     if (durationMinutes !== undefined) lesson.durationMinutes = durationMinutes;
@@ -175,6 +292,7 @@ export class ContentService {
   // within the same Chapter.
   async moveLesson(lessonId: string, direction: "up" | "down"): Promise<Lesson[]> {
     const lesson = await this.lessonRepo.findOneByOrFail({ lessonId });
+    await this.assertLessonMutable(lesson.lessonId);
     const siblings = await this.listLessons(lesson.chapterId);
     const idx = siblings.findIndex((l) => l.lessonId === lessonId);
     const swapIdx = direction === "up" ? idx - 1 : idx + 1;
@@ -349,6 +467,8 @@ export class ContentService {
       })
     );
 
+    await this.recordLearningTime(params.userId, cappedDelta);
+
     if (lesson.completionRule === "watch_percent" && watchPercent >= (lesson.completionThreshold ?? 90)) {
       await this.updateLessonProgress(params.userId, params.lessonId, params.courseId, watchPercent);
     }
@@ -382,10 +502,17 @@ export class ContentService {
   // Workflow 26 ข้อ "บันทึก Progress การอ่าน" — periodic heartbeat while the
   // document viewer is open AND the tab/window is in focus (see
   // DocumentViewer.tsx), same "accumulate only real active time" shape as
-  // recordWatchProgress. readPercent is time-based (see DocumentReadProgress
-  // entity comment) — no durationMinutes set on the Lesson means no
-  // meaningful denominator, so percent stays 0 rather than a fabricated
-  // guess.
+  // recordWatchProgress. readPercent is time-based against a target derived
+  // from THIS FILE's own characterCount (see READING_CHARS_PER_MINUTE above)
+  // — not the Lesson's durationMinutes, which used to be the denominator
+  // here. Real report (2026-08-18): durationMinutes is a whole-Lesson
+  // estimate (often covering video time too), a poor proxy for how long one
+  // specific document takes to read — a short doc on a long Lesson demanded
+  // reading time its own content didn't justify, and a long doc on a short
+  // Lesson could hit "completed" without genuinely being read. Falls back to
+  // the old duration-based target only for files with no characterCount at
+  // all (uploads that predate the field) — never a zero target, which would
+  // leave readPercent stuck at 0 forever with no way to ever complete.
   async recordReadProgress(params: {
     userId: string;
     contentFileId: string;
@@ -394,6 +521,7 @@ export class ContentService {
     deltaSeconds: number;
   }): Promise<DocumentReadProgress> {
     const lesson = await this.lessonRepo.findOneByOrFail({ lessonId: params.lessonId });
+    const file = await this.fileRepo.findOneBy({ contentFileId: params.contentFileId });
     const existing = await this.readProgressRepo.findOneBy({ userId: params.userId, contentFileId: params.contentFileId });
 
     // Same anti-runaway cap as recordWatchProgress's cappedDelta — guards
@@ -401,7 +529,10 @@ export class ContentService {
     // backgrounded tab wakes up.
     const cappedDelta = Math.max(0, Math.min(params.deltaSeconds, 30));
     const readSeconds = (existing?.readSeconds ?? 0) + cappedDelta;
-    const targetSeconds = (lesson.durationMinutes ?? 0) * 60;
+    const targetSeconds =
+      file?.characterCount && file.characterCount > 0
+        ? Math.ceil((file.characterCount / READING_CHARS_PER_MINUTE) * 60)
+        : (lesson.durationMinutes ?? 0) * 60;
     const readPercent = targetSeconds > 0 ? Math.min(100, (readSeconds / targetSeconds) * 100) : existing?.readPercent ?? 0;
 
     const saved = await this.readProgressRepo.save(
@@ -417,6 +548,8 @@ export class ContentService {
         status: readPercent >= (lesson.completionThreshold ?? 90) ? "completed" : "in_progress",
       })
     );
+
+    await this.recordLearningTime(params.userId, cappedDelta);
 
     if (lesson.completionRule === "watch_percent" && readPercent >= (lesson.completionThreshold ?? 90)) {
       await this.updateLessonProgress(params.userId, params.lessonId, params.courseId, readPercent);
@@ -435,6 +568,25 @@ export class ContentService {
   // (CourseMeta.hours), which only ever got counted once an enrollment hit
   // "passed" — showing 0h for anyone still mid-course no matter how long
   // they'd actually spent reading/watching that day.
+  private async recordLearningTime(userId: string, seconds: number): Promise<void> {
+    if (seconds <= 0) return;
+    const learningDate = bangkokDateKey(new Date());
+    await this.learningTimeDailyRepo.createQueryBuilder().insert().values({ userId, learningDate, seconds: 0 }).orIgnore().execute();
+    await this.learningTimeDailyRepo.increment({ userId, learningDate }, "seconds", seconds);
+  }
+
+  async getWeeklyLearningSeconds(userId: string, now = new Date()): Promise<number> {
+    const today = bangkokDateKey(now);
+    const weekStart = weekStartDateKeyBangkok(now);
+    const rows = await this.learningTimeDailyRepo
+      .createQueryBuilder("time")
+      .where('time."userId" = :userId', { userId })
+      .andWhere('time."learningDate" >= :weekStart', { weekStart })
+      .andWhere('time."learningDate" <= :today', { today })
+      .getMany();
+    return rows.reduce((sum, row) => sum + row.seconds, 0);
+  }
+
   async getTotalLearningSeconds(userId: string): Promise<number> {
     const [readRows, watchRows] = await Promise.all([
       this.readProgressRepo.find({ where: { userId } }),
@@ -510,11 +662,34 @@ export class ContentService {
     return chapters.every((ch) => completedChapterIds.includes(ch.chapterId));
   }
 
-  // Re-locks every chapter for this user in this course (deletes their
-  // ChapterProgress rows) and records a real, permanent LearningResetLog
-  // row — an append-only history distinct from ChapterProgress's current
-  // state, so "how many times has this been reset" survives the reset
-  // itself (see getResetHistoryForUsers, used by the Manager Dashboard).
+  // Re-locks every chapter for this user in this course and records a real,
+  // permanent LearningResetLog row — an append-only history distinct from
+  // ChapterProgress's current state, so "how many times has this been
+  // reset" survives the reset itself (see getResetHistoryForUsers, used by
+  // the Manager Dashboard).
+  //
+  // Previously this ONLY deleted ChapterProgress — but ChapterProgress is
+  // just the per-Chapter "mark complete" marker; the Lesson Player's actual
+  // "where should this learner resume" logic (learning/[id]/page.tsx) reads
+  // LessonProgress (per-lesson completion) and VideoWatchProgress
+  // (per-lesson last-watched-position/percent), neither of which this ever
+  // touched. Concretely, that meant a reset learner still had every Lesson
+  // marked done and every video still reporting 90%+ watched, so the player
+  // picked the LAST lesson as "first not yet done" (found none, fell back to
+  // resuming) instead of Lesson 1, and the Dashboard's lesson-completion
+  // ratio (inProgressPercents/continueChapterProgress, both computed from
+  // the same LessonProgress rows) kept showing the pre-reset percentage —
+  // the reset looked like it silently did nothing from the learner's side,
+  // even though ChapterProgress and Enrollment were genuinely cleared.
+  // DocumentReadProgress is the read-time equivalent of VideoWatchProgress
+  // for document Lessons and has the exact same staleness problem, so it's
+  // cleared here too. ContentAcknowledgment ("ยืนยันว่าอ่านแล้ว") is
+  // deliberately NOT touched — per its own comment it's an append-only
+  // compliance record of what this person has actually read, not a
+  // progress marker, and stays true regardless of whether their course
+  // progress gets reset. QuizAttempt is also deliberately left alone —
+  // quiz.service.ts's "attempts since last reset" gate already anchors off
+  // getLastResetAt(), not off deleting attempt rows.
   async resetChapterProgressAndLog(
     userId: string,
     courseId: string,
@@ -522,7 +697,19 @@ export class ContentService {
     attemptCountAtReset?: number
   ): Promise<void> {
     await this.progressRepo.delete({ userId, courseId });
+    await this.lessonProgressRepo.delete({ userId, courseId });
+    await this.watchProgressRepo.delete({ userId, courseId });
+    await this.readProgressRepo.delete({ userId, courseId });
     await this.resetLogRepo.save(this.resetLogRepo.create({ userId, courseId, reason, attemptCountAtReset }));
+    // Applies to every reset reason, not just manual_admin — the underlying
+    // invariant this fixes ("no chapter progress left, but a certificate
+    // still verifies as valid for this course") is broken the same way
+    // regardless of who triggered the reset. A self-service reset a learner
+    // does on their own already-passed course is just as much "not
+    // completed anymore" as an admin sending them back to chapter 1. No-ops
+    // when there's nothing to revoke (the common case — most resets happen
+    // before a certificate was ever issued).
+    await this.certificates.revokeForCourseReset(userId, courseId);
   }
 
   // How many times (userId, courseId) has ever been reset, and when the
@@ -620,6 +807,7 @@ export class ContentService {
     thumbnailFile?: Express.Multer.File,
     subtitleFile?: Express.Multer.File
   ): Promise<ContentFile> {
+    await this.assertLessonMutable(input.lessonId);
     if (!file && !input.externalLink) {
       throw new BadRequestException("ต้องอัปโหลดไฟล์หรือแนบลิงก์ภายนอกอย่างใดอย่างหนึ่ง");
     }
@@ -743,6 +931,7 @@ export class ContentService {
     if (!file.storageKey) return;
     const count = await this.versionRepo.count({ where: { contentFileId: file.contentFileId } });
     if (count > 0) return;
+    await this.assertContentFileMutable(file);
     await this.versionRepo.save(
       this.versionRepo.create({
         contentFileId: file.contentFileId,
@@ -770,6 +959,7 @@ export class ContentService {
     uploadedBy: string | undefined
   ): Promise<ContentFileVersion> {
     const existing = await this.findOne(contentFileId);
+    await this.assertContentFileMutable(existing);
     const maxSize = MAX_SIZE_BY_TYPE[existing.contentType];
     if (file.size > maxSize) {
       throw new BadRequestException(
@@ -815,6 +1005,7 @@ export class ContentService {
   ): Promise<ContentFileVersion> {
     const version = await this.versionRepo.findOneBy({ versionId });
     if (!version) throw new NotFoundException("Content file version not found");
+    await this.assertContentFileMutable(await this.findOne(version.contentFileId));
     await this.versionRepo.update(versionId, {
       reviewStatus,
       reviewComment,
@@ -832,6 +1023,7 @@ export class ContentService {
   async promoteVersion(versionId: string): Promise<ContentFile> {
     const version = await this.versionRepo.findOneBy({ versionId });
     if (!version) throw new NotFoundException("Content file version not found");
+    await this.assertContentFileMutable(await this.findOne(version.contentFileId));
     if (version.reviewStatus !== "passed") {
       throw new BadRequestException("ต้องอนุมัติ (passed) เวอร์ชันนี้ก่อนจึงจะกำหนดเป็น Current Version ได้");
     }
@@ -856,23 +1048,67 @@ export class ContentService {
   }
 
   async updateStatus(contentFileId: string, status: ContentStatus): Promise<ContentFile> {
+    await this.assertContentFileMutable(await this.findOne(contentFileId));
     await this.fileRepo.update(contentFileId, { status });
     return this.findOne(contentFileId);
   }
 
   async remove(contentFileId: string): Promise<void> {
     const file = await this.findOne(contentFileId);
+    await this.assertContentFileMutable(file);
     if (file.storageKey) await this.storage.remove(file.storageKey);
     if (file.thumbnailStorageKey) await this.storage.remove(file.thumbnailStorageKey);
     if (file.subtitleStorageKey) await this.storage.remove(file.subtitleStorageKey);
     await this.fileRepo.delete(contentFileId);
   }
 
-  async getDownloadStream(contentFileId: string) {
+  // rangeHeader is the raw incoming `Range` request header value (or
+  // undefined) — parsed against the object's real MinIO size below. Video
+  // seeking/scrubbing in the <video> player depends on this endpoint
+  // actually honoring Range: without it every seek re-downloads and
+  // re-plays from byte 0 until the whole file has streamed once.
+  async getDownloadStream(contentFileId: string, rangeHeader?: string) {
     const file = await this.findOne(contentFileId);
     if (!file.storageKey) throw new BadRequestException("This content item has no stored file (external link only)");
-    const stream = await this.storage.getStream(file.storageKey);
-    return { file, stream };
+
+    const totalSize = await this.storage.statSize(file.storageKey);
+    const range = parseRangeHeader(rangeHeader, totalSize);
+
+    if (range === "unsatisfiable") {
+      return { file, totalSize, range: null as ByteRange | null, unsatisfiable: true as const, stream: null as unknown as NodeJS.ReadableStream };
+    }
+
+    const stream = range
+      ? await this.storage.getPartialStream(file.storageKey, range.start, range.end - range.start + 1)
+      : await this.storage.getStream(file.storageKey);
+
+    return { file, totalSize, range, unsatisfiable: false as const, stream };
+  }
+
+  // Architecture fix (2026-08): video was being piped through this Node
+  // process for every concurrent viewer (getDownloadStream above) — fine
+  // for small documents, but doesn't scale for large video files (memory +
+  // single event loop shared with every other API request on this
+  // process). This returns a short-lived, signed URL straight to MinIO
+  // instead — the browser's <video> element then talks to MinIO directly,
+  // which natively supports HTTP Range (real seeking, no full re-download
+  // per scrub) without this backend in the byte path at all. Access
+  // control happens HERE, once, at generation time (see
+  // ContentController.presignedUrl calling assertContentAccess before this)
+  // — unlike getDownloadStream, there's no per-byte-request access check
+  // once the URL is handed out, so the expiry window is what limits
+  // exposure if a URL leaks. Default TTL is minutes, not hours, but
+  // configurable — see CONTENT_PRESIGNED_URL_TTL_SECONDS's own comment.
+  async getPresignedDownloadUrl(contentFileId: string): Promise<{ url: string; expiresInSeconds: number; file: ContentFile }> {
+    const file = await this.findOne(contentFileId);
+    if (!file.storageKey) throw new BadRequestException("This content item has no stored file (external link only)");
+
+    const expiresInSeconds = CONTENT_PRESIGNED_URL_TTL_SECONDS;
+    const url = await this.storage.getPresignedUrl(file.storageKey, expiresInSeconds, {
+      "response-content-type": file.mimeType || "application/octet-stream",
+      "response-content-disposition": `inline; filename="${file.fileName}"`,
+    });
+    return { url, expiresInSeconds, file };
   }
 
   // Workflow 12 ("แสดงตัวอย่างวิดีโอ" + thumbnail display elsewhere e.g. course
@@ -896,6 +1132,7 @@ export class ContentService {
   // ContentFile.status (ready/need_review/error ที่บอกสถานะไฟล์ ไม่ใช่การ
   // เผยแพร่)
   async setPublished(contentFileId: string, published: boolean): Promise<ContentFile> {
+    await this.assertContentFileMutable(await this.findOne(contentFileId));
     await this.fileRepo.update(contentFileId, { published });
     return this.findOne(contentFileId);
   }

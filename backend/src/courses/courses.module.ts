@@ -1,7 +1,7 @@
-import { BadRequestException, Injectable, Controller, Get, Post, Patch, Param, Body, Module, UseGuards, Req } from "@nestjs/common";
+import { BadRequestException, Injectable, Controller, Get, Post, Patch, Param, Body, Module, UseGuards, Req, Query, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
 import { In, Repository } from "typeorm";
-import { IsArray, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, Min } from "class-validator";
+import { IsArray, IsDateString, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, Max, Min } from "class-validator";
 import { MoodleClient } from "../common/moodle/moodle.client";
 import { Roles } from "../auth/roles.guard";
 import { Permission } from "../permissions/permission.guard";
@@ -28,6 +28,16 @@ import { ContentFile } from "../content/content-file.entity";
 import { Quiz } from "../quiz/quiz.entity";
 import { PracticalAssessment } from "../practical/practical-assessment.entity";
 import { CourseSkillWeight } from "../skill-mapping/course-skill-weight.entity";
+import { CompetencySkill } from "../competency/competency-skill.entity";
+import { Competency } from "../competency/competency.entity";
+import { CourseSourceLink } from "../library/course-source-link.entity";
+import { SourceDocument } from "../library/source-document.entity";
+import { ContentReview } from "../content-review/content-review.entity";
+import { assertSkillSemantic, isKpiSemanticSkill } from "../competency/skill-semantics";
+import { isReviewChecklistComplete } from "../content-review/content-review.policy";
+import { ReleaseControlModule } from "../release-control/release-control.module";
+import { ReleaseControlService } from "../release-control/release-control.service";
+import { FINAL_RELEASE_OWNER_AGENT, ReleaseControlError } from "../release-control/release-control.types";
 // Workflow 8 ("การสร้างหลักสูตร") — เดียวกัน entity-only convention: ใช้แค่
 // เช็คว่า dto.program/dto.learningTrack มีอยู่จริงในตารางไหม (ดู create()
 // ด้านล่าง), ไม่ใช่ import ทั้ง ProgramsModule/LearningTracksModule
@@ -44,6 +54,13 @@ const ORIGINS = ["internal", "external"] as const;
 // Matches this app's 4 real Keycloak realm roles (same taxonomy as
 // role-tier.module.ts's TIERS) — "Role" targeting dimension of Workflow 22.
 const REALM_ROLES = ["employee", "manager", "executive", "admin"] as const;
+
+export interface PublishReadinessCheck {
+  key: string;
+  label: string;
+  ok: boolean;
+  code?: string;
+}
 
 class AssignCourseDto {
   // "เลือกกลุ่มเป้าหมาย (User / Department / Position / Role)" (Workflow 22)
@@ -85,9 +102,8 @@ class AssignCourseDto {
   assignedByDisplayName?: string;
 }
 
-// Admin course wizard payload (Section 0). Only shortname/fullname/summary
-// map onto Moodle's own course object — the rest are captured for the UI's
-// sake but not yet persisted anywhere (see CoursesService.create TODO).
+// Admin course wizard payload. Moodle stores its native title/summary fields;
+// every Netka-specific field below is persisted in CourseMeta by create().
 class CreateCourseDto {
   @IsString()
   @IsNotEmpty()
@@ -144,10 +160,6 @@ class CreateCourseDto {
 
   @IsOptional()
   @IsString()
-  ownerUserId?: string;
-
-  @IsOptional()
-  @IsString()
   reviewerUserId?: string;
 
   @IsOptional()
@@ -188,6 +200,28 @@ class CreateCourseDto {
   @IsOptional()
   @IsString()
   learningOutcome?: string;
+}
+
+class UpdateCourseDetailsDto {
+  @IsOptional() @IsString() @IsNotEmpty() fullname?: string;
+  @IsOptional() @IsString() summary?: string;
+  @IsOptional() @IsString() titleTh?: string;
+  @IsOptional() @IsInt() @Min(0) hours?: number;
+  @IsOptional() @IsIn(["hours", "days"]) durationUnit?: "hours" | "days";
+  @IsOptional() @IsInt() @Min(0) @Max(100) passScore?: number;
+  @IsOptional() @IsIn(CATEGORIES) category?: CourseCategory;
+  @IsOptional() @IsArray() @IsString({ each: true }) targetAudience?: string[];
+  @IsOptional() @IsArray() @IsIn(FORMATS, { each: true }) formats?: LearningFormat[];
+  @IsOptional() @IsString() objectives?: string;
+  @IsOptional() @IsString() learningOutcome?: string;
+  @IsOptional() @IsDateString() startDate?: string;
+  @IsOptional() @IsDateString() endDate?: string;
+}
+
+class UpdateSkillTagsDto {
+  @IsArray()
+  @IsString({ each: true })
+  skillTags: string[];
 }
 
 class UpdateStatusDto {
@@ -274,6 +308,22 @@ function decodeHtmlEntities(s: string): string {
     .replace(/&#0?39;/g, "'");
 }
 
+function formatBangkokDate(unixSeconds: number): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Bangkok",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(unixSeconds * 1000));
+}
+
+function bangkokDateToUnix(value: string, endOfDay = false): number {
+  const time = endOfDay ? "23:59:59" : "00:00:00";
+  const parsed = Date.parse(`${value.slice(0, 10)}T${time}+07:00`);
+  if (!Number.isFinite(parsed)) throw new BadRequestException("รูปแบบวันที่ไม่ถูกต้อง");
+  return Math.floor(parsed / 1000);
+}
+
 function mapMoodleCourse(raw: any, meta: CourseMeta | undefined, allCourses: any[]) {
   const prerequisite = meta?.prerequisiteCourseId
     ? allCourses.find((c) => String(c.id) === meta.prerequisiteCourseId)
@@ -286,6 +336,8 @@ function mapMoodleCourse(raw: any, meta: CourseMeta | undefined, allCourses: any
     // CreateCourseDto.summary), decoded the same way fullname is since
     // Moodle HTML-escapes this too.
     description: raw.summary ? decodeHtmlEntities(raw.summary) : undefined,
+    startDate: raw.startdate ? formatBangkokDate(raw.startdate) : undefined,
+    endDate: raw.enddate ? formatBangkokDate(raw.enddate) : undefined,
     titleTh: meta?.titleTh,
     level: meta?.level ?? ("101" as const),
     hours: meta?.hours ?? 0,
@@ -294,7 +346,7 @@ function mapMoodleCourse(raw: any, meta: CourseMeta | undefined, allCourses: any
     prerequisiteCourseId: meta?.prerequisiteCourseId,
     prerequisiteCourseCode: prerequisite?.shortname,
     prerequisiteCourseTitle: prerequisite ? decodeHtmlEntities(prerequisite.fullname) : undefined,
-    status: meta?.status ?? ("published" as const),
+    status: meta?.status ?? ("draft" as const),
     category: meta?.category,
     targetAudience: meta?.targetAudience,
     durationUnit: meta?.durationUnit ?? ("hours" as const),
@@ -339,11 +391,17 @@ export class CoursesService {
     @InjectRepository(Quiz) private quizRepo: Repository<Quiz>,
     @InjectRepository(PracticalAssessment) private practicalAssessmentRepo: Repository<PracticalAssessment>,
     @InjectRepository(CourseSkillWeight) private skillWeightRepo: Repository<CourseSkillWeight>,
+    @InjectRepository(CompetencySkill) private competencySkillRepo: Repository<CompetencySkill>,
+    @InjectRepository(Competency) private competencyRepo: Repository<Competency>,
+    @InjectRepository(CourseSourceLink) private courseSourceLinkRepo: Repository<CourseSourceLink>,
+    @InjectRepository(SourceDocument) private sourceDocumentRepo: Repository<SourceDocument>,
+    @InjectRepository(ContentReview) private contentReviewRepo: Repository<ContentReview>,
     @InjectRepository(Program) private programRepo: Repository<Program>,
     @InjectRepository(LearningTrack) private learningTrackRepo: Repository<LearningTrack>,
     private departments: DepartmentService,
     private enrollments: EnrollmentsService,
-    private keycloakAdmin: KeycloakAdminClient
+    private keycloakAdmin: KeycloakAdminClient,
+    private releaseControl: ReleaseControlService
   ) {}
 
   // Resolves Workflow 22's 4 target-audience dimensions to real userIds —
@@ -388,9 +446,21 @@ export class CoursesService {
     const all = await this.mapAll();
     const published = all.filter((c) => c.status === "published");
     const userDept = userId ? await this.departments.getUserDepartment(userId) : null;
-    return published.filter(
+    const visible = published.filter(
       (c) => c.visibility !== "department" || (userDept && c.visibleDepartments?.includes(userDept.department))
     );
+    if (!userId) {
+      return visible.map((course) => ({ ...course, prerequisites: course.prerequisiteCourseId ? [{ courseId: course.prerequisiteCourseId, code: course.prerequisiteCourseCode, title: course.prerequisiteCourseTitle, satisfied: false }] : [], locked: !!course.prerequisiteCourseId, lockReason: course.prerequisiteCourseId ? "ต้องเข้าสู่ระบบเพื่อยืนยัน prerequisite" : undefined }));
+    }
+    return Promise.all(visible.map(async (course) => {
+      const gate = await this.enrollments.checkPrerequisite(userId, course.courseId);
+      return {
+        ...course,
+        prerequisites: course.prerequisiteCourseId ? [{ courseId: course.prerequisiteCourseId, code: course.prerequisiteCourseCode, title: course.prerequisiteCourseTitle, satisfied: gate.satisfied }] : [],
+        locked: !gate.satisfied,
+        lockReason: gate.satisfied ? undefined : gate.message,
+      };
+    }));
   }
 
   // Admin dashboard/course list (Section 1 of the plan) — every status,
@@ -410,6 +480,15 @@ export class CoursesService {
     return real.map((c: any) => mapMoodleCourse(c, metaById.get(String(c.id)), real));
   }
 
+  async assertCourseMutable(courseId: string): Promise<CourseMeta> {
+    const meta = await this.courseMetaRepo.findOneBy({ courseId });
+    if (!meta) throw new BadRequestException(`Course metadata not found for course ${courseId}`);
+    if (meta.status === "published") {
+      throw new BadRequestException("Published course versions are immutable; create an isolated draft version before editing");
+    }
+    return meta;
+  }
+
   // Workflow 9 ("Program, Level และ Track") ขั้นตอน "นำรายวิชาเข้าแต่ละ
   // Level" + "กำหนดลำดับการเรียน" — ปิดช่องว่างที่ level/learningTrack/
   // prerequisiteCourseId ตั้งได้แค่ตอนสร้างรายวิชาครั้งเดียวเท่านั้น ทำให้
@@ -418,6 +497,7 @@ export class CoursesService {
   // ต้องเป็นรายวิชาที่มีอยู่จริง (กันพิมพ์ผิดเงียบๆ เหมือนที่อื่นในระบบนี้).
   // ส่ง "" ล้างค่า learningTrack/prerequisiteCourseId ได้ (undefined = ไม่แตะ)
   async updateCurriculumPlacement(courseId: string, dto: UpdateCurriculumPlacementDto) {
+    await this.assertCourseMutable(courseId);
     const patch: Partial<CourseMeta> = {};
     if (dto.level !== undefined) patch.level = dto.level;
     if (dto.learningTrack !== undefined) {
@@ -445,52 +525,231 @@ export class CoursesService {
     return this.get(courseId);
   }
 
+  async updateDetails(courseId: string, dto: UpdateCourseDetailsDto) {
+    const meta = await this.courseMetaRepo.findOneBy({ courseId });
+    if (!meta) throw new BadRequestException(`Course metadata not found for course ${courseId}`);
+
+    const detailsRequested = [
+      dto.fullname, dto.summary, dto.titleTh, dto.hours, dto.durationUnit,
+      dto.passScore, dto.category, dto.targetAudience, dto.formats,
+      dto.objectives, dto.learningOutcome,
+    ].some((value) => value !== undefined);
+    if (meta.status === "published" && detailsRequested) {
+      throw new BadRequestException("Published course details are immutable; create an isolated draft version before editing");
+    }
+
+    const startdate = dto.startDate ? bangkokDateToUnix(dto.startDate) : undefined;
+    const enddate = dto.endDate ? bangkokDateToUnix(dto.endDate, true) : undefined;
+    if (startdate !== undefined && enddate !== undefined && enddate < startdate) {
+      throw new BadRequestException("วันสิ้นสุดรายวิชาต้องไม่ก่อนวันเริ่มรายวิชา");
+    }
+
+    if (dto.fullname !== undefined || dto.summary !== undefined || startdate !== undefined || enddate !== undefined) {
+      await this.moodle.updateCourse(courseId, {
+        fullname: dto.fullname?.trim(), summary: dto.summary, startdate, enddate,
+      });
+    }
+
+    if (dto.titleTh !== undefined) meta.titleTh = dto.titleTh.trim() || undefined;
+    if (dto.hours !== undefined) meta.hours = dto.hours;
+    if (dto.durationUnit !== undefined) meta.durationUnit = dto.durationUnit;
+    if (dto.passScore !== undefined) meta.passScore = dto.passScore;
+    if (dto.category !== undefined) meta.category = dto.category;
+    if (dto.targetAudience !== undefined) meta.targetAudience = dto.targetAudience;
+    if (dto.formats !== undefined) meta.formats = dto.formats;
+    if (dto.objectives !== undefined) meta.objectives = dto.objectives;
+    if (dto.learningOutcome !== undefined) meta.learningOutcome = dto.learningOutcome;
+    await this.courseMetaRepo.save(meta);
+    return this.get(courseId);
+  }
+
+  async updateSkillTags(courseId: string, skillTags: string[]) {
+    await this.assertCourseMutable(courseId);
+    const normalizedTags = [...new Set(skillTags.map((tag) => tag.trim()).filter(Boolean))];
+    normalizedTags.forEach(assertSkillSemantic);
+    const meta = await this.courseMetaRepo.findOneBy({ courseId });
+    if (!meta) throw new BadRequestException(`Course metadata not found for course ${courseId}`);
+    meta.skillTags = normalizedTags;
+    await this.courseMetaRepo.save(meta);
+    return { courseId, skillTags: meta.skillTags };
+  }
+
   async updateStatus(courseId: string, status: CourseStatus) {
     // Workflow 31 ("Publish หลักสูตร") — เผยแพร่ต้องผ่านเช็คลิสต์ความครบถ้วน
     // จริง (checkPublishReadiness) และบันทึก Publication History เสมอ ก่อน
     // หน้านี้ทุกที่ที่ set status="published" (ปุ่ม publish ใน wizard, dropdown
     // ในหน้า admin/courses) ทำได้ตรงๆ ผ่าน endpoint นี้ ข้ามเช็คลิสต์ไปเลย —
     // ปิดช่องโหว่นั้นด้วยการบังคับให้ไปทาง POST /courses/:id/publish แทน
+    if (status === "ready") {
+      throw new BadRequestException("Ready status may only be set by an approved independent content review");
+    }
     if (status === "published") {
       throw new BadRequestException('เผยแพร่รายวิชาต้องผ่าน POST /courses/:id/publish (ผ่านเช็คลิสต์ความครบถ้วนก่อน) ไม่ใช่ตั้งสถานะตรงๆ');
     }
+    await this.assertCourseMutable(courseId);
     await this.courseMetaRepo.update({ courseId }, { status });
     return { courseId, status };
+  }
+
+  async applyContentReviewOutcome(courseId: string, approved: boolean) {
+    const result = await this.courseMetaRepo.update(
+      { courseId, status: "review" },
+      { status: approved ? "ready" : "needs_revision" },
+    );
+    if (!result.affected) {
+      throw new BadRequestException("Course is not in review state; review outcome cannot change readiness");
+    }
+    return { courseId, status: approved ? ("ready" as const) : ("needs_revision" as const) };
   }
 
   // Workflow 31 ขั้นตอน "ตรวจความครบถ้วน" — ตรวจ Module/Lesson, ไฟล์วิดีโอ/
   // เอกสาร, Assessment, Skill Mapping จริงจากตารางจริง (ไม่ใช่ self-tick แบบ
   // เดิมที่กด Publish ได้แม้เช็คลิสต์ยังไม่ครบ)
-  async checkPublishReadiness(courseId: string): Promise<{ ready: boolean; checks: { key: string; label: string; ok: boolean }[] }> {
-    const [meta, chapters, quiz, publishedRequiredPracticals, skillWeights] = await Promise.all([
+  async checkPublishReadiness(courseId: string): Promise<{ ready: boolean; checks: PublishReadinessCheck[] }> {
+    const [meta, chapters, quiz, practicals, skillWeights, taxonomySkills, competencies, sourceLinks, latestReviews, priorPublicationCount] = await Promise.all([
       this.courseMetaRepo.findOneBy({ courseId }),
       this.chapterRepo.find({ where: { courseId } }),
       this.quizRepo.findOneBy({ courseId }),
-      this.practicalAssessmentRepo.find({ where: { courseId, isPublished: true, isRequired: true } }),
+      this.practicalAssessmentRepo.find({ where: { courseId } }),
       this.skillWeightRepo.find({ where: { courseId } }),
+      this.competencySkillRepo.find(),
+      this.competencyRepo.find(),
+      this.courseSourceLinkRepo.find({ where: { courseId } }),
+      this.contentReviewRepo.find({ where: { courseId }, order: { roundNumber: "DESC" }, take: 1 }),
+      this.publicationRepo.count({ where: { courseId } }),
     ]);
     const lessons = chapters.length
-      ? await this.lessonRepo.find({ where: { chapterId: In(chapters.map((c) => c.chapterId)) } })
+      ? await this.lessonRepo.find({ where: { chapterId: In(chapters.map((chapter) => chapter.chapterId)) } })
       : [];
-    const lessonsByChapter = new Map<string, number>();
-    for (const l of lessons) lessonsByChapter.set(l.chapterId, (lessonsByChapter.get(l.chapterId) ?? 0) + 1);
-    const everyChapterHasLesson = chapters.length > 0 && chapters.every((c) => (lessonsByChapter.get(c.chapterId) ?? 0) > 0);
-
     const contentFiles = lessons.length
-      ? await this.contentFileRepo.find({ where: { lessonId: In(lessons.map((l) => l.lessonId)) } })
+      ? await this.contentFileRepo.find({ where: { lessonId: In(lessons.map((lesson) => lesson.lessonId)) } })
+      : [];
+    const sourceDocuments = sourceLinks.length
+      ? await this.sourceDocumentRepo.find({ where: { sourceDocumentId: In(sourceLinks.map((link) => link.sourceDocumentId)) } })
       : [];
 
-    const hasQuizAssessment = !!quiz && quiz.status === "published";
-    const hasPracticalAssessment = publishedRequiredPracticals.length > 0;
+    const today = new Date().toISOString().slice(0, 10);
+    const validFilesByLesson = new Map<string, number>();
+    for (const file of contentFiles) {
+      if (file.published && file.status === "ready" && (!file.contentExpiresAt || file.contentExpiresAt >= today)) {
+        validFilesByLesson.set(file.lessonId, (validFilesByLesson.get(file.lessonId) ?? 0) + 1);
+      }
+    }
+    const everyChapterHasLesson = chapters.length > 0 && chapters.every((chapter) =>
+      lessons.some((lesson) => lesson.chapterId === chapter.chapterId),
+    );
+    const everyLessonHasValidContent = lessons.length > 0 && lessons.every((lesson) =>
+      (validFilesByLesson.get(lesson.lessonId) ?? 0) > 0,
+    );
 
-    const checks = [
-      { key: "reviewed", label: "Course ผ่าน Review แล้ว (สถานะ พร้อมเผยแพร่)", ok: meta?.status === "ready" },
-      { key: "modules_lessons", label: "มี Module และทุก Module มีอย่างน้อย 1 Lesson", ok: everyChapterHasLesson },
-      { key: "content_files", label: "มีไฟล์วิดีโอ/เอกสารอัปโหลดแล้ว", ok: contentFiles.length > 0 },
-      { key: "assessment", label: "มีแบบทดสอบที่ Publish แล้ว หรืองานปฏิบัติภาคบังคับ", ok: hasQuizAssessment || hasPracticalAssessment },
-      { key: "skill_mapping", label: "ผูก Skill Mapping แล้วอย่างน้อย 1 ทักษะ", ok: skillWeights.length > 0 },
+    const activeCompetencyIds = new Set(competencies.filter((competency) => competency.status === "active").map((competency) => competency.competencyId));
+    const taxonomyNames = new Set(taxonomySkills
+      .filter((skill) => activeCompetencyIds.has(skill.competencyId) && !isKpiSemanticSkill(skill.name)).map((skill) => skill.name));
+    const validSkillMapping = skillWeights.length > 0 && skillWeights.every((weight) =>
+      taxonomyNames.has(weight.skillName) && Number.isInteger(weight.weight) && weight.weight > 0 && weight.weight <= 100,
+    );
+    const validQuestion = (question: Quiz["questions"][number]) =>
+      !!question.questionText?.trim() &&
+      Array.isArray(question.choices) &&
+      question.choices.length >= 2 &&
+      question.choices.every((choice) => !!choice?.trim()) &&
+      Number.isInteger(question.correctIndex) &&
+      question.correctIndex >= 0 &&
+      question.correctIndex < question.choices.length &&
+      (question.status === undefined || question.status === "ready") &&
+      (question.points === undefined || question.points > 0) &&
+      (question.weight === undefined || question.weight > 0) &&
+      (!question.skill || taxonomyNames.has(question.skill));
+    const validQuiz = !!quiz &&
+      quiz.status === "published" &&
+      quiz.passScore > 0 && quiz.passScore <= 100 &&
+      Array.isArray(quiz.questions) && quiz.questions.length > 0 &&
+      quiz.questions.every(validQuestion);
+    const requiredPracticals = practicals.filter((item) => item.isRequired);
+    const validPractical = (item: PracticalAssessment) => {
+      const rubricValid = !item.rubric?.length || (
+        item.rubric.every((row) => !!row.criterion?.trim() && row.maxPoints > 0) &&
+        item.rubric.reduce((sum, row) => sum + row.maxPoints, 0) === item.maxScore
+      );
+      return !!item.title?.trim() && !!item.instructions?.trim() && !!item.deliverables?.trim() &&
+        !!item.passCriteria?.trim() && !!item.expectedResult?.trim() && item.maxScore > 0 && rubricValid &&
+        (!item.skillTags?.length || item.skillTags.every((skill) => taxonomyNames.has(skill)));
+    };
+    const validPublishedPracticals = requiredPracticals.length > 0 && requiredPracticals.every((item) => item.isPublished && validPractical(item));
+    const validAssessment = (!!quiz || requiredPracticals.length > 0) && (!quiz || validQuiz) &&
+      (requiredPracticals.length === 0 || validPublishedPracticals);
+    const assessmentApplicable = !!quiz || practicals.length > 0;
+
+    const documentById = new Map(sourceDocuments.map((document) => [document.sourceDocumentId, document]));
+    const validSourceLinks = sourceLinks.length > 0 && sourceLinks.every((link) => {
+      const document = documentById.get(link.sourceDocumentId);
+      if (!document || document.status === "archived" || !document.isLatestVersion || document.containsSensitiveData) return false;
+      return document.status === "uploaded" ? !!document.storageKey?.trim() : !!document.sourcePath?.trim();
+    });
+
+    const latestReview = latestReviews[0];
+    const validReview = !!latestReview && latestReview.status === "passed" &&
+      !!latestReview.reviewerId && latestReview.reviewedBy === latestReview.reviewerId &&
+      latestReview.submittedBy !== latestReview.reviewerId && latestReview.reviewerId !== meta?.ownerUserId &&
+      isReviewChecklistComplete(latestReview.checklist);
+    const releaseVersion = meta && priorPublicationCount > 0 ? this.bumpMinorVersion(meta.version) : meta?.version;
+    const releaseCheck = meta && releaseVersion
+      ? await this.checkReleaseDependencies(courseId, releaseVersion, assessmentApplicable)
+      : { key: "release_dependencies", label: "Required course release evidence is unavailable", ok: false, code: "MISSING_DEPENDENCY" };
+
+    const checks: PublishReadinessCheck[] = [
+      { key: "objectives", label: "Course objectives and learning outcomes are complete", ok: !!meta?.objectives?.trim() && !!meta?.learningOutcome?.trim() },
+      { key: "reviewed", label: "Assigned independent reviewer approved a complete checklist", ok: meta?.status === "ready" && validReview },
+      { key: "modules_lessons", label: "Every module contains at least one lesson", ok: everyChapterHasLesson },
+      { key: "content_files", label: "Every lesson has published, ready, unexpired content", ok: everyLessonHasValidContent },
+      { key: "source_links", label: "Course source links resolve to current, safe source records", ok: validSourceLinks },
+      { key: "assessment", label: "Published assessment and every required practical are structurally valid", ok: validAssessment },
+      { key: "skill_mapping", label: "Skill mappings resolve to the active taxonomy and have valid weights", ok: validSkillMapping },
+      releaseCheck,
     ];
-    return { ready: checks.every((c) => c.ok), checks };
+    return { ready: checks.every((check) => check.ok), checks };
+  }
+
+  private async checkReleaseDependencies(courseId: string, version: string, assessmentApplicable: boolean): Promise<PublishReadinessCheck> {
+    const failed = (code: string): PublishReadinessCheck => ({
+      key: "release_dependencies",
+      label: "Required course release evidence is unavailable or incomplete",
+      ok: false,
+      code,
+    });
+    try {
+      const record = await this.releaseControl.getCurrent(courseId, version);
+      if (record.candidateType !== "COURSE" || record.candidateVersion !== version) return failed("VERSION_MISMATCH");
+      if (record.assessmentApplicable !== assessmentApplicable) return failed("MISSING_DEPENDENCY");
+      if (!record.artifactReferences.length || record.artifactReferences.some((artifact) =>
+        !artifact.artifactId?.trim() || !artifact.artifactType?.trim() || !artifact.version?.trim() || !artifact.checksum?.trim(),
+      )) return failed("MISSING_DEPENDENCY");
+
+      const expectedGates = assessmentApplicable ? ["AG07", "AG17", "AG18", "AG26"] : ["AG07", "AG18", "AG26"];
+      if (!expectedGates.every((gate) => record.requiredGates.includes(gate as any))) return failed("MISSING_DEPENDENCY");
+      const latestByGate = new Map<string, (typeof record.gateEvidence)[number]>();
+      record.gateEvidence.forEach((evidence) => latestByGate.set(evidence.gateAgent, evidence));
+      if (expectedGates.some((gate) => {
+        const evidence = latestByGate.get(gate);
+        return evidence?.status !== "PASSED" || evidence.candidateVersion !== version ||
+          !evidence.artifact.version?.trim() || !evidence.artifact.checksum?.trim();
+      })) return failed("MISSING_DEPENDENCY");
+
+      const currentEvidence = [...latestByGate.values()];
+      const p0 = record.p0Blockers + currentEvidence.reduce((sum, evidence) => sum + evidence.p0Blockers, 0);
+      const p1 = record.p1Blockers + currentEvidence.reduce((sum, evidence) => sum + evidence.p1Blockers, 0);
+      if (p0 > 0 || p1 > 0) return failed("GATE_BYPASS");
+      if (record.decisionStatus !== "RELEASED" || record.finalDecision?.status !== "RELEASED" ||
+          record.finalDecision.candidateVersion !== version || record.finalDecision.decidedBy.agentId !== FINAL_RELEASE_OWNER_AGENT) {
+        return failed("MISSING_DEPENDENCY");
+      }
+      return { key: "release_dependencies", label: "Exact-version course release evidence is complete", ok: true };
+    } catch (error) {
+      if (error instanceof ReleaseControlError) {
+        return failed(error.code === "NOT_FOUND" ? "MISSING_DEPENDENCY" : error.code);
+      }
+      return failed("MISSING_DEPENDENCY");
+    }
   }
 
   // ("v1.0" -> "v1.1"). รูปแบบอื่นที่ไม่ตรง vX.Y ปล่อยผ่านไม่ bump (กันพัง
@@ -505,26 +764,34 @@ export class CoursesService {
   // "บันทึก Publication History" ในคำขอเดียว — คนละอันกับ updateStatus ซึ่ง
   // ตอนนี้ปฏิเสธ status="published" ไปหา endpoint นี้แทนเสมอ
   async publish(courseId: string, publishedBy?: string, publishedByDisplayName?: string) {
-    const readiness = await this.checkPublishReadiness(courseId);
-    if (!readiness.ready) {
-      const missing = readiness.checks.filter((c) => !c.ok).map((c) => c.label);
-      throw new BadRequestException(`ยังไม่พร้อมเผยแพร่ — ขาด: ${missing.join(", ")}`);
-    }
-    const meta = await this.courseMetaRepo.findOneByOrFail({ courseId });
-    const alreadyPublishedBefore = (await this.publicationRepo.count({ where: { courseId } })) > 0;
-    const version = alreadyPublishedBefore ? this.bumpMinorVersion(meta.version) : meta.version;
+    return this.courseMetaRepo.manager.transaction(async (manager) => {
+      const metaRepo = manager.getRepository(CourseMeta);
+      const publicationRepo = manager.getRepository(PublicationHistory);
+      const meta = await metaRepo.findOne({ where: { courseId }, lock: { mode: "pessimistic_write" } });
+      if (!meta) throw new BadRequestException("Course metadata not found");
+      if (meta.status !== "ready") throw new BadRequestException("Course must be ready before publication");
 
-    await this.courseMetaRepo.update({ courseId }, { status: "published", version });
-    const record = await this.publicationRepo.save(
-      this.publicationRepo.create({
+      const priorPublicationCount = await publicationRepo.count({ where: { courseId } });
+      const version = priorPublicationCount > 0 ? this.bumpMinorVersion(meta.version) : meta.version;
+      const readiness = await this.checkPublishReadiness(courseId);
+      if (!readiness.ready) {
+        const missing = readiness.checks
+          .filter((check) => !check.ok)
+          .map((check) => `${check.key}${check.code ? `:${check.code}` : ""}`);
+        throw new BadRequestException(`Course publication blocked: ${missing.join(", ")}`);
+      }
+
+      const transition = await metaRepo.update({ courseId, status: "ready" }, { status: "published", version });
+      if (!transition.affected) throw new BadRequestException("Concurrent course publication conflict");
+      const publication = await publicationRepo.save(publicationRepo.create({
         courseId,
         version,
         publishedBy,
         publishedByDisplayName,
         previousStatus: meta.status,
-      })
-    );
-    return { courseId, status: "published" as CourseStatus, version, publication: record };
+      }));
+      return { courseId, status: "published" as CourseStatus, version, publication };
+    });
   }
 
   listPublicationHistory(courseId: string): Promise<PublicationHistory[]> {
@@ -532,6 +799,7 @@ export class CoursesService {
   }
 
   async updateVisibility(courseId: string, visibility: CourseVisibility, visibleDepartments?: string[]) {
+    await this.assertCourseMutable(courseId);
     await this.courseMetaRepo.update(
       { courseId },
       { visibility, visibleDepartments: visibility === "department" ? visibleDepartments ?? [] : (null as any) }
@@ -543,6 +811,7 @@ export class CoursesService {
   // เหมือน validateRubric ของ PracticalService: เช็คผลรวมใน service ไม่ใช่
   // DB constraint เพราะเป็น business rule ข้าม 4 คอลัมน์.
   async updateProgressWeights(courseId: string, dto: UpdateProgressWeightsDto) {
+    await this.assertCourseMutable(courseId);
     const sum = dto.progressWeightLesson + dto.progressWeightAssessment + dto.progressWeightLab + dto.progressWeightManager;
     if (sum !== 100) {
       throw new BadRequestException(`ผลรวมสัดส่วนน้ำหนักต้องเท่ากับ 100 (ตอนนี้รวมได้ ${sum})`);
@@ -557,6 +826,7 @@ export class CoursesService {
   // than merges; comment/status are independent fields that can be saved on
   // their own without touching the checklist.
   async saveReview(courseId: string, dto: SaveReviewDto, reviewedBy?: string) {
+    await this.assertCourseMutable(courseId);
     const patch: Partial<CourseMeta> = {};
     if (dto.checklist) patch.reviewChecklist = dto.checklist;
     if (dto.comment !== undefined) patch.reviewComment = dto.comment;
@@ -583,6 +853,19 @@ export class CoursesService {
     ]);
     const meta = await this.courseMetaRepo.findOneBy({ courseId });
     return mapMoodleCourse(courses[0], meta ?? undefined, allCourses);
+  }
+
+  async getVisibleCourse(courseId: string, userId?: string, isAdmin = false) {
+    const course = await this.get(courseId);
+    if (isAdmin) return course;
+    if (course.status !== "published") throw new NotFoundException("Course not found");
+    if (course.visibility === "department") {
+      const userDepartment = userId ? await this.departments.getUserDepartment(userId) : null;
+      if (!userDepartment || !course.visibleDepartments?.includes(userDepartment.department)) {
+        throw new NotFoundException("Course not found");
+      }
+    }
+    return course;
   }
 
   /**
@@ -670,7 +953,16 @@ export class CoursesService {
    * entirely by department/department/mandatory-learning-rule.entity.ts's
    * real, richer target-group rules from the "ตั้งกฎบังคับเรียน" step.
    */
-  async create(dto: CreateCourseDto) {
+  async create(dto: CreateCourseDto, creatorUserId?: string) {
+    if (!creatorUserId?.trim()) {
+      throw new BadRequestException("MISSING_DEPENDENCY: authenticated course creator identity is required");
+    }
+    for (const skillName of dto.skillTags ?? []) {
+      assertSkillSemantic(skillName);
+    }
+    if (dto.status === "ready" || dto.status === "published") {
+      throw new BadRequestException("New courses must start as draft and pass review/release gates");
+    }
     // Workflow 8 ("การสร้างหลักสูตร") ขั้นตอน "สร้าง Program"/"สร้าง Learning
     // Track" — ทั้งสองตารางนี้มีอยู่จริงแล้ว (programs.module.ts,
     // learning-tracks.module.ts) แต่ course_meta.tag/learningTrack เดิม
@@ -713,12 +1005,12 @@ export class CoursesService {
       passScore: dto.passScore ?? 70,
       prerequisiteCourseId: dto.prerequisiteCourseId,
       titleTh: dto.titleTh,
-      status: dto.status ?? "published",
+      status: dto.status ?? "draft",
       category: dto.category,
       targetAudience: dto.targetAudience,
       durationUnit: dto.durationUnit ?? "hours",
       formats: dto.formats,
-      ownerUserId: dto.ownerUserId,
+      ownerUserId: creatorUserId,
       reviewerUserId: dto.reviewerUserId,
       version: dto.version ?? "v1.0",
       skillTags: dto.skillTags,
@@ -745,8 +1037,13 @@ export class CoursesController {
   constructor(private readonly service: CoursesService) {}
 
   @Get()
-  list(@Req() req: any) {
-    return this.service.list(req.user?.sub);
+  list(@Query("userId") requestedUserId: string | undefined, @Req() req: any) {
+    const callerId = req.user?.sub;
+    const isAdmin = !!req.user?.roles?.includes("admin");
+    if (requestedUserId && requestedUserId !== callerId && !isAdmin) {
+      throw new ForbiddenException("ดู Course Catalog ของผู้ใช้อื่นไม่ได้");
+    }
+    return this.service.list(requestedUserId ?? callerId);
   }
 
   @Get("admin")
@@ -756,8 +1053,26 @@ export class CoursesController {
   }
 
   @Get(":id")
-  get(@Param("id") id: string) {
-    return this.service.get(id);
+  get(@Param("id") id: string, @Query("userId") requestedUserId: string | undefined, @Req() req: any) {
+    const callerId = req.user?.sub;
+    const isAdmin = !!req.user?.roles?.includes("admin");
+    if (requestedUserId && requestedUserId !== callerId && !isAdmin) {
+      throw new ForbiddenException("ดูรายวิชาในบริบทของผู้ใช้อื่นไม่ได้");
+    }
+    const effectiveUserId = requestedUserId ?? callerId;
+    return this.service.getVisibleCourse(id, effectiveUserId, isAdmin && !requestedUserId);
+  }
+
+  @Patch(":id/details")
+  @Roles("admin")
+  updateDetails(@Param("id") id: string, @Body() dto: UpdateCourseDetailsDto) {
+    return this.service.updateDetails(id, dto);
+  }
+
+  @Patch(":id/skill-tags")
+  @Roles("admin")
+  updateSkillTags(@Param("id") id: string, @Body() dto: UpdateSkillTagsDto) {
+    return this.service.updateSkillTags(id, dto.skillTags);
   }
 
   @Patch(":id/status")
@@ -823,8 +1138,8 @@ export class CoursesController {
 
   @Post()
   @Roles("admin") // Permission Matrix: only Admin can publish new courses
-  create(@Body() dto: CreateCourseDto) {
-    return this.service.create(dto);
+  create(@Body() dto: CreateCourseDto, @Req() req: any) {
+    return this.service.create(dto, req.user?.sub);
   }
 }
 
@@ -840,12 +1155,18 @@ export class CoursesController {
       Quiz,
       PracticalAssessment,
       CourseSkillWeight,
+      CompetencySkill,
+      Competency,
+      CourseSourceLink,
+      SourceDocument,
+      ContentReview,
       Program,
       LearningTrack,
     ]),
     DepartmentModule,
     EnrollmentsModule,
     KeycloakAdminModule,
+    ReleaseControlModule,
   ],
   controllers: [CoursesController],
   providers: [CoursesService, MoodleClient],

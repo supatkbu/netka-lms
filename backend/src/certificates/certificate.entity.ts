@@ -48,4 +48,21 @@ export class Certificate {
   // of silently shifting.
   @Column({ type: "timestamp" })
   expiresAt: Date;
+
+  // Set when an admin/self-service reset sends this learner's chapter
+  // progress back to zero for the course this was issued for (see
+  // ContentService.resetChapterProgressAndLog and
+  // CertificatesService.revokeForCourseReset) — a learner who no longer
+  // shows the course as "passed" shouldn't still hold a certificate that
+  // verifies as valid. Deliberately a soft flag, not a hard delete: the row
+  // (and its verificationCode) stays put so the public /verify/[code] page
+  // can say "revoked" instead of "no such certificate", which would read as
+  // a fake/mistyped code rather than a real one that was pulled back. Also
+  // keeps the audit trail — certificateNumber sequencing (see
+  // CertificatesService.issue) never reuses a revoked row's number.
+  @Column({ default: false })
+  revoked: boolean;
+
+  @Column({ type: "timestamp", nullable: true })
+  revokedAt: Date | null;
 }

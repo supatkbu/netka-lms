@@ -12,6 +12,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 // keeps this consistent with the rest of the session's convention and
 // avoids pulling in EnrollmentsService's much larger surface for one query.
 import { Enrollment } from "../enrollments/enrollment.entity";
+import { isReviewChecklistComplete } from "../content-review/content-review.policy";
 
 // Workflow 32 ("การแก้ไขหลักสูตรที่ Publish แล้ว") — "change-management
 // wrapper": ไม่ fork เนื้อหาเป็น draft/live คนละชุด (ตามที่ยืนยันกับผู้ใช้
@@ -44,25 +45,37 @@ export class CourseRevisionService {
     if (course.status !== "published") {
       throw new BadRequestException('สร้าง Revision ได้เฉพาะรายวิชาที่มีสถานะ "เผยแพร่แล้ว" เท่านั้น');
     }
-    return this.repo.save(this.repo.create({ courseId, createdBy, createdByDisplayName }));
+    throw new BadRequestException(
+      "MISSING_DEPENDENCY: published content is immutable and no isolated draft-version store exists; revision creation is blocked",
+    );
   }
 
   // Workflow 32 ขั้นตอน 4 "เขียน Change Summary"
   async updateChangeSummary(revisionId: string, changeSummary: string): Promise<CourseRevision> {
     const revision = await this.repo.findOneBy({ revisionId });
     if (!revision) throw new NotFoundException("ไม่พบ Revision นี้");
+    this.assertRevisionMutable(revision);
+    if (revision.contentReviewId) {
+      throw new BadRequestException("A submitted revision is immutable; create a new isolated draft revision");
+    }
     revision.changeSummary = changeSummary;
     return this.repo.save(revision);
   }
 
   // Workflow 32 ขั้นตอน 5 "ส่ง Review" — reuse ContentReviewService ทั้งชุด
   // (Workflow 30) แทนการสร้างระบบ review คู่ขนาน
-  async submitForReview(revisionId: string, reviewerId?: string, reviewerDisplayName?: string): Promise<CourseRevision> {
+  async submitForReview(revisionId: string, reviewerId: string, reviewerDisplayName?: string): Promise<CourseRevision> {
     const revision = await this.repo.findOneBy({ revisionId });
     if (!revision) throw new NotFoundException("ไม่พบ Revision นี้");
+    this.assertRevisionMutable(revision);
+    if (revision.contentReviewId) {
+      throw new BadRequestException("A submitted revision is immutable; create a new isolated draft revision");
+    }
     if (!revision.changeSummary?.trim()) {
       throw new BadRequestException("กรุณาเขียน Change Summary ก่อนส่ง Review");
     }
+    if (!reviewerId?.trim()) throw new BadRequestException("MISSING_DEPENDENCY: reviewer assignment is required");
+    if (reviewerId === revision.createdBy) throw new BadRequestException("Reviewer must be different from the revision creator");
     const review = await this.contentReviews.submitForReview({
       courseId: revision.courseId,
       submittedBy: revision.createdBy,
@@ -74,6 +87,12 @@ export class CourseRevisionService {
     return this.repo.save(revision);
   }
 
+  private assertRevisionMutable(revision: CourseRevision): void {
+    if (revision.publicationId || revision.publishedAt) {
+      throw new BadRequestException("This revision has already been published and is immutable");
+    }
+  }
+
   // Workflow 32 ขั้นตอน 7-8: "กำหนด Effective Date" -> "Publish Version
   // ใหม่" -> "เก็บ Version เดิมใน History" -> ขั้นตอน 10 "แจ้งผู้เรียนที่ได้
   // รับผลกระทบ" ในคำขอเดียว — reuse CoursesService.publish (Workflow 31)
@@ -83,12 +102,17 @@ export class CourseRevisionService {
   async publishRevision(revisionId: string, effectiveDate: string, publishedBy?: string, publishedByDisplayName?: string): Promise<CourseRevision> {
     const revision = await this.repo.findOneBy({ revisionId });
     if (!revision) throw new NotFoundException("ไม่พบ Revision นี้");
+    this.assertRevisionMutable(revision);
     if (!revision.contentReviewId) {
       throw new BadRequestException("ยังไม่ได้ส่ง Review สำหรับ Revision นี้");
     }
     const review = await this.contentReviews.getById(revision.contentReviewId);
     if (review?.status !== "passed") {
       throw new BadRequestException("Revision นี้ยังไม่ผ่านการอนุมัติ (ต้องเป็น Approved จาก Content Review ก่อน)");
+    }
+    if (review.courseId !== revision.courseId || !review.reviewerId || review.reviewedBy !== review.reviewerId ||
+        review.reviewerId === revision.createdBy || !isReviewChecklistComplete(review.checklist)) {
+      throw new BadRequestException("MISSING_DEPENDENCY: revision review evidence is incomplete or conflicts with the creator");
     }
     // "กำหนด Effective Date" — วันปัจจุบัน/ย้อนหลังเท่านั้น เพราะระบบนี้ไม่มี
     // cron/scheduler ให้ auto-cutover วันในอนาคตได้จริง (ยืนยันกับผู้ใช้แล้ว)

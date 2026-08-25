@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { api, Course } from "@/lib/api";
+import { api, Course, ResetGate } from "@/lib/api";
 import { Combobox } from "@/components/ui/Combobox";
 
 // Extracted out of the main "จัดการรายวิชา" wizard page into its own
@@ -18,6 +18,9 @@ export default function AdminResetProgressPage() {
   const [resetCourseId, setResetCourseId] = useState("");
   const [resetSaving, setResetSaving] = useState(false);
   const [resetResult, setResetResult] = useState<string | null>(null);
+  const [resetGate, setResetGate] = useState<ResetGate | null>(null);
+  const [gateLoading, setGateLoading] = useState(false);
+  const [gateError, setGateError] = useState<string | null>(null);
 
   useEffect(() => {
     api.admin.listAllCourses().then(setExistingCourses);
@@ -26,15 +29,31 @@ export default function AdminResetProgressPage() {
     );
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    setResetGate(null);
+    setGateError(null);
+    if (!resetUserId || !resetCourseId) return () => { active = false; };
+    setGateLoading(true);
+    api.content.getResetStatus(resetUserId, resetCourseId)
+      .then((gate) => { if (active) setResetGate(gate); })
+      .catch((err: Error) => { if (active) setGateError(err.message); })
+      .finally(() => { if (active) setGateLoading(false); });
+    return () => { active = false; };
+  }, [resetUserId, resetCourseId]);
+
   const handleResetCourse = async () => {
     if (!resetUserId || !resetCourseId) return;
     setResetSaving(true);
     setResetResult(null);
     try {
-      await api.content.resetChapterProgress(resetUserId, resetCourseId);
+      await api.content.resetChapterProgress(resetUserId, resetCourseId, true);
       const courseLabel = existingCourses.find((c) => c.courseId === resetCourseId)?.code ?? resetCourseId;
       const userLabel = employees.find((e) => e.userId === resetUserId)?.userDisplayName ?? resetUserId;
       setResetResult(`รีเซ็ตแล้ว — ${userLabel} จะเริ่มเรียนรายวิชา ${courseLabel} ใหม่ตั้งแต่บทที่ 1`);
+      api.content.getResetStatus(resetUserId, resetCourseId)
+        .then(setResetGate)
+        .catch(() => setResetGate(null));
     } catch (err: any) {
       setResetResult(`รีเซ็ตไม่สำเร็จ: ${err.message}`);
     } finally {
@@ -51,6 +70,12 @@ export default function AdminResetProgressPage() {
       </p>
 
       <div className="rounded-2xl border border-gray-200 bg-white p-6">
+      <div className="mb-5 rounded-xl border border-blue-200 bg-blue-50 p-4 text-[13px] leading-6 text-ink">
+        <strong>ใครเป็นผู้รีเซ็ตเมื่อผู้เรียนครบ 3 ครั้ง:</strong> ผู้ดูแลระบบ LMS ที่มีบัญชีบทบาท <code>admin</code> เท่านั้น
+        โดยเข้าหน้านี้จากเมนู <strong>Admin → รีเซ็ตรายวิชาที่เรียน</strong> การรีเซ็ตของ Admin จะส่งผู้เรียนกลับไปเริ่มบทที่ 1
+        และเริ่มโควตารีเซ็ตด้วยตัวเองรอบใหม่ 3 ครั้ง
+      </div>
+
         <div className="flex items-center gap-2 mb-4">
           <RefreshCw size={18} className="text-teal" />
           <span className="text-[14px] font-bold text-ink">รีเซ็ตรายวิชาให้ผู้เรียน</span>
@@ -83,9 +108,18 @@ export default function AdminResetProgressPage() {
             disabled={resetSaving || !resetUserId.trim() || !resetCourseId}
             className="rounded-lg px-4 py-2 bg-red text-white text-[13px] font-semibold disabled:opacity-50"
           >
-            {resetSaving ? "กำลังรีเซ็ต..." : "รีเซ็ตรายวิชา"}
+            {resetSaving ? "กำลังรีเซ็ต..." : resetGate && !resetGate.canSelfReset ? "Admin รีเซ็ตและคืนสิทธิ์ 3 ครั้ง" : "รีเซ็ตรายวิชา"}
           </button>
         </div>
+        {(gateLoading || resetGate || gateError) && (
+          <div className="mt-4 rounded-lg bg-gray-50 px-3 py-2 text-xs text-muted">
+            {gateLoading && "กำลังตรวจสิทธิ์รีเซ็ตของผู้เรียน..."}
+            {gateError && `ตรวจสิทธิ์ไม่สำเร็จ: ${gateError}`}
+            {resetGate && (resetGate.canSelfReset
+              ? `ผู้เรียนใช้สิทธิ์แล้ว ${resetGate.selfResetsUsed}/${resetGate.limit} ครั้ง และยังรีเซ็ตด้วยตัวเองได้ ${resetGate.limit - resetGate.selfResetsUsed} ครั้ง`
+              : `ผู้เรียนใช้สิทธิ์ครบ ${resetGate.selfResetsUsed}/${resetGate.limit} ครั้งแล้ว ต้องให้ Admin กดรีเซ็ตในหน้านี้`) }
+          </div>
+        )}
         {resetResult && <p className="text-xs text-muted mt-3">{resetResult}</p>}
       </div>
     </div>

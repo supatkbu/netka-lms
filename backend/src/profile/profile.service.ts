@@ -25,6 +25,9 @@ export interface Badge {
   label: string;
   description: string;
   earned: boolean;
+  status: "LOCKED" | "UNLOCKED";
+  progressCurrent: number;
+  progressRequired: number;
   earnedAt?: Date;
 }
 
@@ -51,6 +54,9 @@ export interface ProfileSummary {
   badges: Badge[];
   latestBadge?: Badge;
   avgScore: number;
+  // จำนวน attempt จริงของแบบทดสอบ — ใช้แยก "ยังไม่มีคะแนน" (0 attempts)
+  // ออกจาก "ได้ 0% จริง" ให้ UI ไม่ต้องสรุปผิดพลาดจากค่า 0
+  attemptCount: number;
   // เฉลี่ยคะแนนงานปฏิบัติที่ถูกตรวจแล้ว (ไม่รวม submission ที่ยังรอตรวจ) —
   // null เมื่อยังไม่เคยถูกตรวจเลยสักชิ้น เพื่อแยกจาก "ได้ 0 คะแนนจริงๆ"
   avgPracticalScore: number | null;
@@ -103,6 +109,15 @@ export interface ReadinessSummary {
   complianceRate: number | null;
   metCriteria: string[];
   pendingCriteria: string[];
+  overallStatus: "NOT_READY" | "IN_PROGRESS" | "READY_FOR_REVIEW" | "APPROVED";
+  criteria: Array<{
+    key: "PROJECT_EXPERIENCE" | "CAREER_COURSES" | "MANAGER_REVIEW";
+    status: "NOT_CONFIGURED" | "PENDING" | "IN_PROGRESS" | "MET";
+    owner: "HR" | "MANAGER" | "EMPLOYEE";
+    requirement: string;
+    currentValue: string;
+    nextAction: string;
+  }>;
   careerGoal?: {
     targetPosition: string;
     requiredCourseIds: string[];
@@ -174,6 +189,12 @@ export class ProfileService {
     return !!membership && membership.managerId === callerId;
   }
 
+  async canManageCareerGoal(callerId: string, callerRoles: string[], targetUserId: string): Promise<boolean> {
+    if (callerRoles?.includes("admin")) return true;
+    const membership = await this.team.getMembership(targetUserId);
+    return !!membership && membership.managerId === callerId;
+  }
+
   // Feedback is authored by a "manager" or "mentor" specifically (see
   // FeedbackNote.authorRole) — matches against whichever real relationship
   // TeamMembership records for that role, rather than just "any manager of
@@ -206,7 +227,7 @@ export class ProfileService {
    * source for, same reasoning as skill-gap's "v1 rule-based" gapScore.
    */
   async getSummary(userId: string): Promise<ProfileSummary> {
-    const [goal, myEnrollments, myAttempts, myPracticalAttempts, allCourses, membership, userDept, totalLearningSeconds] = await Promise.all([
+    const [goal, myEnrollments, myAttempts, myPracticalAttempts, allCourses, membership, userDept, totalLearningSeconds, weeklyLearningSeconds] = await Promise.all([
       this.getGoal(userId),
       this.enrollments.findAllForUsers([userId]),
       this.attemptRepo.find({ where: { userId } }),
@@ -215,6 +236,7 @@ export class ProfileService {
       this.team.getMembership(userId),
       this.departments.getUserDepartment(userId),
       this.content.getTotalLearningSeconds(userId),
+      this.content.getWeeklyLearningSeconds(userId),
     ]);
 
     const videoStats = await this.content.getVideoCompletionStats(
@@ -251,10 +273,7 @@ export class ProfileService {
     const points = passed.length * POINTS_PER_COURSE;
     const { level, currentLevelThreshold, nextLevelThreshold } = computeLevel(points);
 
-    const weekStart = startOfWeek(new Date());
-    const weeklyHoursActual = passed
-      .filter((e) => new Date(e.updatedAt) >= weekStart)
-      .reduce((sum, e) => sum + (courseById.get(e.courseId)?.hours ?? 0), 0);
+    const weeklyHoursActual = Math.round((weeklyLearningSeconds / 3600) * 10) / 10;
 
     const avgScore = myAttempts.length
       ? Math.round((myAttempts.reduce((s, a) => s + a.score, 0) / myAttempts.length) * 10) / 10
@@ -271,6 +290,8 @@ export class ProfileService {
         label: "รายวิชาแรกสำเร็จ",
         description: "ผ่านรายวิชาแรกของคุณ",
         earned: sortedPassed.length >= 1,
+        status: sortedPassed.length >= 1 ? "UNLOCKED" : "LOCKED",
+        progressCurrent: Math.min(sortedPassed.length, 1), progressRequired: 1,
         earnedAt: sortedPassed[0] ? new Date(sortedPassed[0].updatedAt) : undefined,
       },
       {
@@ -278,6 +299,8 @@ export class ProfileService {
         label: "นักเรียนขยัน",
         description: "ผ่านรายวิชาครบ 3 รายวิชา",
         earned: sortedPassed.length >= 3,
+        status: sortedPassed.length >= 3 ? "UNLOCKED" : "LOCKED",
+        progressCurrent: Math.min(sortedPassed.length, 3), progressRequired: 3,
         earnedAt: sortedPassed[2] ? new Date(sortedPassed[2].updatedAt) : undefined,
       },
       {
@@ -285,6 +308,8 @@ export class ProfileService {
         label: "ผู้เชี่ยวชาญ",
         description: "ผ่านรายวิชาครบ 5 รายวิชา",
         earned: sortedPassed.length >= 5,
+        status: sortedPassed.length >= 5 ? "UNLOCKED" : "LOCKED",
+        progressCurrent: Math.min(sortedPassed.length, 5), progressRequired: 5,
         earnedAt: sortedPassed[4] ? new Date(sortedPassed[4].updatedAt) : undefined,
       },
       {
@@ -292,6 +317,8 @@ export class ProfileService {
         label: "คะแนนเต็ม",
         description: "ทำแบบทดสอบได้คะแนนเต็ม 100%",
         earned: !!perfectAttempt,
+        status: perfectAttempt ? "UNLOCKED" : "LOCKED",
+        progressCurrent: perfectAttempt ? 1 : 0, progressRequired: 1,
         earnedAt: perfectAttempt?.attemptedAt,
       },
       {
@@ -299,6 +326,10 @@ export class ProfileService {
         label: "ส่งงานตรงเวลา",
         description: "ไม่มีรายวิชาบังคับที่เกินกำหนดในตอนนี้",
         earned: assigned.length > 0 && overdueCount === 0,
+        status: assigned.length > 0 && overdueCount === 0 ? "UNLOCKED" : "LOCKED",
+        progressCurrent: assigned.length > 0 ? assigned.length - overdueCount : 0,
+        progressRequired: assigned.length,
+        earnedAt: assigned.length > 0 && overdueCount === 0 ? new Date(Math.max(...assigned.map((item) => new Date(item.updatedAt).getTime()))) : undefined,
       },
     ];
     const earnedWithDate = badges.filter((b) => b.earned && b.earnedAt);
@@ -318,6 +349,7 @@ export class ProfileService {
       badges,
       latestBadge,
       avgScore,
+      attemptCount: myAttempts.length,
       avgPracticalScore,
       teamInfo: membership
         ? {
@@ -411,12 +443,15 @@ export class ProfileService {
   async createDevelopmentPlanItem(dto: {
     userId: string;
     title: string;
+    description?: string;
+    responsibleDisplayName?: string;
     goalType?: DevelopmentPlanGoalType;
     relatedCourseId?: string;
     deadline?: string;
     mentorId?: string;
     mentorDisplayName?: string;
     createdBy?: string;
+    status?: DevelopmentPlanStatus;
   }): Promise<DevelopmentPlanItem> {
     return this.planRepo.save(this.planRepo.create(dto));
   }
@@ -427,7 +462,7 @@ export class ProfileService {
 
   async updateDevelopmentPlanItem(
     itemId: string,
-    dto: { status?: DevelopmentPlanStatus; title?: string; deadline?: string }
+    dto: { status?: DevelopmentPlanStatus; title?: string; description?: string; responsibleDisplayName?: string; deadline?: string }
   ): Promise<DevelopmentPlanItem> {
     await this.planRepo.update(itemId, dto);
     return this.planRepo.findOneByOrFail({ itemId });
@@ -628,6 +663,15 @@ export class ProfileService {
       pendingCriteria.push("การอนุมัติจากหัวหน้างาน (Manager Review) — ยังไม่มีเป้าหมายตำแหน่งถัดไปให้อนุมัติ");
     }
 
+    const careerCoursesStatus = !careerGoal ? "NOT_CONFIGURED" as const : careerGoal.readinessPercent === 100 ? "MET" as const : "IN_PROGRESS" as const;
+    const managerReviewStatus = !careerGoal ? "NOT_CONFIGURED" as const : careerGoal.managerApproved ? "MET" as const : "PENDING" as const;
+    const overallStatus: ReadinessSummary["overallStatus"] = !careerGoal ? "NOT_READY" : careerGoal.readinessPercent < 100 ? "IN_PROGRESS" : careerGoal.managerApproved ? "APPROVED" : "READY_FOR_REVIEW";
+    const criteria: ReadinessSummary["criteria"] = [
+      { key: "PROJECT_EXPERIENCE", status: "NOT_CONFIGURED", owner: "HR", requirement: "เกณฑ์ประสบการณ์โครงการสำหรับตำแหน่งเป้าหมาย", currentValue: "HR ยังไม่ได้กำหนดเกณฑ์", nextAction: "ติดต่อ HR เพื่อกำหนดเกณฑ์ก่อนนำรายการนี้มาตัดสินความพร้อม" },
+      { key: "CAREER_COURSES", status: careerCoursesStatus, owner: careerGoal ? "EMPLOYEE" : "MANAGER", requirement: careerGoal ? `ผ่านรายวิชาที่กำหนดสำหรับ ${careerGoal.targetPosition}` : "กำหนดตำแหน่งเป้าหมายและรายวิชาที่ต้องผ่าน", currentValue: careerGoal ? `${careerGoal.coursesPassedForGoal}/${careerGoal.coursesRequired} รายวิชา` : "ยังไม่มีตำแหน่งเป้าหมาย", nextAction: careerGoal ? (careerGoal.readinessPercent === 100 ? "ส่งให้หัวหน้างานทบทวน" : "เรียนรายวิชาที่ยังไม่ผ่านให้ครบ") : "ให้หัวหน้างานหรือแอดมินที่มีสิทธิ์กำหนดตำแหน่งเป้าหมาย" },
+      { key: "MANAGER_REVIEW", status: managerReviewStatus, owner: "MANAGER", requirement: "หัวหน้างานทบทวนและอนุมัติความพร้อม", currentValue: !careerGoal ? "ยังไม่มีเป้าหมายให้ทบทวน" : careerGoal.managerApproved ? "อนุมัติแล้ว" : "รอการทบทวน", nextAction: !careerGoal ? "กำหนดตำแหน่งเป้าหมายก่อน" : careerGoal.managerApproved ? "ติดตามรอบทบทวนถัดไป" : "ให้หัวหน้างานทบทวนเมื่อเงื่อนไขรายวิชาครบ" },
+    ];
+
     return {
       coursesPassed,
       coursesTotal,
@@ -636,6 +680,8 @@ export class ProfileService {
       complianceRate,
       metCriteria,
       pendingCriteria,
+      overallStatus,
+      criteria,
       careerGoal,
     };
   }
@@ -651,8 +697,8 @@ export class ProfileService {
     userId: string;
     targetPosition: string;
     requiredCourseIds: string[];
-    setByManagerId?: string;
-    setByManagerDisplayName?: string;
+    actorId: string;
+    actorDisplayName?: string;
   }): Promise<CareerGoal> {
     const existing = await this.careerGoalRepo.findOneBy({ userId: dto.userId });
     // Changing the goal/requirements resets approval — a manager's earlier
@@ -664,8 +710,8 @@ export class ProfileService {
         userId: dto.userId,
         targetPosition: dto.targetPosition,
         requiredCourseIds: dto.requiredCourseIds,
-        setByManagerId: dto.setByManagerId,
-        setByManagerDisplayName: dto.setByManagerDisplayName,
+        setByManagerId: dto.actorId,
+        setByManagerDisplayName: dto.actorDisplayName,
         managerApproved: false,
         approvedAt: undefined,
       })

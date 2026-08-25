@@ -15,6 +15,7 @@ import { SkillEvaluationService } from "../skill-evaluation/skill-evaluation.ser
 import { SkillTargetLevelService } from "./skill-target-level.service";
 import { SkillMappingService } from "../skill-mapping/skill-mapping.module";
 import { CourseSkillWeight } from "../skill-mapping/course-skill-weight.entity";
+import { isKpiSemanticSkill } from "../competency/skill-semantics";
 
 export interface RecommendedCourse {
   courseId: string;
@@ -33,6 +34,14 @@ export interface LearningPathStep {
 export interface LearningPath {
   trackName: string;
   steps: LearningPathStep[];
+}
+
+export interface TeamSkillGapSummary {
+  userId: string;
+  verificationStatus: "VERIFIED" | "UNVERIFIED";
+  worstGapScore: number | null;
+  bucket: "สูง" | "ปานกลาง" | "ต่ำ" | null;
+  unavailableReason?: string;
 }
 
 // Real group label for skill/subSkill tags that were authored for a single
@@ -107,7 +116,7 @@ export class SkillGapService {
     const competencyNameById = new Map(competencies.map((c) => [c.competencyId, c.name]));
     return new Map(
       skills
-        .filter((s) => competencyNameById.has(s.competencyId))
+        .filter((s) => competencyNameById.has(s.competencyId) && !isKpiSemanticSkill(s.name))
         .map((s) => [s.name, competencyNameById.get(s.competencyId)!])
     );
   }
@@ -139,6 +148,7 @@ export class SkillGapService {
     const map = new Map<string, CourseMeta[]>();
     for (const c of courses) {
       for (const skill of c.skillTags ?? []) {
+        if (isKpiSemanticSkill(skill)) continue;
         if (!map.has(skill)) map.set(skill, []);
         map.get(skill)!.push(c);
       }
@@ -211,89 +221,36 @@ export class SkillGapService {
   }
 
   /**
-   * Live-computed, not user-entered, every call — Workflow 21's "คำนวณ Skill
-   * ใหม่จากข้อมูลจริง" (never re-uses a stale prior result): deletes and
-   * re-inserts this user's rows every time, same as before.
-   *
-   * proficiencyScore (0-100, higher = better) is a straight average of every
-   * real signal that actually has data for this user+skill:
-   *   - course completion ratio (courses passed / courses tagged with this
-   *     skill among published courses) — always present once the skill has
-   *     at least one tagged course, same base signal as the old formula
-   *   - quiz accuracy from QuizAttempt.skillBreakdown (Workflow 21 "ดึงผลสอบจริง")
-   *   - practical/lab score from PracticalAttempt (Workflow 21 "ดึงผล Lab และ
-   *     Assignment") — only if this skill is tagged on at least one graded
-   *     assessment
-   *   - latest manager evaluation score (Workflow 21 "ดึงผลประเมินจากหัวหน้า")
-   *     — only if a manager has actually evaluated this skill for this user
-   * A source missing entirely (e.g. no practical assessment tags this skill
-   * yet) is left out of the average rather than counted as 0 — an untagged
-   * source isn't evidence of low skill, just evidence nobody's measured it
-   * that way yet.
-   *
-   * gapScore = max(0, targetLevel - proficiencyScore) — Workflow 21's
-   * "เปรียบเทียบกับ Target Level" (see SkillTargetLevelService).
-   *
-   * ⚠️ The weighting (equal-weight average across available sources) and the
-   * default target level are v1 rule-based placeholders — same "must be
-   * confirmed with HR before this goes live" caveat as the original
-   * course-ratio-only formula (see "กฎทางธุรกิจที่ต้องยืนยัน" in CLAUDE.md).
+   * No evidence source currently carries an AG25 certification marker or
+   * approved aggregation-policy reference. Course completion and mapping
+   * weights alone are not proof of current employee skill, so this path
+   * fails closed until that dependency exists.
    */
-  async recomputeForUser(userId: string): Promise<SkillGapEntity[]> {
-    const [bySkill, categoryLookup] = await Promise.all([this.coursesBySkill(), this.categoryLookup()]);
-    if (bySkill.size === 0) {
-      await this.repo.delete({ userId });
-      return [];
-    }
-
-    const [enrollments, quizAttempts, practicalAttempts, managerScores, position, courseWeightsBySkill] = await Promise.all([
-      this.enrollments.findAllForUser(userId),
-      this.quizAttemptRepo.find({ where: { userId } }),
-      this.practicalAttemptRepo.find({ where: { userId } }),
-      this.skillEvaluations.latestBySkill(userId),
-      this.resolvePosition(userId),
-      this.skillMapping.allBySkill(),
-    ]);
-    const passedIds = new Set(enrollments.filter((e) => e.status === "passed").map((e) => e.courseId));
-    const quizRatioBySkill = this.aggregateQuizRatio(quizAttempts);
-    const practicalRatioBySkill = await this.aggregatePracticalRatio(practicalAttempts);
-    const targets = await this.targetLevels.targetsForPosition(position);
-
-    const rows = Array.from(bySkill.entries()).map(([competencyName, courses]) => {
-      const required = courses.length;
-      const passed = courses.filter((c) => passedIds.has(c.courseId)).length;
-      const flatCourseRatio = required === 0 ? 0 : Math.round((passed / required) * 100);
-      const courseRatio = this.weightedCourseRatio(courseWeightsBySkill.get(competencyName) ?? [], passedIds) ?? flatCourseRatio;
-
-      const sources = [courseRatio];
-      const quizRatio = quizRatioBySkill.get(competencyName);
-      if (quizRatio !== undefined) sources.push(quizRatio);
-      const practicalRatio = practicalRatioBySkill.get(competencyName);
-      if (practicalRatio !== undefined) sources.push(practicalRatio);
-      const managerScore = managerScores.get(competencyName);
-      if (managerScore !== undefined) sources.push(managerScore);
-
-      const proficiencyScore = Math.round(sources.reduce((s, v) => s + v, 0) / sources.length);
-      const targetLevel = targets.get(competencyName) ?? this.targetLevels.getDefault();
-      const gapScore = Math.max(0, Math.round(targetLevel - proficiencyScore));
-
-      return this.repo.create({
-        userId,
-        competencyId: this.slugify(competencyName),
-        competencyName,
-        category: this.resolveCategory(competencyName, categoryLookup),
-        proficiencyScore,
-        targetLevel,
-        gapScore,
-      });
-    });
-
-    await this.repo.delete({ userId });
-    return this.repo.save(rows);
+  async recomputeForUser(_userId: string): Promise<SkillGapEntity[]> {
+    return [];
   }
 
   findForUser(userId: string): Promise<SkillGapEntity[]> {
     return this.recomputeForUser(userId);
+  }
+
+  async getIndividualStatus(userId: string): Promise<{
+    status: "NOT_CONFIGURED" | "NOT_ASSESSED" | "NO_GAP" | "HAS_GAP";
+    readinessAverage: number | null;
+    nextAction: string;
+    gaps: SkillGapEntity[];
+  }> {
+    const configuredSkills = (await this.competencySkillRepo.find()).filter((skill) => !isKpiSemanticSkill(skill.name));
+    if (configuredSkills.length === 0) {
+      return { status: "NOT_CONFIGURED", readinessAverage: null, nextAction: "ให้ผู้ดูแลระบบกำหนด Skill Framework และเป้าหมายของตำแหน่งก่อน", gaps: [] };
+    }
+    const gaps = await this.findForUser(userId);
+    if (gaps.length === 0) {
+      return { status: "NOT_ASSESSED", readinessAverage: null, nextAction: "รวบรวมและรับรองหลักฐานทักษะก่อนคำนวณความพร้อม", gaps: [] };
+    }
+    const readinessAverage = Math.round(gaps.reduce((sum, gap) => sum + gap.proficiencyScore, 0) / gaps.length);
+    const hasGap = gaps.some((gap) => gap.gapScore > 0);
+    return { status: hasGap ? "HAS_GAP" : "NO_GAP", readinessAverage, nextAction: hasGap ? "ทบทวนช่องว่างทักษะและแผนพัฒนาร่วมกับหัวหน้างาน" : "ติดตามหลักฐานตามรอบการประเมินถัดไป", gaps };
   }
 
   /**
@@ -322,25 +279,6 @@ export class SkillGapService {
         if (c.prerequisiteCourseId && !passedIds.has(c.prerequisiteCourseId)) continue;
         seen.add(c.courseId);
         result.push({ courseId: c.courseId, competencyName: gap.competencyName, gapScore: gap.gapScore });
-      }
-    }
-
-    // Department-targeted courses (Publish step's "การมองเห็น" restriction,
-    // e.g. a department-wide diagnostic pretest) are a real, distinct
-    // "recommended for you" signal even with no CompetencySkill tag driving
-    // it — a course an admin specifically published for this user's own
-    // department, that they haven't passed yet, genuinely is one. gapScore
-    // 100 here means "not yet completed" (a real binary gap), not a
-    // skill-tag ratio like the loop above.
-    const userDept = await this.departments.getUserDepartment(userId);
-    if (userDept) {
-      const deptCourses = await this.courseMetaRepo.find({ where: { status: "published", visibility: "department" } });
-      for (const c of deptCourses) {
-        if (seen.has(c.courseId) || passedIds.has(c.courseId)) continue;
-        if (!c.visibleDepartments?.includes(userDept.department)) continue;
-        if (c.prerequisiteCourseId && !passedIds.has(c.prerequisiteCourseId)) continue;
-        seen.add(c.courseId);
-        result.push({ courseId: c.courseId, competencyName: "แนะนำสำหรับแผนกของคุณ", gapScore: 100 });
       }
     }
 
@@ -384,21 +322,17 @@ export class SkillGapService {
     }));
   }
 
-  // Manager Portal's "พนักงานในทีม" table — each team member's single
-  // worst gapScore (0-100, real, same recomputeForUser formula as
-  // everywhere else), bucketed into High/Medium/Low for a compact column.
-  // Not a per-skill breakdown (no per-question scoring exists to support
-  // that granularity yet — see the ENG-PRETEST report's own disclosure).
-  async getSkillGapSummaryForTeam(managerId: string): Promise<{ userId: string; worstGapScore: number; bucket: "สูง" | "ปานกลาง" | "ต่ำ" }[]> {
+  // Missing certified evidence is not a zero gap or a low-risk result.
+  // Return an explicit unavailable state without an HR risk inference.
+  async getSkillGapSummaryForTeam(managerId: string): Promise<TeamSkillGapSummary[]> {
     const members = await this.team.listTeam(managerId);
-    return Promise.all(
-      members.map(async (m) => {
-        const gaps = await this.recomputeForUser(m.userId);
-        const worstGapScore = gaps.length ? Math.max(...gaps.map((g) => g.gapScore)) : 0;
-        const bucket = worstGapScore > 60 ? "สูง" : worstGapScore > 30 ? "ปานกลาง" : "ต่ำ";
-        return { userId: m.userId, worstGapScore, bucket };
-      })
-    );
+    return members.map((member) => ({
+      userId: member.userId,
+      verificationStatus: "UNVERIFIED" as const,
+      worstGapScore: null,
+      bucket: null,
+      unavailableReason: "No AG25-certified skill evidence and approved aggregation policy are available.",
+    }));
   }
 
   // Executive Portal — real per-department Competency Framework rollup:

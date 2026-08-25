@@ -3,6 +3,7 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { ManagerSkillEvaluation } from "./manager-skill-evaluation.entity";
 import { TeamService } from "../team/team.service";
+import { assertSkillSemantic, isKpiSemanticSkill } from "../competency/skill-semantics";
 
 @Injectable()
 export class SkillEvaluationService {
@@ -32,11 +33,13 @@ export class SkillEvaluationService {
     score: number;
     comment?: string;
   }): Promise<ManagerSkillEvaluation> {
+    assertSkillSemantic(dto.skillName);
     return this.repo.save(this.repo.create(dto));
   }
 
-  listForUser(userId: string): Promise<ManagerSkillEvaluation[]> {
-    return this.repo.find({ where: { userId }, order: { evaluatedAt: "DESC" } });
+  async listForUser(userId: string): Promise<ManagerSkillEvaluation[]> {
+    const rows = await this.repo.find({ where: { userId }, order: { evaluatedAt: "DESC" } });
+    return rows.filter((row) => !isKpiSemanticSkill(row.skillName));
   }
 
   // ค่าล่าสุดต่อ skill ของ user คนนี้ — ใช้เป็นหนึ่งใน input เข้าสูตรคำนวณ skill gap

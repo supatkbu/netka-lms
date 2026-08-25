@@ -5,6 +5,7 @@ import { Permission } from "../permissions/permission.guard";
 import { SkillWorkspaceService } from "./skill-workspace.service";
 import { SkillEvaluationService } from "../skill-evaluation/skill-evaluation.service";
 import { SKILL_PERM } from "./skill-permissions";
+import { assertSkillSemantic } from "../competency/skill-semantics";
 
 class RecordAssessmentDto {
   @IsString() @IsNotEmpty() skillName: string;
@@ -54,6 +55,7 @@ export class SkillWorkspaceController {
   @Post(":employeeId/assessments")
   @Permission(SKILL_PERM.ASSESS)
   async recordAssessment(@Param("employeeId") employeeId: string, @Body() dto: RecordAssessmentDto, @Req() req: any) {
+    assertSkillSemantic(dto.skillName);
     if (!(await this.service.canManageEvidence(req.user?.sub, req.user?.roles, employeeId))) {
       throw new ForbiddenException("ประเมินทักษะได้เฉพาะหัวหน้าของสมาชิกในทีมคุณ (หรือ admin) เท่านั้น");
     }

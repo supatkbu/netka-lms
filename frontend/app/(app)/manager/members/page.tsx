@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { Eye, RefreshCw, Search } from "lucide-react";
-import { api, ManagerSkillEvaluation, MemberHealth, ResetGate, SkillGap, SkillSummary, TeamDashboardSummary } from "@/lib/api";
+import { api, ManagerSkillEvaluation, MemberHealth, ResetGate, SkillGap, SkillSummary, TeamDashboardSummary, TeamSkillGapSummary } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
 import { ManagerPreviewBanner } from "@/components/ui/ManagerPreviewBanner";
 import { useEffectiveManagerId } from "@/lib/useEffectiveManagerId";
@@ -22,7 +22,7 @@ interface MemberRow {
   userDisplayName?: string;
   position?: string;
   latestCourseCode?: string;
-  gapBucket?: string;
+  gapSummary?: TeamSkillGapSummary;
   mandatoryRate: number;
   avgProgress: number;
   health: MemberHealth;
@@ -33,12 +33,10 @@ export default function TeamMembersPage() {
   const { managerId, isPreviewing, managers: managerOptions, selected: selectedManager, setSelected: setSelectedManager } = useEffectiveManagerId();
 
   const [summary, setSummary] = useState<TeamDashboardSummary | null>(null);
-  const [gapByUser, setGapByUser] = useState<Record<string, string>>({});
+  const [gapByUser, setGapByUser] = useState<Record<string, TeamSkillGapSummary>>({});
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [resettingKey, setResettingKey] = useState<string | null>(null);
-  const [resetError, setResetError] = useState<string | null>(null);
   const [memberSkillSummary, setMemberSkillSummary] = useState<SkillSummary | null>(null);
   const [memberSkillGaps, setMemberSkillGaps] = useState<SkillGap[]>([]);
   const [resetGates, setResetGates] = useState<Record<string, ResetGate>>({});
@@ -55,7 +53,7 @@ export default function TeamMembersPage() {
     Promise.all([api.team.getDashboard(managerId, "all"), api.skillGap.teamSummary(managerId).catch(() => [])])
       .then(([s, gaps]) => {
         setSummary(s);
-        setGapByUser(Object.fromEntries(gaps.map((g) => [g.userId, g.bucket])));
+        setGapByUser(Object.fromEntries(gaps.map((g) => [g.userId, g])));
       })
       .finally(() => setLoading(false));
   };
@@ -77,7 +75,7 @@ export default function TeamMembersPage() {
         userDisplayName: m.userDisplayName,
         position: m.position,
         latestCourseCode: latest?.courseCode,
-        gapBucket: gapByUser[m.userId],
+        gapSummary: gapByUser[m.userId],
         mandatoryRate: mandatory.length ? Math.round((mandatory.filter((r) => r.status === "passed").length / mandatory.length) * 100) : 0,
         avgProgress: mine.length ? Math.round(mine.reduce((s, r) => s + r.progressPercent, 0) / mine.length) : 0,
         health: worstHealth,
@@ -140,10 +138,12 @@ export default function TeamMembersPage() {
     }
   };
 
-  // Reset button color state — see content.controller.ts's
-  // getSelfServiceResetGate: gray/disabled while the employee still has
-  // self-resets left (not the manager's turn yet), red/enabled only once
-  // they've used all of them and a manager reset is genuinely needed.
+  // Read-only escalation signal, not an action a manager can take — see
+  // content.controller.ts's resetChapterProgress: resetting someone ELSE's
+  // progress is admin-only now (a manager reset there 403s). This gate
+  // fetch just drives a badge telling the manager when a team member has
+  // used up their self-resets and needs Admin to step in; see
+  // getSelfServiceResetGate.
   useEffect(() => {
     if (selectedItems.length === 0) return;
     Promise.all(
@@ -152,21 +152,6 @@ export default function TeamMembersPage() {
       )
     ).then((entries) => setResetGates(Object.fromEntries(entries)));
   }, [selectedItems]);
-
-  const handleReset = async (userId: string, courseId: string, courseCode: string, userDisplayName?: string) => {
-    const key = `${userId}::${courseId}`;
-    if (!window.confirm(`รีเซ็ตบทเรียนทั้งหมดของ ${userDisplayName ?? userId} ในรายวิชา ${courseCode}? ผู้เรียนต้องเรียนใหม่ตั้งแต่บทที่ 1`)) return;
-    setResettingKey(key);
-    setResetError(null);
-    try {
-      await api.content.resetChapterProgress(userId, courseId);
-      load();
-    } catch (err: any) {
-      setResetError(err.message);
-    } finally {
-      setResettingKey(null);
-    }
-  };
 
   if (!managerId || loading) return <div className="p-8 text-sm text-muted">กำลังโหลด...</div>;
   if (!summary) return null;
@@ -188,7 +173,6 @@ export default function TeamMembersPage() {
               className="text-[12.5px] outline-none flex-1"
             />
           </div>
-          {resetError && <div className="px-5 py-2 text-[11.5px] text-red">รีเซ็ตไม่สำเร็จ: {resetError}</div>}
           {summary.teamSize === 0 ? (
             <div className="px-5 py-8 text-center text-[13px] text-muted">ยังไม่มีสมาชิกในทีม กรุณาติดต่อ Admin เพื่อกำหนดโครงสร้างทีม</div>
           ) : (
@@ -216,7 +200,13 @@ export default function TeamMembersPage() {
                     <td className="px-5 py-3 font-semibold text-ink">{r.userDisplayName ?? r.userId}</td>
                     <td className="py-3 text-muted">{r.position ?? "-"}</td>
                     <td className="py-3 text-muted">{r.latestCourseCode ?? "-"}</td>
-                    <td className="py-3">{r.gapBucket ? <Pill tone={GAP_TONE[r.gapBucket]}>{r.gapBucket}</Pill> : <span className="text-muted">-</span>}</td>
+                    <td className="py-3">
+                      {r.gapSummary?.verificationStatus === "UNVERIFIED" ? (
+                        <Pill tone="neutral">ยังไม่มีข้อมูลยืนยัน</Pill>
+                      ) : r.gapSummary?.bucket ? (
+                        <Pill tone={GAP_TONE[r.gapSummary.bucket]}>{r.gapSummary.bucket}</Pill>
+                      ) : <span className="text-muted">ไม่พร้อมใช้งาน</span>}
+                    </td>
                     <td className="py-3 text-muted">{r.mandatoryRate}%</td>
                     <td className="py-3">
                       <div className="rounded-full h-1.5 w-20" style={{ background: "#EEF0F3" }}>
@@ -285,6 +275,12 @@ export default function TeamMembersPage() {
                   <div className="text-[10px] text-muted mt-0.5">ผ่าน / ไม่ผ่าน</div>
                 </div>
               </div>
+
+              {gapByUser[selected.userId]?.verificationStatus === "UNVERIFIED" && (
+                <div className="rounded-xl border border-gray-200 bg-[#F5F6F8] p-3 mb-4 text-[11.5px] text-muted" role="status">
+                  ยังไม่มีข้อมูลหลักฐานทักษะที่ผ่านการรับรอง จึงไม่แสดงคะแนน ช่องว่าง หรือระดับความเสี่ยงของพนักงานรายนี้
+                </div>
+              )}
 
               {memberSkillGaps.length > 0 && (() => {
                 // Real grouping key from the backend (SkillGapService.resolveCategory)
@@ -441,29 +437,25 @@ export default function TeamMembersPage() {
                       {item.resetCount > 0 && ` · รีเซ็ต ${item.resetCount} ครั้ง`}
                     </div>
                     {(() => {
-                      // Gray while the employee still has self-resets left
-                      // (not the manager's turn yet) — red once they've used
-                      // all of them and a manager reset is genuinely needed.
-                      // See content.controller.ts's getSelfServiceResetGate.
+                      // Read-only escalation badge — resetting someone
+                      // ELSE's progress is admin-only now (a manager
+                      // clicking a reset button here would always get a 403
+                      // from content.controller.ts's resetChapterProgress;
+                      // Admin has its own page at admin/reset-progress).
+                      // Only surfaces once the employee has used up all
+                      // their self-resets, so the manager knows to point
+                      // them at Admin — nothing to show while self-reset is
+                      // still available, since there's no manager action.
                       const gate = resetGates[`${item.userId}::${item.courseId}`];
-                      const needsManagerReset = gate ? !gate.canSelfReset : false;
+                      const needsAdminReset = gate ? !gate.canSelfReset : false;
+                      if (!needsAdminReset) return null;
                       return (
-                        <button
-                          onClick={() => handleReset(item.userId, item.courseId, item.courseCode, selected.userDisplayName)}
-                          disabled={resettingKey === `${item.userId}::${item.courseId}`}
-                          title={
-                            gate
-                              ? needsManagerReset
-                                ? `พนักงานใช้สิทธิ์รีเซ็ตด้วยตัวเองครบ ${gate.limit} ครั้งแล้ว ถึงตาหัวหน้างานแล้ว`
-                                : `พนักงานยังรีเซ็ตด้วยตัวเองได้อีก ${gate.limit - gate.selfResetsUsed} ครั้ง`
-                              : undefined
-                          }
-                          className={`flex items-center gap-1 text-[11px] font-semibold mt-1.5 disabled:opacity-50 ${
-                            needsManagerReset ? "text-red" : "text-muted"
-                          }`}
+                        <div
+                          title={`พนักงานใช้สิทธิ์รีเซ็ตด้วยตัวเองครบ ${gate!.limit} ครั้งแล้ว ต้องให้ Admin เป็นผู้รีเซ็ตให้`}
+                          className="flex items-center gap-1 text-[11px] font-semibold mt-1.5 text-red"
                         >
-                          <RefreshCw size={11} /> {resettingKey === `${item.userId}::${item.courseId}` ? "กำลังรีเซ็ต..." : "รีเซ็ตบทเรียน"}
-                        </button>
+                          <RefreshCw size={11} /> ถึงตา Admin แล้ว — แจ้ง Admin ให้รีเซ็ตให้
+                        </div>
                       );
                     })()}
                   </div>

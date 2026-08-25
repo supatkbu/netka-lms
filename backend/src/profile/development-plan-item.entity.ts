@@ -18,6 +18,12 @@ export class DevelopmentPlanItem {
   @Column()
   title: string;
 
+  @Column({ type: "text", nullable: true })
+  description?: string;
+
+  @Column({ nullable: true })
+  responsibleDisplayName?: string;
+
   // Nullable so existing rows (created before this field existed) don't
   // need a backfill — the create-goal wizard always sends one going
   // forward, but older items just render without a type badge.

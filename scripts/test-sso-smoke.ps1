@@ -54,9 +54,14 @@ $callback = Invoke-WebRequest $action `
     -UseBasicParsing `
     -TimeoutSec 30
 
+$callbackPath = $callback.BaseResponse.ResponseUri.AbsolutePath
+if ($callbackPath -ne "/dashboard") {
+    throw "Keycloak authentication did not complete; verify that the configured smoke-test identity exists and is enabled"
+}
+
 $session = Invoke-RestMethod "$BaseUrl/api/auth/session" -WebSession $webSession -TimeoutSec 15
 if (-not $session.userId -or -not $session.accessToken) {
-    throw "NextAuth session or access token was not created"
+    throw "NextAuth session or access token was not created after a successful Keycloak callback"
 }
 
 $dashboard = Invoke-WebRequest "$BaseUrl/dashboard" -WebSession $webSession -UseBasicParsing -TimeoutSec 15

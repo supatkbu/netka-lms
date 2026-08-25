@@ -38,25 +38,40 @@ container crash loop ตาม `TROUBLESHOOTING.md` ที่สั่ง `docke
 
 **ปัญหา:** พึ่ง Docker named volume อย่างเดียว ไม่มี backup แยกออกจากเครื่อง host เลย
 
-**สถานะ:** สคริปต์ทำแล้วและใช้งานได้จริง (`scripts/backup-daily.ps1` — ไม่ hardcode password
-อ่านจาก `.secrets/moodle-db.env` ที่ runtime แทน) **แต่ตัว scheduler ที่จะรันมันทุกคืนไม่เคยถูกสร้างจริง**
-— ตรวจพบวันที่ 2026-08-14: comment ใน `backup-daily.ps1` อ้างถึง `scripts/register-backup-task.ps1`
-ว่าเป็นตัวลงทะเบียน Task Scheduler แต่ไฟล์นั้นไม่เคยมีอยู่จริง และไม่มี scheduled task ชื่อเกี่ยวกับ
-backup/Netka/LMS อยู่ใน Task Scheduler ของเครื่องเลย (เช็คด้วย `Get-ScheduledTask`) ผลคือ backup
-ที่เห็นใน log ก่อนหน้านี้ (2026-07-27, 2026-08-05) เป็นการรันมือ ไม่ใช่ auto — พอไม่มีใครรันมือต่อ
-backup log ค้างไม่ขยับตั้งแต่ 2026-08-05 (9 วัน ณ วันที่ตรวจ) เขียน `scripts/register-backup-task.ps1`
-แก้ไว้แล้ว (สร้าง Scheduled Task `NetkaAcademy-DailyBackup` รันทุกคืน 00:05 ด้วย LogonType S4U
-ไม่ต้องเก็บ password) แต่ยังไม่ได้รันลงทะเบียนจริง — ต้องรอ confirm จากมนุษย์ก่อนสร้าง unattended
-scheduled task ยาว (ดู TROUBLESHOOTING.md สำหรับรายละเอียด)
+**สถานะ (อัปเดต 2026-08-17):**
+- สคริปต์ dump ใช้งานได้จริง (`scripts/backup-daily.ps1` — ไม่ hardcode password อ่านจาก
+  `.secrets/moodle-db.env` ที่ runtime แทน) **และแก้ bug encoding ที่เพิ่งเจอวันนี้แล้ว**: ทุก `.sql`
+  dump ที่เคยสร้างมาก่อนหน้านี้ (2026-08-05, 2026-08-14) เป็น UTF-16LE เพราะ PowerShell's `>` redirection
+  แปลง encoding เงียบๆ — ไฟล์มีอยู่จริง ไม่ใช่ 0 byte แต่ restore ไม่ได้เลย เจอจากการทำ restore test จริง
+  ครั้งแรก (ดู `docs/restore-runbook.md`) แก้แล้วด้วย `Start-Process -RedirectStandardOutput` แทน
+- **Off-host mirror ทำเสร็จแล้ว**: `scripts/backup-mirror-offhost.ps1` คัดลอก (ไม่ย้าย) backup รายวันไปที่
+  `Z:\LMS-System-Backups\<date>\` (network share `\\10.1.1.71\File Share\Netka2`, มี README.txt อธิบายไว้)
+  retention 60 วันที่ Z: (มากกว่า local 14 วัน) verified แล้วว่าไฟล์ที่ก็อปไปตรงกับต้นฉบับ (SHA256 match)
+- **Restore test ทำสำเร็จครั้งแรกแล้ว 2026-08-17**: restore `reporting.sql` เข้า throwaway container
+  แยกจาก production, row count + spot-check ตรงกับข้อมูลจริงทุกตัว, teardown เรียบร้อย — ราย ละเอียดเต็ม
+  ที่ `docs/restore-runbook.md`
+- **ยังค้าง — scheduled task ยังไม่ได้ลงทะเบียนจริง**: `scripts/register-backup-task.ps1` มีอยู่แล้ว (แก้ไว้
+  ให้ผูก mirror script เป็น action ที่สองด้วย) แต่รันแล้วติด `Access is denied` — บัญชี Windows ปัจจุบันไม่ใช่
+  local Administrator และการสร้าง scheduled task แบบ S4U (ไม่เก็บ password, รันได้แม้ไม่ login) ต้องมีสิทธิ์
+  admin เสมอไม่ว่าผ่าน API ไหน (ทดสอบแล้วทั้ง `Register-ScheduledTask`, `Set-ScheduledTask`, COM API ตรง)
+  **ต้องให้มนุษย์ที่มีสิทธิ์ Administrator รัน `register-backup-task.ps1` เอง** ดู TROUBLESHOOTING.md
+  สำหรับรายละเอียด ระหว่างนี้ backup รายวัน (local + Z: mirror) ยังต้องรันมือ
 
-**ขั้นตอนแก้ (เดิม, เก็บไว้อ้างอิง):**
-1. เขียนสคริปต์ dump ทั้ง 4 ฐานข้อมูล + MinIO buckets (ดูของจริงที่ `scripts/backup-daily.ps1`)
-2. ตั้ง Windows Task Scheduler (หรือ cron ถ้าย้ายไป Linux host) ให้รันทุกคืน
-3. **สำคัญที่สุด:** ให้ backup ไปอยู่ **นอกเครื่อง host เดิม** ด้วย (เช่น `Z:\Backup Staff` ที่มีอยู่แล้ว หรือ cloud storage)
-   — backup ที่อยู่ดิสก์เดียวกับต้นฉบับไม่ใช่ backup ที่แท้จริง
-4. ทดสอบ restore จริงอย่างน้อย 1 ครั้ง (backup ที่ไม่เคยทดสอบ restore = backup ที่ไม่รู้ว่าใช้ได้จริงหรือเปล่า)
+**ขั้นตอนแก้ (เดิม, เก็บไว้อ้างอิง — ข้อ 3 ทำเสร็จแล้วจริงตามนี้ ยกเว้นปลายทางที่เปลี่ยนจากที่ระบุไว้เดิม):**
+1. เขียนสคริปต์ dump ทั้ง 4 ฐานข้อมูล + MinIO buckets (ดูของจริงที่ `scripts/backup-daily.ps1`) — เสร็จแล้ว
+2. ตั้ง Windows Task Scheduler (หรือ cron ถ้าย้ายไป Linux host) ให้รันทุกคืน — สคริปต์พร้อมแล้ว
+   (`scripts/register-backup-task.ps1`) แต่**ยังไม่ได้ลงทะเบียนจริง** เพราะติดปัญหาสิทธิ์ admin (ดูด้านบน)
+3. **สำคัญที่สุด:** ให้ backup ไปอยู่ **นอกเครื่อง host เดิม** ด้วย — เสร็จแล้ว แต่ใช้ `Z:\LMS-System-Backups\`
+   (โฟลเดอร์ใหม่ที่สร้างเฉพาะสำหรับนี้) **ไม่ใช่** `Z:\Backup Staff` ตามที่เขียนไว้เดิม — `Backup Staff` เป็น
+   พื้นที่เก็บไฟล์ส่วนตัวของพนักงานแต่ละคน เอา system backup ไปปนจะรกและสับสน จึงแยกโฟลเดอร์ใหม่ที่ชื่อชัดเจน
+   พร้อม README.txt อธิบายไว้ในนั้นแทน
+4. ทดสอบ restore จริงอย่างน้อย 1 ครั้ง — **เสร็จแล้ว 2026-08-17**, restore `reporting.sql` เข้า throwaway
+   container, row count + spot-check ตรงกับข้อมูลจริง, teardown เรียบร้อย (`docs/restore-runbook.md`)
+   — ระหว่างทำ เจอ bug encoding จริง (ดูด้านบน) และแก้แล้ว
 
-**เกณฑ์ผ่าน:** มีไฟล์ backup ของเมื่อวานอยู่ในที่ปลอดภัยนอกเครื่อง host จริง + เคย restore ทดสอบสำเร็จ 1 รอบแล้ว
+**เกณฑ์ผ่าน:** มีไฟล์ backup ของเมื่อวานอยู่ในที่ปลอดภัยนอกเครื่อง host จริง (✅ `Z:\LMS-System-Backups\`)
++ เคย restore ทดสอบสำเร็จ 1 รอบแล้ว (✅ 2026-08-17) — **ยังขาด**: scheduled task ที่รันอัตโนมัติทุกคืนจริง
+(ยังต้องรันมือจนกว่า admin จะลงทะเบียน task ให้)
 
 ---
 
@@ -177,7 +192,7 @@ security update ต่อจากนี้
 | ลำดับ | ข้อ | ความรุนแรง | Effort | ทำก่อน/หลังอะไร |
 |---|---|---|---|---|
 | 1 | Keycloak IaC | 🔴 | กลาง | ทำได้ทันที ไม่ต้องรออะไร |
-| 2 | Backup อัตโนมัติ | 🔴 | กลาง | ทำได้ทันที ไม่ต้องรออะไร |
+| 2 | Backup อัตโนมัติ | 🔴 | กลาง | **เกือบเสร็จ 2026-08-17** — dump/mirror ไป Z:/restore test ผ่านหมดแล้ว เหลือแค่รอ admin ลงทะเบียน scheduled task (ติด permission, รันมือไปก่อน) |
 | 3 | Moodle enrol silent fail | 🔴 | ต่ำ-กลาง | ทำได้ทันที |
 | 4 | Automated test (จุดเสี่ยงสูงก่อน) | 🔴 | สูง (ต่อเนื่อง) | **เริ่มแล้ว 2026-08-14** — ดูสถานะในข้อ 4 (backend 33 tests, frontend 9 tests) — งาน CI ยังรอ git repo |
 | 5 | Error monitoring | 🟡 | ต่ำ | **ทำครึ่งหนึ่งแล้ว 2026-08-14** — structured log + correlation id เสร็จ, Sentry จริงยังรอ DSN จากเจ้าของระบบ |

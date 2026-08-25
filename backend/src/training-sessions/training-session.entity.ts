@@ -41,6 +41,14 @@ export class TrainingSession {
   @Column({ type: "int" })
   capacity: number;
 
+  // Free-text instructor name (same §3 "no separate entity, just free text"
+  // philosophy as `location` above — no Instructor/Trainer entity/FK).
+  // Nullable/optional: rounds created before this field existed have no
+  // value here, and an admin editing an older round shouldn't be forced to
+  // backfill it just to change something unrelated.
+  @Column({ type: "varchar", nullable: true })
+  instructor?: string;
+
   // "cancelled" = the whole round was called off by an admin (see
   // TrainingSessionsService.update's status:"cancelled" branch, which also
   // cancels every active booking and notifies everyone affected) — distinct

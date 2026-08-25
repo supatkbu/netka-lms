@@ -1,5 +1,8 @@
 import { Column, CreateDateColumn, Entity, PrimaryColumn, UpdateDateColumn } from "typeorm";
 
+// Current behavior: new rows fail closed as drafts. The production migration
+// changes only the database default and preserves every existing row.
+// Historical context from when this status column was first introduced:
 // Authoring workflow status (Section 1/8 of the admin course-authoring
 // plan). Defaults to "published" — every course created before this field
 // existed (and every course created the current single-shot way, where
@@ -55,7 +58,7 @@ export class CourseMeta {
   // invisible to learners until an admin flips it, same as any real LMS
   // authoring pipeline. CoursesService.listAll() (admin-only) returns every
   // status for the dashboard/course list.
-  @Column({ type: "enum", enum: ["draft", "review", "ready", "published", "needs_revision"], default: "published" })
+  @Column({ type: "enum", enum: ["draft", "review", "ready", "published", "needs_revision"], default: "draft" })
   status: CourseStatus;
 
   @Column({ type: "enum", enum: ["Product", "Technical", "Sales", "Support", "Management"], nullable: true })

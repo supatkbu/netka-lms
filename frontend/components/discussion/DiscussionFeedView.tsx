@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
-import { AlertTriangle, Eye, MessageSquare, Pin, Plus, Rss, ShieldCheck, User } from "lucide-react";
-import { api, DiscussionCategorySummary, DiscussionTopic, DiscussionTopicStatus, DiscussionUrgency } from "@/lib/api";
+import { AlertTriangle, ExternalLink, Eye, MessageSquare, Pin, Plus, Rss, Search, ShieldCheck, User } from "lucide-react";
+import { api, DiscussionCategorySummary, DiscussionTopic, DiscussionTopicStatus } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
+import { DiscussionSortOption, matchesDiscussionSearch, sortDiscussionTopics } from "@/lib/discussion-feed-model";
 
 const STATUS_META: Record<DiscussionTopicStatus, { label: string; tone: "neutral" | "teal" | "amber" | "red" }> = {
   draft: { label: "ฉบับร่าง", tone: "neutral" },
@@ -38,36 +39,14 @@ function isOverSla(topic: DiscussionTopic, categoryKey?: string): boolean {
 
 type QuickFilter = "all" | "mine" | "following" | "kb";
 
-type SortOption = "newest" | "most_replies" | "unanswered" | "urgent_first";
+type SortOption = DiscussionSortOption;
 
 const SORT_LABELS: Record<SortOption, string> = {
   newest: "ใหม่ล่าสุด",
   most_replies: "ตอบมากสุด",
   unanswered: "ยังไม่มีคำตอบ",
-  urgent_first: "เร่งด่วนก่อน",
+  urgent_first: "ความสำคัญสูงก่อน",
 };
-
-const URGENCY_RANK: Record<DiscussionUrgency, number> = { high: 0, normal: 1, low: 2 };
-
-function sortTopics(list: DiscussionTopic[], sortBy: SortOption): DiscussionTopic[] {
-  const byNewest = (a: DiscussionTopic, b: DiscussionTopic) =>
-    new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-  const sorted = [...list];
-  switch (sortBy) {
-    case "most_replies":
-      return sorted.sort((a, b) => b.replyCount - a.replyCount || byNewest(a, b));
-    case "unanswered":
-      return sorted.sort((a, b) => {
-        const rank = (t: DiscussionTopic) => (t.status === "unanswered" ? 0 : 1);
-        return rank(a) - rank(b) || byNewest(a, b);
-      });
-    case "urgent_first":
-      return sorted.sort((a, b) => URGENCY_RANK[a.urgency] - URGENCY_RANK[b.urgency] || byNewest(a, b));
-    case "newest":
-    default:
-      return sorted.sort(byNewest);
-  }
-}
 
 function SortSelect({ value, onChange }: { value: SortOption; onChange: (v: SortOption) => void }) {
   return (
@@ -92,6 +71,9 @@ function SortSelect({ value, onChange }: { value: SortOption; onChange: (v: Sort
 export function DiscussionFeedView({ basePath }: { basePath: string }) {
   const { data: session } = useSession();
   const userId = session?.userId;
+  const isAdmin = !!session?.roles?.includes("admin");
+  const configuredSupportUrl = process.env.NEXT_PUBLIC_SUPPORT_URL?.trim();
+  const supportUrl = configuredSupportUrl && /^https:\/\//i.test(configuredSupportUrl) ? configuredSupportUrl : null;
 
   const [categories, setCategories] = useState<DiscussionCategorySummary[]>([]);
   const [topics, setTopics] = useState<DiscussionTopic[]>([]);
@@ -101,6 +83,7 @@ export function DiscussionFeedView({ basePath }: { basePath: string }) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [titleSearch, setTitleSearch] = useState("");
+  const deferredSearch = useDeferredValue(titleSearch);
   const [sortBy, setSortBy] = useState<SortOption>("newest");
 
   // Read the header search's ?q= without useSearchParams — that hook forces
@@ -117,7 +100,7 @@ export function DiscussionFeedView({ basePath }: { basePath: string }) {
     setLoadError(null);
     Promise.all([
       api.discussion.categories.list(),
-      api.discussion.topics.list({ categoryId: activeCategoryId ?? undefined, mine: quickFilter === "mine" }),
+      api.discussion.topics.list({ categoryId: activeCategoryId ?? undefined, mine: quickFilter === "mine", q: deferredSearch || undefined }),
       api.discussion.follow.followedTopics().catch(() => []),
     ])
       .then(([cats, ts, follows]) => {
@@ -128,7 +111,7 @@ export function DiscussionFeedView({ basePath }: { basePath: string }) {
       .catch((err) => setLoadError(err.message))
       .finally(() => setLoading(false));
   };
-  useEffect(load, [userId, activeCategoryId, quickFilter]);
+  useEffect(load, [userId, activeCategoryId, quickFilter, deferredSearch]);
 
   const categoryKeyById = useMemo(() => Object.fromEntries(categories.map((c) => [c.categoryId, c.key])), [categories]);
   const categoryNameById = useMemo(() => Object.fromEntries(categories.map((c) => [c.categoryId, c.name])), [categories]);
@@ -141,12 +124,13 @@ export function DiscussionFeedView({ basePath }: { basePath: string }) {
     // detail page), collected here so solved threads are easy to find again
     // instead of scrolling back through the whole feed.
     else base = quickFilter === "kb" ? topics.filter((t) => t.promotedToKnowledgeBase) : topics;
-    if (titleSearch.trim()) {
-      const q = titleSearch.trim().toLowerCase();
-      base = base.filter((t) => t.title.toLowerCase().includes(q));
+    if (deferredSearch.trim()) {
+      const q = deferredSearch.trim().toLocaleLowerCase("th-TH");
+      base = base.filter((topic) => matchesDiscussionSearch(topic, q));
     }
-    return sortTopics(base, sortBy);
-  }, [topics, quickFilter, followedTopicIds, titleSearch, sortBy]);
+    return sortDiscussionTopics(base, sortBy);
+  }, [topics, quickFilter, followedTopicIds, deferredSearch, sortBy]);
+  const isSearching = titleSearch !== deferredSearch;
 
   if (!userId || loading) return <div className="p-8 text-sm text-muted">กำลังโหลด...</div>;
   if (loadError) return <div className="p-8 text-sm text-red">โหลดข้อมูลไม่สำเร็จ: {loadError}</div>;
@@ -159,6 +143,15 @@ export function DiscussionFeedView({ basePath }: { basePath: string }) {
           <p className="text-[13px] text-muted mt-1">
             ถาม-ตอบและแบ่งปันความรู้จากงานจริง — ไม่ใช่ช่องทางแจ้งปัญหาเร่งด่วนหรือระบบล่ม (แจ้งผ่านช่องทาง Support จริงแทน)
           </p>
+          <div className="mt-2 flex items-center gap-3">
+            {supportUrl ? (
+              <a href={supportUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-red/30 px-3 py-1.5 text-[12px] font-semibold text-red" aria-label="แจ้งปัญหาเร่งด่วนผ่านช่องทาง Support">
+                <AlertTriangle size={13} aria-hidden="true" /> แจ้งปัญหาเร่งด่วน <ExternalLink size={12} aria-hidden="true" />
+              </a>
+            ) : isAdmin ? (
+              <span role="status" className="text-[11.5px] text-amber-700">ยังไม่ได้ตั้งค่า NEXT_PUBLIC_SUPPORT_URL จึงซ่อนปุ่มแจ้งปัญหาเร่งด่วน</span>
+            ) : null}
+          </div>
         </div>
         <Link
           href={`${basePath}/new`}
@@ -214,15 +207,20 @@ export function DiscussionFeedView({ basePath }: { basePath: string }) {
         )}
         <div className="flex items-center gap-2 ml-auto">
           <div className="flex items-center gap-1.5 rounded-lg border border-gray-200 px-2.5 py-1.5" style={{ width: 220 }}>
+            <Search size={13} className="text-muted" aria-hidden="true" />
             <input
               value={titleSearch}
               onChange={(e) => setTitleSearch(e.target.value)}
-              placeholder="ค้นหาหัวข้อกระทู้..."
+              placeholder="ค้นหากระทู้"
+              aria-label="ค้นหากระทู้จากชื่อ เนื้อหา แท็ก ผลิตภัณฑ์ หรือผู้เขียน"
               className="text-[12px] outline-none flex-1 min-w-0"
             />
           </div>
           <SortSelect value={sortBy} onChange={setSortBy} />
         </div>
+      </div>
+      <div className="mb-2 text-[11.5px] text-muted" role="status" aria-live="polite">
+        {isSearching ? "กำลังค้นหา..." : `พบ ${visibleTopics.length} กระทู้`}
       </div>
 
       <div className="rounded-2xl border border-gray-200 bg-white overflow-hidden">
@@ -239,6 +237,12 @@ export function DiscussionFeedView({ basePath }: { basePath: string }) {
         ) : (
           visibleTopics.map((t, i) => {
             const overSla = isOverSla(t, categoryKeyById[t.categoryId]);
+            const statusIntegrityValid =
+              (t.status !== "resolved" || !!(t.acceptedReplyId && t.acceptedBy && t.acceptedAt)) &&
+              (t.status !== "closed" || !!(t.closedBy && t.closedAt && t.closeReason?.trim()));
+            const statusMeta = !statusIntegrityValid
+              ? { label: "ข้อมูลสถานะไม่สมบูรณ์", tone: "red" as const }
+              : STATUS_META[t.status];
             return (
               <Link
                 key={t.topicId}
@@ -248,7 +252,7 @@ export function DiscussionFeedView({ basePath }: { basePath: string }) {
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-1 flex-wrap">
                     {t.isPinned && <Pin size={12} className="text-amber shrink-0" />}
-                    {t.urgency === "high" && <Pill tone="red">เร่งด่วน</Pill>}
+                    {t.urgency === "high" && <Pill tone="red">ความสำคัญสูง</Pill>}
                     {categoryNameById[t.categoryId] && <Pill tone="sky">{categoryNameById[t.categoryId]}</Pill>}
                     <span className="text-[13.5px] font-semibold text-ink truncate">{t.title}</span>
                     {followedTopicIds.has(t.topicId) && <Rss size={11} className="text-teal shrink-0" />}
@@ -268,18 +272,19 @@ export function DiscussionFeedView({ basePath }: { basePath: string }) {
                       <AlertTriangle size={12} /> เกิน SLA
                     </span>
                   )}
-                  <span className="flex items-center gap-1 text-[11.5px] text-muted">
-                    <MessageSquare size={12} /> {t.replyCount}
+                  <span className="flex items-center gap-1 text-[11.5px] text-muted" aria-label={`${t.replyCount} คำตอบ`}>
+                    <MessageSquare size={12} aria-hidden="true" /> {t.replyCount} คำตอบ
                   </span>
-                  <span className="flex items-center gap-1 text-[11.5px] text-muted">
-                    <Eye size={12} /> {t.viewCount}
+                  <span aria-hidden="true" className="text-muted">·</span>
+                  <span className="flex items-center gap-1 text-[11.5px] text-muted" aria-label={`${t.viewCount} ครั้งที่ดู`}>
+                    <Eye size={12} aria-hidden="true" /> {t.viewCount} ครั้งที่ดู
                   </span>
                   {t.promotedToKnowledgeBase && (
                     <span title="อยู่ใน Knowledge Base">
                       <ShieldCheck size={14} className="text-teal" />
                     </span>
                   )}
-                  <Pill tone={STATUS_META[t.status].tone}>{STATUS_META[t.status].label}</Pill>
+                  <Pill tone={statusMeta.tone}>{statusMeta.label}</Pill>
                 </div>
               </Link>
             );

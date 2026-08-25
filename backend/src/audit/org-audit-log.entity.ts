@@ -17,8 +17,8 @@ export class OrgAuditLog {
   @Column({ nullable: true })
   targetUserDisplayName?: string;
 
-  @Column({ type: "enum", enum: ["department", "position", "managerId", "mentorId", "role"] })
-  field: "department" | "position" | "managerId" | "mentorId" | "role";
+  @Column({ type: "enum", enum: ["department", "position", "managerId", "mentorId", "role", "accountStatus"] })
+  field: "department" | "position" | "managerId" | "mentorId" | "role" | "accountStatus";
 
   @Column({ nullable: true })
   oldValue?: string;

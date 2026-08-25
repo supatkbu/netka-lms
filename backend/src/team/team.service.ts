@@ -264,13 +264,13 @@ export class TeamService {
   // moderation, useEffectiveUserId) only ever showed people who ALREADY had
   // a TeamMembership row — a real chicken-and-egg bug for the one panel
   // whose whole job is assigning someone's FIRST manager, and meant any
-  // newly created account was invisible everywhere admin-facing until
+  // newly created employee account was invisible everywhere admin-facing until
   // something else gave it a manager first. Now sourced from every real
-  // Keycloak user, enriched with whichever position is on file (same
+  // Keycloak user holding the real employee realm role, enriched with whichever position is on file (same
   // UserDepartment-wins-over-TeamMembership priority as withDeptPosition).
   async listEmployees(): Promise<{ userId: string; userDisplayName?: string; position?: string }[]> {
     const [users, memberships, depts] = await Promise.all([
-      this.keycloakAdmin.listAllUsers(),
+      this.keycloakAdmin.listUsersWithRole("employee"),
       this.membershipRepo.find(),
       this.departments.listAllUserDepartments(),
     ]);

@@ -54,6 +54,14 @@
 #      compose up`/a restart could hit the frontend before the backend was
 #      actually listening, producing a real "Unable to connect to API
 #      (ConnectionRefused)" error.
+#  12. Host-specific values that used to be bare literals in this file
+#      (Keycloak's public hostname, MinIO's browser-facing address/port) are
+#      now ${VAR:-default} — Docker Compose auto-reads a root-level `.env`
+#      file (see .env.example) for these; the defaults match this exact
+#      single-machine deployment, so nothing changes unless a real `.env`
+#      exists. Different from .secrets/*.env, which populate each
+#      CONTAINER's runtime environment via env_file, not this file's own
+#      text — the two mechanisms are complementary, not interchangeable.
 # ============================================================================
 
 networks:
@@ -120,6 +128,7 @@ services:
   # keycloak (verifying login tokens)
   backend:
     container_name: netka-backend
+    image: netka-lms-backend:local
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -130,8 +139,40 @@ services:
       - ./.secrets/backend.env
       - ./.secrets/vector-db.env
     environment:
+      # Production must never depend on TypeORM synchronize. The one-shot
+      # pdpa-migrate service below applies the versioned schema first.
+      NODE_ENV: production
+      # Explicitly overrides any stale value in .secrets/backend.env. The
+      # application also rejects true in production as a second safety layer.
+      TYPEORM_SYNCHRONIZE: "false"
+      # Required Compose substitution (root .env or shell), not env_file.
+      # Must exactly match the access-token `aud` value emitted by the reviewed
+      # Keycloak audience mapper; there is intentionally no guessed default.
+      KEYCLOAK_ISSUER: "${KEYCLOAK_PUBLIC_URL:-http://localhost:8081}/realms/${KEYCLOAK_REALM:-netka-academy}"
+      KEYCLOAK_INTERNAL_URL: "http://keycloak:8080"
+      KEYCLOAK_AUDIENCE: "${KEYCLOAK_AUDIENCE:?Set KEYCLOAK_AUDIENCE to the exact reviewed Keycloak access-token audience}"
+      # Deliberately not derived from browser-facing KEYCLOAK_ISSUER:
+      # localhost:8081 is correct for the token's exact issuer claim but is
+      # unreachable from this container. Require the backend-reachable JWKS
+      # endpoint explicitly (normally keycloak:8080 on this Compose network).
+      KEYCLOAK_JWKS_URI: "${KEYCLOAK_JWKS_URI:?Set KEYCLOAK_JWKS_URI to a backend-reachable Keycloak certs endpoint}"
+      PUBLIC_HTTPS: ${PUBLIC_HTTPS:-false}
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-}
       VECTOR_DB_HOST: vector-db
       VECTOR_DB_PORT: "5432"
+      # Browser-facing MinIO address for presigned content-file download
+      # URLs (see MinioStorageClient.getPresignedUrl) — deliberately
+      # DIFFERENT from MINIO_ENDPOINT/MINIO_PORT in .secrets/backend.env
+      # (the Docker-network-internal "minio:9000" this same backend uses for
+      # every other MinIO operation): a presigned URL is signed against
+      # whichever host:port it embeds, and the browser can't resolve the
+      # internal Docker hostname at all. Must match the `minio` service's
+      # own port mapping above (${MINIO_PUBLIC_PORT}). Defaults match this
+      # single-machine deployment's actual localhost setup — override via a
+      # root-level `.env` file for staging/production (see .env.example).
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-localhost}
+      MINIO_PUBLIC_PORT: ${MINIO_PUBLIC_PORT:-9000}
+      MINIO_PUBLIC_USE_SSL: ${MINIO_PUBLIC_USE_SSL:-false}
     healthcheck:
       # Without this, `frontend` (see its depends_on below) only waited for
       # this container's PROCESS to start, not for Nest to actually finish
@@ -145,6 +186,8 @@ services:
       retries: 10
       start_period: 15s
     depends_on:
+      pdpa-migrate:
+        condition: service_completed_successfully
       reporting-db:
         condition: service_healthy
       vector-db:
@@ -177,7 +220,26 @@ services:
         # this needs to be re-opened again later, see
         # docker-compose.yml.bak-20260814-before-zerotier-revert for the
         # exact prior values (172.24.109.228).
-        NEXT_PUBLIC_KEYCLOAK_ISSUER: http://localhost:8081/realms/netka-academy
+        #
+        # 2026-08 (architecture review): was a bare literal here — switching
+        # dev/staging/production meant hand-editing this file directly.
+        # Parameterized against ${KEYCLOAK_PUBLIC_URL}/${KEYCLOAK_REALM} (see
+        # the `keycloak` service's KC_HOSTNAME below, which MUST stay equal
+        # to this value — a single Keycloak instance only has one canonical
+        # browser-facing hostname) — read from a root-level `.env` file (see
+        # .env.example; NOT .secrets/*.env, which populate container runtime
+        # env instead of substituting into this compose file's own text).
+        # Defaults below are unchanged from today's actual localhost value,
+        # so nothing changes for this deployment unless a real `.env` is
+        # created.
+        NEXT_PUBLIC_KEYCLOAK_ISSUER: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8081}/realms/${KEYCLOAK_REALM:-netka-academy}
+        NEXT_PUBLIC_SUPPORT_URL: ${NEXT_PUBLIC_SUPPORT_URL:-}
+        MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-localhost}
+        MINIO_PUBLIC_PORT: ${MINIO_PUBLIC_PORT:-9000}
+        MINIO_PUBLIC_USE_SSL: ${MINIO_PUBLIC_USE_SSL:-false}
+        MEDIA_ORIGINS: ${MEDIA_ORIGINS:-}
+        ENABLE_HSTS: ${ENABLE_HSTS:-false}
+        PUBLIC_HTTPS: ${PUBLIC_HTTPS:-false}
     restart: unless-stopped
     networks:
       - netka-network
@@ -185,8 +247,37 @@ services:
       - "127.0.0.1:3000:3000"
     env_file:
       - ./.secrets/frontend.env
+    environment:
+      KEYCLOAK_AUDIENCE: "${KEYCLOAK_AUDIENCE:?Set KEYCLOAK_AUDIENCE to the exact reviewed Keycloak access-token audience}"
+      # Passed at both image build and container runtime because Next.js may
+      # materialize headers during `next build`; MUST match the backend's
+      # own MINIO_PUBLIC_ENDPOINT/PORT/USE_SSL above (same names, same
+      # defaults, same root-level `.env` override point), since that's the
+      # exact origin the backend hands the browser in every presigned video
+      # URL (see MinioStorageClient's publicClient / getPresignedDownloadUrl).
+      # Bug found via real browser reproduction (2026-08-18): the video
+      # <video src="..."> the Lesson Player sets now points straight at
+      # MinIO's own origin (not proxied through this frontend), but this CSP
+      # never allowed that origin in media-src — Chrome silently blocked the
+      # load (a CSP violation, invisible to curl/DB/API-level checks), which
+      # looked exactly like "video renders with controls but stays a black
+      # box, duration 0:00". See the CSP comment in next.config.js for the
+      # full story.
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-localhost}
+      MINIO_PUBLIC_PORT: ${MINIO_PUBLIC_PORT:-9000}
+      MINIO_PUBLIC_USE_SSL: ${MINIO_PUBLIC_USE_SSL:-false}
+      # Both flags must be true before HSTS is emitted. PUBLIC_HTTPS describes
+      # the browser-facing reverse-proxy endpoint, not this container's
+      # internal HTTP healthcheck connection.
+      MEDIA_ORIGINS: ${MEDIA_ORIGINS:-}
+      ENABLE_HSTS: ${ENABLE_HSTS:-false}
+      PUBLIC_HTTPS: ${PUBLIC_HTTPS:-false}
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/login"]
+      # Exercise the real authentication bootstrap instead of only the static
+      # login shell. This pre-warms NextAuth's CSRF route before Docker marks
+      # the frontend healthy, avoiding a ~2.2s cold request for the first user.
+      # Discard the JSON body so the CSRF token never appears in health logs.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/auth/csrf"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -213,6 +304,58 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  # Read-only reporting-schema gate. It must complete before any service in
+  # this Compose model is allowed to mutate the reporting database. Today it
+  # intentionally fails BASELINE_REQUIRED because a complete reviewed TypeORM
+  # baseline does not yet exist; targeted PDPA SQL is not a baseline.
+  schema-baseline-preflight:
+    container_name: netka-schema-baseline-preflight
+    image: netka-lms-backend:local
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: "no"
+    networks:
+      - netka-network
+    env_file:
+      - ./.secrets/backend.env
+    environment:
+      NODE_ENV: production
+      TYPEORM_SYNCHRONIZE: "false"
+      KEYCLOAK_AUDIENCE: "${KEYCLOAK_AUDIENCE:?Set KEYCLOAK_AUDIENCE to the exact reviewed Keycloak access-token audience}"
+      PG_HOST: reporting-db
+      PG_PORT: "5432"
+    command: ["npm", "run", "migration:preflight:prod"]
+    depends_on:
+      reporting-db:
+        condition: service_healthy
+
+  # One-shot, idempotent targeted migration. It cannot run until the read-only
+  # full-schema baseline gate succeeds; no synchronize fallback is available.
+  pdpa-migrate:
+    container_name: netka-pdpa-migrate
+    image: postgres@sha256:fe03a7605299a34ddf5e4f285dff78c3d7190a576b3c6b46f2fcff69f4bffd54
+    restart: "no"
+    networks:
+      - netka-network
+    env_file:
+      - ./.secrets/reporting-db.env
+    volumes:
+      - ./backend/src/pdpa/migrations/20260821_privacy_notice_acknowledgement_v1.sql:/migrations/20260821_privacy_notice_acknowledgement_v1.sql:ro
+    command:
+      - sh
+      - -ec
+      - >-
+        export PGPASSWORD="$${POSTGRES_PASSWORD}";
+        exec psql -h reporting-db -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+        -v ON_ERROR_STOP=1
+        -f /migrations/20260821_privacy_notice_acknowledgement_v1.sql
+    depends_on:
+      schema-baseline-preflight:
+        condition: service_completed_successfully
+      reporting-db:
+        condition: service_healthy
 
   # Dedicated PostgreSQL instance with pgvector for vector/RAG workloads.
   # Keep this definition in Compose so the existing persistent volume and
@@ -243,6 +386,15 @@ services:
     command: server /data --console-address ":9001"
     ports:
       - "127.0.0.1:9001:9001"
+      # S3 API port — exposed to the host (localhost-only, matching every
+      # other port binding in this file) so the BROWSER can fetch presigned
+      # content-file download URLs directly from MinIO instead of every
+      # video byte being proxied through the backend's Node process (see
+      # ContentController.presignedUrl / MinioStorageClient.getPresignedUrl).
+      # Previously NOT exposed at all — presigned URLs are unusable from the
+      # browser without this. ${MINIO_PUBLIC_PORT} must match the backend's
+      # own MINIO_PUBLIC_PORT below (same variable, kept in sync).
+      - "127.0.0.1:${MINIO_PUBLIC_PORT:-9000}:9000"
     env_file:
       - ./.secrets/minio.env
     volumes:
@@ -260,6 +412,19 @@ services:
     restart: unless-stopped
     networks:
       - netka-network
+    # 2026-08-17: verified (grep of backend/src + package.json) that NO code
+    # actually uses Redis today — no ioredis/redis client dependency, no
+    # REDIS_URL anywhere, DBSIZE was 0 after 3 days of uptime. The
+    # "notification/escalation queue" comment on backend's depends_on below
+    # describes an intended future use that was never implemented; that
+    # logic currently reads/writes reporting-db (Postgres) directly instead.
+    # Persistence is added anyway because it's free/zero-risk (nothing
+    # depends on Redis being wiped on restart, since nothing reads it) and
+    # means nobody has to remember to add it later once a real queue/session
+    # feature actually starts writing to this instance.
+    command: redis-server --appendonly yes --appendfsync everysec
+    volumes:
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -319,11 +484,33 @@ services:
       # separate "port" option — KC_HOSTNAME_PORT (a v1-only setting) is
       # silently ignored by v2, so the port must be embedded directly in
       # KC_HOSTNAME as a full URL instead.
-      KC_HOSTNAME: http://localhost:8081
+      #
+      # 2026-08 (architecture review): parameterized against the SAME
+      # ${KEYCLOAK_PUBLIC_URL} used by frontend's NEXT_PUBLIC_KEYCLOAK_ISSUER
+      # build arg above — these two MUST always match (one Keycloak instance,
+      # one canonical browser-facing hostname), so they share one variable
+      # instead of two literals that could drift apart. Default unchanged
+      # from today's actual value; see .env.example.
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8081}
       KC_HOSTNAME_STRICT: "false"
       KC_HTTP_ENABLED: "true"
       KC_HEALTH_ENABLED: "true"
       KC_METRICS_ENABLED: "true"
+      # `command: start` below is Keycloak's PRODUCTION boot mode (despite an
+      # older comment further down claiming "start-dev" — that was stale;
+      # this has been "start" for a while), which caches theme templates
+      # server-side AND tells browsers to cache static resources (css/js) for
+      # 30 days (Cache-Control: max-age=2592000, the framework default) —
+      # found 2026-08-21 the hard way: a real netka.css edit was confirmed
+      # correct server-side (fresh curl showed it) but a real browser still
+      # rendered the OLD styling because of this header, not because the
+      # deploy failed. These three make iterating on keycloak/themes/netka
+      # actually reflect on next reload (server template re-read + a
+      # `no-cache` style browser hint), matching what that older comment
+      # further down always assumed was already true.
+      KC_SPI_THEME_STATIC_MAX_AGE: "-1"
+      KC_SPI_THEME_CACHE_THEMES: "false"
+      KC_SPI_THEME_CACHE_TEMPLATES: "false"
     healthcheck:
       test:
         - CMD-SHELL
@@ -343,12 +530,92 @@ services:
       # this, every container recreate (docker compose up -d --build, or any
       # change to this file) silently wipes the realm/clients/users/roles.
       - ../backups/keycloak-migration-2026-08-06_112843/realm-export:/opt/keycloak/data/import:ro
-      # Netka Academy login-page skin (CSS-only, see keycloak/themes/netka/
-      # login) — bind-mounted read-only so editing the CSS on the host and
-      # restarting this container is enough to see changes, no image rebuild.
-      # start-dev disables theme caching by default, so even a plain restart
-      # (no recreate) picks up CSS edits on next page load.
+      # Netka Academy login-page skin (see keycloak/themes/netka/login — CSS
+      # plus a login.ftl fork as of 2026-08-21, no longer CSS-only, see that
+      # file's own header comment for why) — bind-mounted read-only so
+      # editing files on the host and restarting this container is enough to
+      # see changes, no image rebuild. The KC_SPI_THEME_* vars above are what
+      # actually make a restart sufficient (this run mode is production
+      # "start", not "start-dev" — see the comment up there for the real
+      # caching story; a stale version of this comment used to claim
+      # start-dev did this for free, which stopped being true at some point).
       - ./keycloak/themes/netka:/opt/keycloak/themes/netka:ro
+
+  # QA-01: daily enforcement for test-account expiry. Only users carrying the
+  # explicit lms_test_expires_at=YYYY-MM-DD attribute are ever changed.
+  keycloak-test-account-expiry:
+    container_name: netka-keycloak-test-account-expiry
+    image: quay.io/keycloak/keycloak@sha256:82c5b7a110456dbd42b86ea572e728878549954cc8bd03cd65410d75328095d2
+    restart: unless-stopped
+    networks:
+      - netka-network
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        sed 's/\r$$//' /opt/netka/bin/keycloak-expire-test-accounts.sh > /tmp/keycloak-expire-test-accounts.sh;
+        sed 's/\r$$//' /opt/netka/bin/keycloak-test-account-scheduler.sh > /tmp/keycloak-test-account-scheduler.sh;
+        exec /bin/sh /tmp/keycloak-test-account-scheduler.sh
+    env_file:
+      - ./.secrets/keycloak-admin.env
+    environment:
+      KEYCLOAK_SERVER: http://keycloak:8080
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-netka-academy}
+      EXPIRY_INTERVAL_SECONDS: ${TEST_ACCOUNT_EXPIRY_INTERVAL_SECONDS:-86400}
+      EXPIRY_RETRY_SECONDS: "300"
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/expiry-last-success"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    volumes:
+      - ./scripts/keycloak-expire-test-accounts.sh:/opt/netka/bin/keycloak-expire-test-accounts.sh:ro
+      - ./scripts/keycloak-test-account-scheduler.sh:/opt/netka/bin/keycloak-test-account-scheduler.sh:ro
+
+
+  # PDPA-07: daily retention assessment. Safe default is dry-run; switching
+  # to apply requires approved policy/change ticket and a verified backup.
+  pdpa-retention:
+    container_name: netka-pdpa-retention
+    image: postgres@sha256:fe03a7605299a34ddf5e4f285dff78c3d7190a576b3c6b46f2fcff69f4bffd54
+    restart: unless-stopped
+    networks:
+      - netka-network
+    env_file:
+      - ./.secrets/reporting-db.env
+    environment:
+      PDPA_PURGE_MODE: ${PDPA_PURGE_MODE:-dry-run}
+      PDPA_RETENTION_INTERVAL_SECONDS: ${PDPA_RETENTION_INTERVAL_SECONDS:-86400}
+      NOTIFICATION_RETENTION_DAYS: ${NOTIFICATION_RETENTION_DAYS:-180}
+      PII_AUDIT_RETENTION_DAYS: ${PII_AUDIT_RETENTION_DAYS:-365}
+      ORG_AUDIT_RETENTION_DAYS: ${ORG_AUDIT_RETENTION_DAYS:-730}
+      DSR_RETENTION_DAYS: ${DSR_RETENTION_DAYS:-1095}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        sed 's/\r$$//' /opt/netka/pdpa-retention-run.sh > /tmp/pdpa-retention-run.sh;
+        sed 's/\r$$//' /opt/netka/pdpa-retention-scheduler.sh > /tmp/pdpa-retention-scheduler.sh;
+        export PGHOST=reporting-db PGPORT=5432 PGUSER="$$POSTGRES_USER" PGPASSWORD="$$POSTGRES_PASSWORD" PGDATABASE="$$POSTGRES_DB";
+        exec /bin/sh /tmp/pdpa-retention-scheduler.sh
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/pdpa-retention-last-success"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      schema-baseline-preflight:
+        condition: service_completed_successfully
+      reporting-db:
+        condition: service_healthy
+    volumes:
+      - ./scripts/pdpa-retention-run.sh:/opt/netka/pdpa-retention-run.sh:ro
+      - ./scripts/pdpa-retention-scheduler.sh:/opt/netka/pdpa-retention-scheduler.sh:ro
 
 volumes:
   moodle_data:
@@ -357,6 +624,7 @@ volumes:
   reporting_db_data:
   vector_db_data:
   minio_data:
+  redis_data:
   keycloak_db_data:
   # Retained for rollback to the pre-migration H2-backed Keycloak container.
   keycloak_data:

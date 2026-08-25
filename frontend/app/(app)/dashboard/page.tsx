@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -11,12 +11,14 @@ import {
 import { PolarAngleAxis, PolarGrid, Radar, RadarChart, ResponsiveContainer } from "recharts";
 import {
   api, Certificate, Course, DevelopmentPlanItemView, Enrollment, FeedbackNote,
-  LearningPath, ProfileSummary, ReadinessSummary, RecommendedCourse, SkillGap, SkillSummary,
+  IndividualSkillStatus, LearningPath, ProfileSummary, ReadinessSummary, RecommendedCourse, SkillGap, SkillSummary,
 } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
 import { LoopBanner } from "@/components/ui/LoopBanner";
 import { EmployeePreviewBanner } from "@/components/ui/EmployeePreviewBanner";
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
+import { formatDueStatusLabel, getDueStatus } from "@/lib/dueStatus";
+import { averagePathProgress, bangkokDateKey, buildDashboardEnrollments, dashboardCourseHref, deriveDashboardDeadlines, finiteNumber, getAppRoles, POINTS_POLICY_TEXT, profileInitials, safePercent } from "@/lib/dashboard-model";
 
 const MONTH_NAMES_TH = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
 const WEEKDAY_TH = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
@@ -29,6 +31,20 @@ const STATUS_LABEL: Record<DevelopmentPlanItemView["status"], string> = {
 
 function daysBetween(a: Date, b: Date): number {
   return Math.round((a.getTime() - b.getTime()) / (24 * 60 * 60 * 1000));
+}
+
+export function formatDueDateLabel(daysLeft: number, dueDate: string): string {
+  return formatDueStatusLabel(daysLeft, dueDate);
+}
+
+export function formatScoreDisplay(avgScore: number, attemptCount: number): string {
+  if (attemptCount === 0) return "ยังไม่มีคะแนนสอบ";
+  return `${Math.round(avgScore)}%`;
+}
+
+function getDueDateMeta(dueDate: string | null, today = new Date()): { daysLeft: number; overdue: boolean; dueSoon: boolean } | null {
+  const status = getDueStatus(dueDate, today);
+  return status ? { daysLeft: status.daysUntilDue, overdue: status.overdue, dueSoon: status.dueSoon } : null;
 }
 
 // Merged from the previous separate /dashboard + /path pages (redesign
@@ -44,7 +60,7 @@ type Tab = "overview" | "growth";
 export default function DashboardPage() {
   const { data: session } = useSession();
   const router = useRouter();
-  const { userId, isPreviewing, employees, selected, setSelected } = useEffectiveUserId();
+  const { userId, isPreviewing, isAdmin, employees, selected, setSelected, employeeListLoading, employeeListError } = useEffectiveUserId();
 
   const [tab, setTab] = useState<Tab>("overview");
   // Supports /dashboard?tab=growth (the old /path redirect lands here)
@@ -63,6 +79,8 @@ export default function DashboardPage() {
   const [recommendations, setRecommendations] = useState<RecommendedCourse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [partialWarnings, setPartialWarnings] = useState<string[]>([]);
+  const loadGeneration = useRef(0);
 
   const [editingGoal, setEditingGoal] = useState(false);
   const [goalText, setGoalText] = useState("");
@@ -71,6 +89,7 @@ export default function DashboardPage() {
 
   // "เส้นทาง & ทักษะ" tab data
   const [skillGaps, setSkillGaps] = useState<SkillGap[]>([]);
+  const [skillStatus, setSkillStatus] = useState<IndividualSkillStatus | null>(null);
   const [learningPath, setLearningPath] = useState<LearningPath[]>([]);
   const [planItems, setPlanItems] = useState<DevelopmentPlanItemView[]>([]);
   const [feedbackNotes, setFeedbackNotes] = useState<FeedbackNote[]>([]);
@@ -84,35 +103,77 @@ export default function DashboardPage() {
   const [skillDetailExpanded, setSkillDetailExpanded] = useState(true);
 
   const [newPlanGoalTitle, setNewPlanGoalTitle] = useState("");
+  const [newPlanGoalDescription, setNewPlanGoalDescription] = useState("");
+  const [newPlanGoalResponsible, setNewPlanGoalResponsible] = useState("");
   const [newPlanGoalDeadline, setNewPlanGoalDeadline] = useState("");
+  const [newPlanGoalStatus, setNewPlanGoalStatus] = useState<DevelopmentPlanItemView["status"]>("not_started");
   const [savingPlanGoal, setSavingPlanGoal] = useState(false);
 
-  const load = () => {
-    if (!userId) return;
-    Promise.all([
+  const load = useCallback(async () => {
+    const generation = ++loadGeneration.current;
+    setLoading(true);
+    setError(null);
+    setPartialWarnings([]);
+    setEnrollments([]);
+    setCourses([]);
+    setProfile(null);
+    setCertificates([]);
+    setRecommendations([]);
+    setSkillGaps([]);
+    setSkillStatus(null);
+    setLearningPath([]);
+    setPlanItems([]);
+    setFeedbackNotes([]);
+    setReadiness(null);
+    setQuizSkillSummary(null);
+    setInProgressPercents({});
+    setOverallProgressByCourse({});
+    setContinueChapterProgress(null);
+    if (!userId) {
+      setLoading(false);
+      return;
+    }
+    const results = await Promise.allSettled([
       api.enrollments.mine(userId),
       api.courses.list(),
       api.profile.getSummary(userId),
       api.certificates.forUser(userId),
       api.skillGap.recommendations(userId).catch(() => []),
-      api.skillGap.forUser(userId),
+      api.skillGap.status(userId),
       api.skillGap.learningPath(userId).catch(() => []),
       api.profile.listDevelopmentPlan(userId),
       api.profile.listFeedback(userId),
       api.profile.getReadiness(userId),
       api.profile.getSkillSummary(userId),
-    ])
-      .then(([e, c, p, certs, recs, sg, lp, plan, feedback, ready, quizSkills]) => {
+    ]);
+    if (generation !== loadGeneration.current) return;
+    const rejected = results.map((result, index) => result.status === "rejected" ? index : -1).filter((index) => index >= 0);
+    const criticalRejected = rejected.filter((index) => index <= 2);
+    if (criticalRejected.length > 0) {
+      const reason = (results[criticalRejected[0]] as PromiseRejectedResult).reason;
+      const message = reason instanceof Error ? reason.message : "ไม่สามารถโหลดข้อมูลหลักได้";
+      setError(/401|403|unauthor|forbidden/i.test(message) ? "UNAUTHORIZED" : message);
+      setLoading(false);
+      return;
+    }
+    const values = results.map((result) => result.status === "fulfilled" ? result.value : null);
+    const [e, c, p, certs, recs, skillState, lp, plan, feedback, ready, quizSkills] = values as [
+      Enrollment[], Course[], ProfileSummary, Certificate[] | null, RecommendedCourse[] | null,
+      IndividualSkillStatus | null, LearningPath[] | null, DevelopmentPlanItemView[] | null,
+      FeedbackNote[] | null, ReadinessSummary | null, SkillSummary | null
+    ];
+    if (rejected.length > 0) setPartialWarnings(rejected.map((index) => `ข้อมูลบางส่วนไม่พร้อมใช้งาน (API ${index + 1})`));
         setEnrollments(e);
         setCourses(c);
         setProfile(p);
         setGoalText(p.quarterlyGoalText ?? "");
-        setCertificates(certs);
-        setRecommendations(recs);
-        setSkillGaps(sg);
-        setLearningPath(lp);
-        setPlanItems(plan);
-        setFeedbackNotes(feedback);
+        setCertificates(certs ?? []);
+        setRecommendations(recs ?? []);
+        setSkillStatus(skillState);
+        setSkillGaps(skillState?.gaps ?? []);
+        setLearningPath(lp ?? []);
+        setPlanItems(plan ?? []);
+        setFeedbackNotes(feedback ?? []);
         setReadiness(ready);
         setQuizSkillSummary(quizSkills);
 
@@ -135,25 +196,27 @@ export default function DashboardPage() {
             const pct = totalLessons > 0 ? Math.round((completedLessons.length / totalLessons) * 100) : 0;
             return [en.courseId, pct] as const;
           })
-        ).then((pairs) => setInProgressPercents(Object.fromEntries(pairs)));
+        ).then((pairs) => { if (generation === loadGeneration.current) setInProgressPercents(Object.fromEntries(pairs)); })
+          .catch(() => { if (generation === loadGeneration.current) setPartialWarnings((current) => [...current, "ข้อมูลความคืบหน้าบางรายวิชาไม่พร้อมใช้งาน"]); });
 
         // Workflow 27 — Overall Progress ถ่วงน้ำหนักของทุกวิชาที่ลงทะเบียน
         // (ไม่ใช่แค่ in-progress: วิชาที่ผ่านแล้วก็ยังอยากเห็น breakdown ได้)
         Promise.all(
           e.map(async (en) => {
             const breakdown = await api.progress.overall(userId, en.courseId).catch(() => null);
-            return [en.courseId, breakdown?.overallPercent ?? null] as const;
+            return [en.courseId, breakdown?.requiredActivityPercent ?? null] as const;
           })
-        ).then((pairs) =>
-          setOverallProgressByCourse(
+        ).then((pairs) => {
+          if (generation === loadGeneration.current) setOverallProgressByCourse(
             Object.fromEntries(pairs.filter((p): p is [string, number] => p[1] !== null))
-          )
-        );
-      })
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
-  };
-  useEffect(load, [userId]);
+          );
+        });
+    setLoading(false);
+  }, [userId]);
+  useEffect(() => {
+    load();
+    return () => { loadGeneration.current += 1; };
+  }, [load]);
 
   // Same real lesson-completion ratio, but just for the "continue learning"
   // hero card's single in-progress course — kept as its own effect (same as
@@ -198,17 +261,22 @@ export default function DashboardPage() {
   };
 
   const addPlanGoal = async () => {
-    if (!userId || !newPlanGoalTitle.trim()) return;
+    if (!userId || !newPlanGoalTitle.trim() || !newPlanGoalDescription.trim() || !newPlanGoalResponsible.trim()) return;
     setSavingPlanGoal(true);
     try {
       await api.profile.createDevelopmentPlanItem({
         userId,
         title: newPlanGoalTitle.trim(),
+        description: newPlanGoalDescription.trim(),
+        responsibleDisplayName: newPlanGoalResponsible.trim(),
         deadline: newPlanGoalDeadline || undefined,
-        createdBy: userId,
+        status: newPlanGoalStatus,
       });
       setNewPlanGoalTitle("");
+      setNewPlanGoalDescription("");
+      setNewPlanGoalResponsible("");
       setNewPlanGoalDeadline("");
+      setNewPlanGoalStatus("not_started");
       load();
     } finally {
       setSavingPlanGoal(false);
@@ -250,7 +318,7 @@ export default function DashboardPage() {
     const e = enrollmentByCourse[c.courseId];
     if (!e) return 0;
     if (e.status === "passed") return e.progressPercent ?? 100;
-    if (e.status === "in-progress") return inProgressPercents[c.courseId] ?? 0;
+    if (e.status === "in-progress") return overallProgressByCourse[c.courseId] ?? inProgressPercents[c.courseId] ?? 0;
     return e.progressPercent ?? 0;
   };
 
@@ -278,10 +346,8 @@ export default function DashboardPage() {
     return map;
   }, [courses, enrollmentByCourse]);
 
-  const pathProgressAvg =
-    courses.length > 0 ? Math.round(courses.reduce((sum, c) => sum + courseProgress(c), 0) / courses.length) : null;
-  const skillReadinessAvg =
-    skillGaps.length > 0 ? Math.round(skillGaps.reduce((sum, s) => sum + s.proficiencyScore, 0) / skillGaps.length) : null;
+  const pathProgressAvg = averagePathProgress(Array.from(pathsByTag.values()).flat().map(courseProgress));
+  const skillReadinessAvg = skillStatus?.readinessAverage ?? null;
   const badgesEarned = profile?.badges.filter((b) => b.earned).length ?? 0;
   const badgesTotal = profile?.badges.length ?? 0;
   const radarData = skillGaps.map((s) => ({ skill: s.competencyName, readiness: s.proficiencyScore }));
@@ -294,19 +360,22 @@ export default function DashboardPage() {
     skillGapsByCategory.get(key)!.push(s);
   }
 
-  if (!userId || loading) return <div className="p-8 text-sm text-muted">กำลังโหลดข้อมูล...</div>;
+  const appRoles = getAppRoles(session?.roles);
+  const canViewEmployeeDashboard = appRoles.includes("employee") || appRoles.includes("admin");
+  if (!canViewEmployeeDashboard) return <div role="alert" className="p-8 text-sm text-red">คุณไม่มีสิทธิ์ดูแดชบอร์ดพนักงาน</div>;
+  if (isAdmin && employeeListError) return <div role="alert" className="p-8 text-sm text-red">{employeeListError}</div>;
+  if (!userId || loading || employeeListLoading) return <div role="status" aria-live="polite" className="p-8 text-sm text-muted">กำลังโหลดข้อมูล...</div>;
   if (error)
     return (
-      <div className="p-8 text-sm text-red">
-        โหลดข้อมูลไม่สำเร็จ: {error}
-        <div className="text-muted mt-1">(ตรวจสอบว่า backend รันอยู่ที่ NEXT_PUBLIC_API_URL แล้ว)</div>
+      <div role="alert" className="p-8 text-sm text-red">
+        {error === "UNAUTHORIZED" ? "คุณไม่มีสิทธิ์เข้าถึงข้อมูลของผู้ใช้นี้" : <>โหลดข้อมูลไม่สำเร็จ: {error}</>}
+        <button type="button" onClick={load} className="block mt-3 rounded-lg border px-3 py-2 font-semibold">ลองใหม่</button>
       </div>
     );
-  if (!profile) return null;
+  if (!profile) return <div role="status" className="p-8 text-sm text-muted">ไม่พบข้อมูลโปรไฟล์</div>;
 
   const now = new Date();
-  const today = now.toISOString().slice(0, 10);
-  const in7Days = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const today = bangkokDateKey(now);
 
   const courseById = Object.fromEntries(courses.map((c) => [c.courseId, c]));
 
@@ -319,16 +388,17 @@ export default function DashboardPage() {
   // and "ยังไม่ผ่าน 1 รายวิชา" that no admin action could ever clear,
   // while the enrolled-courses list below (which already filtered on
   // resolvability) showed the truth. Both must agree.
-  const resolvedEnrollments = enrollments.filter((e) => courseById[e.courseId]);
+  const normalized = buildDashboardEnrollments(enrollments, courses, now);
+  const resolvedEnrollments = normalized.items;
+  const deadlineModel = deriveDashboardDeadlines(resolvedEnrollments);
 
   const passed = resolvedEnrollments.filter((e) => e.status === "passed");
   const assigned = resolvedEnrollments.filter((e) => e.type === "assigned");
-  const assignedPassed = assigned.filter((e) => e.status === "passed");
-  const overdue = resolvedEnrollments.filter((e) => e.type === "assigned" && e.status !== "passed" && e.dueDate && e.dueDate < today);
+  const mandatoryAssignments = deadlineModel.mandatory;
+  const mandatoryPassed = mandatoryAssignments.filter((e) => e.status === "passed");
+  const deadlineEnrollments = resolvedEnrollments.filter((e) => e.status !== "passed" && e.status !== "withdrawn" && e.dueDate);
+  const { overdue, dueSoon } = deadlineModel;
   const overdueIds = new Set(overdue.map((e) => e.enrollmentId));
-  const dueSoon = resolvedEnrollments.filter(
-    (e) => e.status !== "passed" && e.dueDate && e.dueDate >= today && e.dueDate <= in7Days && !overdueIds.has(e.enrollmentId)
-  );
   const inProgress = resolvedEnrollments.filter((e) => e.status === "in-progress");
   const continueLearning = inProgress[0];
   const continueCourse = continueLearning ? courseById[continueLearning.courseId] : undefined;
@@ -350,25 +420,25 @@ export default function DashboardPage() {
   // construction, see above) — its progressPercent is therefore never
   // trustworthy (same reasoning as courseProgress above), so this only
   // ever reads the real lesson-ratio computed by the effect above.
-  const continueProgress = continueChapterProgress ?? 0;
-  const complianceRate = assigned.length ? Math.round((assignedPassed.length / assigned.length) * 1000) / 10 : 100;
+  const continueProgress = continueLearning ? overallProgressByCourse[continueLearning.courseId] ?? continueChapterProgress ?? 0 : 0;
+  const complianceRate = mandatoryAssignments.length ? Math.round((mandatoryPassed.length / mandatoryAssignments.length) * 1000) / 10 : null;
 
   const kpis: { icon: any; label: string; v: string; sub?: string; tone?: "red" | "amber" }[] = [
-    { icon: Star, label: "Level / คะแนนสะสม", v: `Level ${profile.level}`, sub: `${profile.points.toLocaleString()} แต้ม` },
+    { icon: Star, label: "Level / คะแนนสะสม", v: `Level ${finiteNumber(profile.level, 1)}`, sub: `${finiteNumber(profile.points).toLocaleString()} แต้ม · คะแนนสอบ/ปฏิบัติไม่เพิ่มแต้มโดยตรง` },
     {
       icon: Clock,
-      label: "ชั่วโมงการเรียน",
-      v: `${profile.actualLearningHours} ชม.`,
+      label: "ชั่วโมงเรียนสะสมทั้งหมด",
+      v: `${finiteNumber(profile.actualLearningHours)} ชม.`,
       sub:
         profile.avgPracticalScore !== null
-          ? `คะแนนสอบเฉลี่ย ${profile.avgScore}% · ปฏิบัติเฉลี่ย ${profile.avgPracticalScore}%`
-          : `คะแนนเฉลี่ย ${profile.avgScore}%`,
+          ? `คะแนนสอบ: ${formatScoreDisplay(profile.avgScore, profile.attemptCount)} · คะแนนปฏิบัติ: ${profile.avgPracticalScore}%`
+          : `คะแนนสอบ: ${formatScoreDisplay(profile.avgScore, profile.attemptCount)} · ยังไม่มีคะแนนปฏิบัติ`,
     },
     {
       icon: CheckCircle2,
       label: "ปฏิบัติตามบังคับ",
-      v: `${complianceRate}%`,
-      sub: assigned.length - assignedPassed.length > 0 ? `ยังไม่ผ่าน ${assigned.length - assignedPassed.length} รายวิชา` : undefined,
+      v: complianceRate === null ? "ไม่มีรายวิชาบังคับ" : `${complianceRate}%`,
+      sub: mandatoryAssignments.length > 0 && mandatoryAssignments.length - mandatoryPassed.length > 0 ? `ยังไม่ผ่าน ${mandatoryAssignments.length - mandatoryPassed.length} รายวิชา` : mandatoryAssignments.length === 0 ? "ยังไม่มีรายวิชาบังคับที่ได้รับมอบหมาย" : undefined,
     },
     { icon: AlertTriangle, label: "เกินกำหนด / ใกล้ครบ", v: `${overdue.length} / ${dueSoon.length}`, tone: overdue.length > 0 ? "red" : dueSoon.length > 0 ? "amber" : undefined },
   ];
@@ -378,7 +448,7 @@ export default function DashboardPage() {
   // page reads. Merged with course recommendations into one prioritized
   // feed (previously two separate full-width sections repeating "here's
   // something for you to look at").
-  type Notice = { tone: "red" | "amber" | "teal"; text: string };
+  type Notice = { tone: "red" | "amber" | "teal"; text: string; href?: string };
   const notices: Notice[] = [];
   // Falls back to a Thai placeholder, not the bare Moodle courseId — a raw
   // number like "42" (see the courseId-42 orphaned-enrollment incident)
@@ -386,7 +456,10 @@ export default function DashboardPage() {
   // show at all; the numeric id is meaningless to a learner and reads like
   // debug output leaking through.
   const COURSE_UNRESOLVED = "รายวิชาที่ไม่พบข้อมูล";
-  for (const e of overdue) notices.push({ tone: "red", text: `${courseById[e.courseId]?.title ?? COURSE_UNRESOLVED} เกินกำหนดส่งแล้ว` });
+  for (const e of overdue) {
+    const meta = getDueDateMeta(e.dueDate!, now);
+    notices.push({ tone: "red", text: `${courseById[e.courseId]?.title ?? COURSE_UNRESOLVED} เกินกำหนด ${Math.abs(meta?.daysLeft ?? 0)} วัน — เรียนต่อ`, href: `/learning/${e.courseId}` });
+  }
   for (const e of dueSoon) notices.push({ tone: "amber", text: `${courseById[e.courseId]?.title ?? COURSE_UNRESOLVED} ใกล้ครบกำหนดส่ง (${e.dueDate})` });
   for (const e of assigned) {
     if (e.status === "passed" || !e.createdAt) continue;
@@ -403,20 +476,19 @@ export default function DashboardPage() {
     }
   }
 
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const firstDay = new Date(year, month, 1);
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const [year, bangkokMonth, bangkokToday] = today.split("-").map(Number);
+  const month = bangkokMonth - 1;
+  const firstDayIndex = new Date(Date.UTC(year, month, 1)).getUTCDay();
+  const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   const dueDatesThisMonth = new Map<number, "red" | "amber">();
-  for (const e of enrollments) {
-    if (!e.dueDate || e.status === "passed") continue;
-    const d = new Date(e.dueDate);
-    if (d.getFullYear() === year && d.getMonth() === month) {
-      dueDatesThisMonth.set(d.getDate(), overdueIds.has(e.enrollmentId) ? "red" : "amber");
+  for (const event of deadlineModel.calendar) {
+    const [eventYear, eventMonth, eventDay] = event.dueDate.slice(0, 10).split("-").map(Number);
+    if (eventYear === year && eventMonth - 1 === month) {
+      dueDatesThisMonth.set(eventDay, event.overdue ? "red" : "amber");
     }
   }
   const calendarCells: (number | null)[] = [
-    ...Array(firstDay.getDay()).fill(null),
+    ...Array(firstDayIndex).fill(null),
     ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
   ];
 
@@ -424,39 +496,35 @@ export default function DashboardPage() {
   // course name, no "how many days left" without doing the date math
   // yourself. This is the same real dueDate data, just also spelled out as
   // a readable list under the grid.
-  const upcomingDeadlines = resolvedEnrollments
-    .filter((e) => e.status !== "passed" && e.dueDate)
-    .map((e) => {
-      const dueDateObj = new Date(e.dueDate!);
-      const daysLeft = Math.round((dueDateObj.getTime() - now.getTime()) / (24 * 60 * 60 * 1000));
-      return {
-        enrollmentId: e.enrollmentId,
-        title: courseById[e.courseId]?.title ?? COURSE_UNRESOLVED,
-        dueDate: e.dueDate!,
-        daysLeft,
-        overdue: overdueIds.has(e.enrollmentId),
-      };
-    })
+  const upcomingDeadlines = [...deadlineModel.calendar]
     .sort((a, b) => a.daysLeft - b.daysLeft);
 
-  const levelPct = Math.min(
-    100,
-    Math.round(((profile.points - profile.currentLevelThreshold) / (profile.nextLevelThreshold - profile.currentLevelThreshold)) * 100)
-  );
-  const weeklyPct = Math.min(100, Math.round((profile.weeklyHoursActual / Math.max(1, profile.weeklyHoursGoal)) * 100));
+  const levelPct = safePercent(profile.points, profile.currentLevelThreshold, profile.nextLevelThreshold);
+  const weeklyPct = safePercent(profile.weeklyHoursActual, 0, Math.max(1, finiteNumber(profile.weeklyHoursGoal, 1)));
 
   const recommendedCourses = recommendations
     .map((r) => (courseById[r.courseId] ? { ...r, course: courseById[r.courseId] } : null))
     .filter((r): r is RecommendedCourse & { course: Course } => !!r);
+  const effectiveDisplayName = isPreviewing ? employees.find((e) => e.userId === selected)?.userDisplayName : session?.user?.name;
 
   return (
     <div className="p-8 max-w-6xl mx-auto">
-      {isPreviewing && <EmployeePreviewBanner employees={employees} selected={selected} onChange={setSelected} />}
+      {isPreviewing && <EmployeePreviewBanner employees={employees} selected={selected} onChange={setSelected} onExit={() => router.push("/admin")} />}
+      {partialWarnings.length > 0 && (
+        <div role="status" className="mb-4 rounded-xl border border-amber/30 bg-amberbg px-4 py-3 text-[12px]" style={{ color: "#7A4A12" }}>
+          ข้อมูลบางส่วนไม่สมบูรณ์: {partialWarnings.join(" · ")}
+        </div>
+      )}
+      {normalized.unresolved.length > 0 && (
+        <div role="status" className="mb-4 rounded-xl border border-gray-200 bg-white px-4 py-3 text-[12px] text-muted">
+          ไม่แสดงรายการลงทะเบียน {normalized.unresolved.length} รายการ เพราะไม่พบ Course ID ที่ตรงกัน
+        </div>
+      )}
 
       <div className="flex items-center justify-between mb-1 flex-wrap gap-3">
         <div>
           <h1 className="font-bold text-[24px] text-ink">
-            สวัสดี{session?.user?.name ? <>, <span style={{ whiteSpace: "nowrap" }}>{session.user.name}</span></> : ""} 👋
+            สวัสดี{effectiveDisplayName ? <>, <span style={{ whiteSpace: "nowrap" }}>{effectiveDisplayName}</span></> : ""} 👋
           </h1>
           {profile.teamInfo && (
             <p className="text-[12.5px] text-muted mt-1">
@@ -488,8 +556,8 @@ export default function DashboardPage() {
                 <span className="text-[12px]" style={{ color: "#7A4A12" }}>
                   {profile.quarterlyGoalText || "ยังไม่ได้ตั้งเป้าหมายไตรมาสนี้"}
                 </span>
-                <button onClick={() => setEditingGoal(true)} className="shrink-0" aria-label="แก้ไขเป้าหมายไตรมาสนี้">
-                  <Pencil size={13} className="text-amber" />
+                <button onClick={() => setEditingGoal(true)} className="shrink-0 text-[11.5px] font-semibold text-amber flex items-center gap-1" aria-label={profile.quarterlyGoalText ? "แก้ไขเป้าหมายไตรมาสนี้" : "ตั้งเป้าหมายไตรมาสนี้"}>
+                  {profile.quarterlyGoalText ? <Pencil size={13} aria-hidden="true" /> : <><Plus size={13} aria-hidden="true" /> ตั้งเป้าหมาย</>}
                 </button>
               </div>
             )}
@@ -515,10 +583,11 @@ export default function DashboardPage() {
 
       {tab === "overview" ? (
         <>
-          <div className="grid grid-cols-4 gap-4 mb-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
             {kpis.map((k) => (
               <div
                 key={k.label}
+                title={k.label === "Level / คะแนนสะสม" ? POINTS_POLICY_TEXT : undefined}
                 className={`card-surface stat-card rounded-2xl p-4 ${
                   k.tone === "red"
                     ? "bg-red-50 border-l-4 border-red-600 shadow-[0_4px_14px_rgba(220,38,38,0.15)]"
@@ -535,8 +604,8 @@ export default function DashboardPage() {
             ))}
           </div>
 
-          <div className="grid grid-cols-3 gap-5 mb-8">
-            <div className="col-span-2 rounded-2xl p-6 flex items-center justify-between bg-ink">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-8">
+            <div className="lg:col-span-2 rounded-2xl p-6 flex items-center justify-between bg-ink">
               {continueLearning && continueCourse ? (
                 <>
                   <div>
@@ -552,7 +621,7 @@ export default function DashboardPage() {
                       {continueCourse.code} • {continueProgress >= 100 ? "เนื้อหาครบแล้ว เหลือแค่ทำแบบทดสอบ" : `เหลืออีก ${100 - continueProgress}%`}
                     </div>
                     <button
-                      onClick={() => router.push(`/learning/${continueLearning.courseId}`)}
+                      onClick={() => router.push(dashboardCourseHref(continueLearning.courseId, continueLearning.status))}
                       className={`flex items-center gap-2 mt-4 rounded-lg px-4 py-2 text-white text-[13px] font-bold ${
                         continueProgress >= 100 ? "bg-teal" : "bg-amber"
                       }`}
@@ -594,10 +663,10 @@ export default function DashboardPage() {
               <div className="card-surface rounded-2xl p-5 bg-white">
                 <div className="flex items-center gap-2 mb-2">
                   <Target size={16} className="text-teal" />
-                  <span className="text-[13px] font-bold text-ink">เป้าหมายรายสัปดาห์</span>
+                  <span className="text-[13px] font-bold text-ink">เวลาเรียนสัปดาห์นี้</span>
                 </div>
                 <div className="text-[13px] text-ink font-semibold">
-                  {profile.weeklyHoursActual} / {profile.weeklyHoursGoal} ชม.
+                  {Math.round(finiteNumber(profile.weeklyHoursActual) * 60)} นาที / {finiteNumber(profile.weeklyHoursGoal)} ชั่วโมง
                 </div>
                 <div className="rounded-full h-1.5 bg-gray-100 mt-2 overflow-hidden">
                   <div className="h-full bg-brand-primary rounded-full" style={{ width: `${weeklyPct}%` }} />
@@ -639,7 +708,7 @@ export default function DashboardPage() {
                   return (
                     <Link
                       key={e.enrollmentId}
-                      href={e.status === "passed" ? `/course/${c.courseId}` : `/learning/${c.courseId}`}
+                      href={dashboardCourseHref(c.courseId, e.status)}
                       className="flex items-center justify-between gap-3 px-5 py-3 border-b border-gray-50 last:border-0 hover:bg-gray-50"
                     >
                       <div className="min-w-0">
@@ -660,7 +729,7 @@ export default function DashboardPage() {
                             }}
                           />
                         </div>
-                        <span className="text-[11.5px] text-muted w-9 text-right">{progress}%</span>
+                        <span className="text-[11.5px] text-muted w-9 text-right" title="ความคืบหน้าคำนวณจากกิจกรรมบังคับของรายวิชา เช่น วิดีโอ บทอ่าน แบบทดสอบ และ Lab">{progress}%</span>
                       </div>
                     </Link>
                   );
@@ -717,7 +786,7 @@ export default function DashboardPage() {
                             <div className="w-20 h-1.5 rounded-full bg-gray-100 overflow-hidden">
                               <div className="h-full rounded-full" style={{ width: `${progress}%`, background: isOverdue ? "#B83B3B" : progress === 100 ? "#0F766E" : "#C88A00" }} />
                             </div>
-                            <span className="text-muted">{progress}%</span>
+                            <span className="text-muted" title="ความคืบหน้าคำนวณจากกิจกรรมบังคับของรายวิชา เช่น วิดีโอ บทอ่าน แบบทดสอบ และ Lab">{progress}%</span>
                           </div>
                           {/* Workflow 27 ("Course Progress") — Overall Progress
                               ถ่วงน้ำหนัก (Lesson/Assessment/Lab/ผลประเมินหัวหน้า),
@@ -742,7 +811,7 @@ export default function DashboardPage() {
             </div>
           )}
 
-          <div className="grid grid-cols-3 gap-5 mb-8">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-8">
             <div className="card-surface rounded-2xl bg-white p-5">
               <div className="flex items-center gap-2 mb-3">
                 <Calendar size={15} className="text-teal" />
@@ -753,7 +822,7 @@ export default function DashboardPage() {
                   <div key={w} className="text-[10px] text-muted font-semibold pb-1">{w}</div>
                 ))}
                 {calendarCells.map((day, i) => (
-                  <div key={i} className="relative text-[11px] py-1.5 rounded" style={{ background: day === now.getDate() ? "#FBF1DC" : "transparent" }}>
+                  <div key={i} className="relative text-[11px] py-1.5 rounded" style={{ background: day === bangkokToday ? "#FBF1DC" : "transparent" }}>
                     {day ?? ""}
                     {day && dueDatesThisMonth.has(day) && (
                       <div
@@ -768,14 +837,10 @@ export default function DashboardPage() {
               {upcomingDeadlines.length > 0 && (
                 <div className="mt-3 pt-3 border-t border-gray-100 flex flex-col gap-1.5">
                   {upcomingDeadlines.map((d) => (
-                    <div key={d.enrollmentId} className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className="text-ink truncate">{d.title}</span>
+                    <div key={d.key} className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="text-ink truncate">{d.title} <span className="text-muted">· {d.typeLabel}</span></span>
                       <span className={`shrink-0 font-semibold ${d.overdue ? "text-red" : d.daysLeft <= 7 ? "text-amber" : "text-muted"}`}>
-                        {d.overdue
-                          ? `เกินกำหนดแล้ว ${Math.abs(d.daysLeft)} วัน`
-                          : d.daysLeft === 0
-                            ? "ครบกำหนดวันนี้"
-                            : `อีก ${d.daysLeft} วัน (${new Date(d.dueDate).toLocaleDateString("th-TH", { day: "numeric", month: "short" })})`}
+                        {formatDueDateLabel(d.daysLeft, d.dueDate)}
                       </span>
                     </div>
                   ))}
@@ -785,7 +850,7 @@ export default function DashboardPage() {
 
             {/* การแจ้งเตือน + คำแนะนำ — merged into one prioritized feed
                 (previously two separate full-width sections). */}
-            <div className="col-span-2 card-surface rounded-2xl bg-white p-5">
+            <div className="lg:col-span-2 card-surface rounded-2xl bg-white p-5">
               <div className="flex items-center gap-2 mb-3">
                 <Bell size={16} className="text-amber" />
                 <span className="text-[13.5px] font-bold text-ink">การแจ้งเตือนและคำแนะนำ</span>
@@ -796,16 +861,19 @@ export default function DashboardPage() {
               ) : (
                 <div className="flex flex-col gap-2">
                   {notices.map((n, i) => (
-                    <div
+                    <button
                       key={`n-${i}`}
-                      className="flex items-center gap-2 rounded-lg px-3 py-2 text-[12px]"
+                      type="button"
+                      onClick={() => n.href && router.push(n.href)}
+                      disabled={!n.href}
+                      className="w-full text-left flex items-center gap-2 rounded-lg px-3 py-2 text-[12px] disabled:cursor-default"
                       style={{
                         background: n.tone === "red" ? "#FDECEA" : n.tone === "amber" ? "#FBF1DC" : "#E6F4F2",
                         color: n.tone === "red" ? "#B3261E" : n.tone === "amber" ? "#7A4A12" : "#0F766E",
                       }}
                     >
-                      <AlertCircle size={13} className="shrink-0" /> {n.text}
-                    </div>
+                      <AlertCircle size={13} className="shrink-0" aria-hidden="true" /> {n.text}
+                    </button>
                   ))}
                   {recommendedCourses.map((r) => (
                     <button
@@ -836,16 +904,19 @@ export default function DashboardPage() {
         <>
           {/* Header metric row — same real data as before, minus "ปฏิบัติตาม
               บังคับ" (already shown on the ภาพรวมของฉัน tab, no need twice). */}
-          <div className="grid grid-cols-4 gap-3 mb-6">
-            <div className="col-span-2 card-surface rounded-2xl bg-white p-4 flex items-center gap-3">
-              <div className="w-11 h-11 rounded-full bg-ink text-white flex items-center justify-center font-bold text-[15px] shrink-0">
-                {(session?.user?.name ?? "?")[0].toUpperCase()}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-6">
+            <div className="sm:col-span-2 card-surface rounded-2xl bg-white p-4 flex items-center gap-3">
+              <div role="img" aria-label={`รูปโปรไฟล์ของ ${effectiveDisplayName ?? "ผู้ใช้"}`} className="w-11 h-11 rounded-full bg-ink text-white flex items-center justify-center font-bold text-[15px] shrink-0">
+                {profileInitials(effectiveDisplayName)}
               </div>
               <div className="text-[12px] min-w-0">
                 <div className="text-muted">ตำแหน่งปัจจุบัน</div>
                 <div className="font-semibold text-ink truncate">{profile?.teamInfo?.position ?? "ยังไม่มีข้อมูลตำแหน่ง"}</div>
                 <div className="text-muted mt-1.5">หัวหน้างาน</div>
-                <div className="font-semibold text-ink truncate">{profile?.teamInfo?.managerDisplayName ?? "ยังไม่มีข้อมูล"}</div>
+                <div className="font-semibold text-ink">{profile?.teamInfo?.managerDisplayName ?? "ยังไม่ได้กำหนดหัวหน้างาน กรุณาติดต่อ HR หรือผู้ดูแลระบบ"}</div>
+                {!profile?.teamInfo?.managerId && isAdmin && (
+                  <Link href="/admin/users" className="mt-2 inline-flex rounded-lg border border-teal px-2 py-1 text-[11px] font-semibold text-teal">กำหนดหัวหน้างาน</Link>
+                )}
                 {profile?.teamInfo?.mentorDisplayName && (
                   <>
                     <div className="text-muted mt-1.5">Mentor</div>
@@ -854,7 +925,7 @@ export default function DashboardPage() {
                 )}
               </div>
             </div>
-            <MetricCard icon={Route} label="ความคืบหน้าเส้นทางการเรียนรู้" value={pathProgressAvg === null ? "—" : `${pathProgressAvg}%`} />
+            <MetricCard icon={Route} label="ความคืบหน้าเส้นทางการเรียนรู้" value={pathProgressAvg === null ? "—" : `${pathProgressAvg}%`} title="ค่าเฉลี่ยเลขคณิตของเปอร์เซ็นต์ทุกวิชาในเส้นทาง ปัดเป็นจำนวนเต็มใกล้ที่สุด" />
             <MetricCard icon={ClipboardCheck} label="ความพร้อมด้านทักษะเฉลี่ย" value={skillReadinessAvg === null ? "—" : `${skillReadinessAvg}%`} />
           </div>
 
@@ -870,18 +941,24 @@ export default function DashboardPage() {
           )}
           {Array.from(pathsByTag.entries()).map(([tagName, tagCourses]) => (
             <div key={tagName} className="card-surface rounded-2xl bg-white p-5 mb-6">
-              <div className="text-[13.5px] font-bold text-ink mb-5">เส้นทางการเรียนรู้ ({tagName})</div>
+              <div className="flex items-center justify-between gap-3 mb-5">
+                <div className="text-[13.5px] font-bold text-ink">เส้นทางการเรียนรู้ ({tagName})</div>
+                <div className="text-[11px] text-muted" aria-label={`ปลดล็อกแล้ว ${tagCourses.filter((course) => !course.locked).length} จาก ${tagCourses.length} รายวิชา`}>
+                  ปลดล็อกแล้ว {tagCourses.filter((course) => !course.locked).length} จาก {tagCourses.length} รายวิชา
+                </div>
+              </div>
 
               <div className="flex items-start flex-wrap gap-y-5 mb-2">
                 {tagCourses.map((c, i) => {
                   const e = enrollmentByCourse[c.courseId];
-                  const locked = !!c.prerequisiteCourseId && !passedCourseIds.has(c.prerequisiteCourseId);
+                  const locked = c.locked === true;
                   const passedCourse = e?.status === "passed";
                   const inProgressCourse = e?.status === "in-progress";
                   const progress = courseProgress(c);
                   const StepInner = (
                     <div className="flex flex-col items-center gap-1.5 w-[130px]">
                       <div
+                        aria-label={passedCourse ? `${c.title} ผ่านแล้ว` : locked ? `${c.title} ถูกล็อก` : `ขั้นปัจจุบัน ${i + 1}: ${c.title}`}
                         className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-[13px] border-2 ${
                           passedCourse
                             ? "bg-teal border-teal text-white"
@@ -899,6 +976,11 @@ export default function DashboardPage() {
                         {passedCourse ? "ผ่านแล้ว" : inProgressCourse ? "กำลังเรียน" : locked ? "ล็อก" : "ยังไม่เริ่ม"}
                       </Pill>
                       <div className="text-[11px] text-muted">{progress}%</div>
+                      {locked && c.prerequisites?.[0] && (
+                        <Link href={`/course/${c.prerequisites[0].courseId}`} className="text-[10px] text-teal underline text-center" aria-label={c.lockReason}>
+                          {c.lockReason ?? `ต้องผ่าน ${c.prerequisites[0].code ?? c.prerequisites[0].courseId} · ${c.prerequisites[0].title ?? ""} ก่อน`}
+                        </Link>
+                      )}
                     </div>
                   );
                   return (
@@ -974,7 +1056,11 @@ export default function DashboardPage() {
               )}
             </div>
             {skillGaps.length === 0 ? (
-              <div className="text-[12.5px] text-muted py-4 text-center">ยังไม่มีข้อมูลช่องว่างทักษะสำหรับคุณ</div>
+              <div className="text-[12.5px] text-muted py-4 text-center">
+                <div className="text-[18px] font-bold text-ink">—</div>
+                <div>{skillStatus?.status === "NOT_CONFIGURED" ? "ยังไม่ได้กำหนดกรอบทักษะสำหรับการคำนวณ" : "ยังไม่ได้ประเมิน: ไม่มีหลักฐานทักษะที่ผ่านการรับรอง"}</div>
+                <div className="mt-1">ขั้นตอนถัดไป: {skillStatus?.nextAction ?? "ตรวจสอบการตั้งค่ากรอบทักษะกับผู้ดูแลระบบ"}</div>
+              </div>
             ) : !skillDetailExpanded ? (
               <div className="flex flex-col gap-2">
                 <div className="text-[11.5px] text-muted mb-1">ทักษะที่ควรพัฒนาก่อน (ต่ำสุด 3 อันดับ)</div>
@@ -1074,12 +1160,12 @@ export default function DashboardPage() {
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-5 mb-6 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-6 items-start">
             {/* การเติบโตในสายอาชีพ + Career Readiness — merged into one card
                 (previously a small header mini-card plus a separate
                 full-width checklist, both answering "am I ready for the
                 next role"). */}
-            <div className="col-span-2 card-surface rounded-2xl bg-white p-5">
+            <div className="lg:col-span-2 card-surface rounded-2xl bg-white p-5">
               <div className="flex items-center gap-2 mb-3">
                 <Rocket size={16} className="text-teal" />
                 <span className="text-[13.5px] font-bold text-ink">การเติบโตในสายอาชีพ</span>
@@ -1095,19 +1181,22 @@ export default function DashboardPage() {
                   </div>
                 </div>
               ) : (
-                <div className="text-[12px] text-muted mb-4">ยังไม่ได้ตั้งเป้าหมายตำแหน่งถัดไป — ให้หัวหน้างานตั้งได้ที่หน้าแผนพัฒนา</div>
+                <div className="text-[12px] text-muted mb-4">{profile?.teamInfo?.managerId ? "ยังไม่ได้ตั้งเป้าหมายตำแหน่งถัดไป — ให้หัวหน้างานกำหนดในหน้าแผนพัฒนา" : "ต้องกำหนดหัวหน้างานก่อน จึงจะกำหนดและทบทวนตำแหน่งเป้าหมายได้"}</div>
               )}
-              <div className="text-[12px] font-semibold text-ink mb-2">Career Readiness Checklist</div>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="text-[12px] font-semibold text-ink">รายการตรวจสอบความพร้อมในสายอาชีพ</div>
+                {readiness && <Pill tone={readiness.overallStatus === "APPROVED" ? "teal" : readiness.overallStatus === "READY_FOR_REVIEW" ? "amber" : "neutral"}>{readiness.overallStatus}</Pill>}
+              </div>
               {readiness && (
-                <div className="grid grid-cols-2 gap-x-6 gap-y-2">
-                  {readiness.metCriteria.map((c) => (
-                    <div key={c} className="flex items-center gap-2 text-[12px] text-ink">
-                      <CheckCircle2 size={14} className="text-teal shrink-0" /> {c}
-                    </div>
-                  ))}
-                  {readiness.pendingCriteria.map((c) => (
-                    <div key={c} className="flex items-center gap-2 text-[12px] text-gray-400">
-                      <span className="w-[14px] h-[14px] rounded-full border border-gray-300 shrink-0" /> {c}
+                <div className="grid grid-cols-1 gap-2">
+                  {readiness.criteria.map((criterion) => (
+                    <div key={criterion.key} className="rounded-xl border border-gray-100 p-3 text-[11.5px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-ink">{criterion.requirement}</span>
+                        <Pill tone={criterion.status === "MET" ? "teal" : criterion.status === "IN_PROGRESS" || criterion.status === "PENDING" ? "amber" : "neutral"}>{criterion.status}</Pill>
+                      </div>
+                      <div className="mt-1 text-muted">ผู้รับผิดชอบ: {criterion.owner} · ปัจจุบัน: {criterion.currentValue}</div>
+                      <div className="mt-1 text-ink">ขั้นตอนถัดไป: {criterion.nextAction}</div>
                     </div>
                   ))}
                 </div>
@@ -1130,6 +1219,8 @@ export default function DashboardPage() {
                       className="text-left rounded-xl border border-gray-100 p-2.5 hover:bg-gray-50"
                     >
                       <div className="text-[12px] font-semibold text-ink">{item.title}</div>
+                      {item.description && <div className="mt-1 text-[10.5px] text-muted">{item.description}</div>}
+                      {item.responsibleDisplayName && <div className="mt-1 text-[10.5px] text-muted">ผู้รับผิดชอบ: {item.responsibleDisplayName}</div>}
                       <div className="flex items-center justify-between mt-1">
                         <Pill tone={item.status === "completed" ? "teal" : item.status === "in_progress" ? "amber" : "neutral"}>
                           {STATUS_LABEL[item.status]}
@@ -1146,34 +1237,42 @@ export default function DashboardPage() {
                   ))
                 )}
               </div>
-              <div className="flex flex-wrap gap-1.5 mt-auto">
+              <div className="grid grid-cols-1 gap-2 mt-auto" aria-label="แบบฟอร์มเพิ่มเป้าหมายพัฒนา">
                 <input
                   value={newPlanGoalTitle}
                   onChange={(e) => setNewPlanGoalTitle(e.target.value)}
-                  placeholder="เพิ่มเป้าหมายใหม่..."
-                  className="flex-1 min-w-0 rounded-lg border border-gray-200 px-2 py-1.5 text-[11.5px]"
+                  placeholder="ชื่อเป้าหมายพัฒนา"
+                  aria-label="ชื่อเป้าหมายพัฒนา"
+                  className="rounded-lg border border-gray-200 px-2 py-1.5 text-[11.5px]"
                 />
+                <textarea value={newPlanGoalDescription} onChange={(e) => setNewPlanGoalDescription(e.target.value)} placeholder="รายละเอียด" aria-label="รายละเอียดเป้าหมายพัฒนา" className="rounded-lg border border-gray-200 px-2 py-1.5 text-[11.5px]" rows={2} />
+                <input value={newPlanGoalResponsible} onChange={(e) => setNewPlanGoalResponsible(e.target.value)} placeholder="ผู้รับผิดชอบ" aria-label="ผู้รับผิดชอบเป้าหมายพัฒนา" className="rounded-lg border border-gray-200 px-2 py-1.5 text-[11.5px]" />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="date"
                   value={newPlanGoalDeadline}
                   onChange={(e) => setNewPlanGoalDeadline(e.target.value)}
-                  className="rounded-lg border border-gray-200 px-2 py-1.5 text-[11.5px] shrink-0"
-                  style={{ width: 118 }}
+                  aria-label="วันครบกำหนดเป้าหมายพัฒนา"
+                  className="rounded-lg border border-gray-200 px-2 py-1.5 text-[11.5px]"
                 />
+                <select value={newPlanGoalStatus} onChange={(e) => setNewPlanGoalStatus(e.target.value as DevelopmentPlanItemView["status"])} aria-label="สถานะเป้าหมายพัฒนา" className="rounded-lg border border-gray-200 px-2 py-1.5 text-[11.5px]">
+                  <option value="not_started">ยังไม่เริ่ม</option><option value="in_progress">กำลังดำเนินการ</option><option value="completed">เสร็จแล้ว</option>
+                </select>
+                </div>
                 <button
                   onClick={addPlanGoal}
-                  disabled={savingPlanGoal || !newPlanGoalTitle.trim()}
-                  className="rounded-lg bg-teal text-white px-2.5 py-1.5 shrink-0 disabled:opacity-50"
-                  aria-label="เพิ่มเป้าหมาย"
+                  disabled={savingPlanGoal || !newPlanGoalTitle.trim() || !newPlanGoalDescription.trim() || !newPlanGoalResponsible.trim()}
+                  className="rounded-lg bg-teal text-white px-2.5 py-2 disabled:opacity-50"
+                  aria-label="เพิ่มเป้าหมายพัฒนา"
                 >
-                  <Plus size={14} />
+                  <span className="inline-flex items-center justify-center gap-1"><Plus size={14} /> เพิ่มเป้าหมายพัฒนา</span>
                 </button>
               </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-5">
-            <div className="col-span-2" />
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div className="hidden lg:block lg:col-span-2" />
             <div className="flex flex-col gap-4">
               <SidebarCard title="Feedback จากหัวหน้างานและ Mentor" icon={<MessageSquare size={14} className="text-teal" />}>
                 {ackError && <div className="text-[10.5px] text-red bg-redbg rounded-lg px-2 py-1 mb-2">{ackError}</div>}
@@ -1211,7 +1310,7 @@ export default function DashboardPage() {
               <SidebarCard title="ใบประกาศนียบัตรและ Badge" icon={<Award size={14} className="text-teal" />}>
                 <div className="flex flex-col gap-2 mb-3">
                   {certificates.length === 0 ? (
-                    <div className="text-[11.5px] text-muted">ยังไม่มีใบประกาศนียบัตร</div>
+                    <div className="text-[11.5px] text-muted">ยังไม่มีใบประกาศนียบัตร — จะได้รับเมื่อผ่านรายวิชาและเงื่อนไขการประเมินครบถ้วน</div>
                   ) : (
                     certificates.map((cert) => (
                       <div key={cert.certificateId} className="flex items-center gap-2 text-[12px]">
@@ -1228,9 +1327,11 @@ export default function DashboardPage() {
                   {profile?.badges.map((b) => (
                     <span
                       key={b.id}
+                      aria-label={`${b.label}: ${b.status === "UNLOCKED" ? "ปลดล็อกแล้ว" : "ยังล็อก"}, ความคืบหน้า ${b.progressCurrent} จาก ${b.progressRequired}`}
+                      title={b.earned && b.earnedAt ? `ได้รับเมื่อ ${new Date(b.earnedAt).toLocaleDateString("th-TH")}` : `${b.description} — ${b.progressCurrent}/${b.progressRequired}`}
                       className={`text-[10.5px] font-semibold px-2 py-1 rounded-full ${b.earned ? "bg-tealbg text-teal" : "bg-gray-100 text-gray-400"}`}
                     >
-                      {b.label}
+                      <span>{b.label}</span><span className="ml-1 text-[9.5px]">{b.status} · {b.progressCurrent}/{b.progressRequired}</span>
                     </span>
                   ))}
                 </div>
@@ -1243,9 +1344,9 @@ export default function DashboardPage() {
   );
 }
 
-function MetricCard({ icon: Icon, label, value }: { icon: any; label: string; value: string }) {
+function MetricCard({ icon: Icon, label, value, title }: { icon: any; label: string; value: string; title?: string }) {
   return (
-    <div className="card-surface rounded-2xl bg-white p-4 flex flex-col items-center justify-center text-center">
+    <div className="card-surface rounded-2xl bg-white p-4 flex flex-col items-center justify-center text-center" title={title}>
       <Icon size={18} className="text-teal mb-1.5" />
       <div className="text-[17px] font-bold text-ink">{value}</div>
       <div className="text-[10px] text-muted mt-0.5">{label}</div>

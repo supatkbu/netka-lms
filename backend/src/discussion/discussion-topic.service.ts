@@ -3,6 +3,9 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { Brackets, Repository } from "typeorm";
 import { DiscussionTopic, DiscussionTopicStatus, DiscussionVisibility } from "./discussion-topic.entity";
 import { DiscussionEditHistory } from "./discussion-edit-history.entity";
+import { DiscussionCategory } from "./discussion-category.entity";
+import { DiscussionReply } from "./discussion-reply.entity";
+import { DiscussionModerationLog } from "./discussion-moderation-log.entity";
 import { TeamService } from "../team/team.service";
 import { DepartmentService } from "../department/department.service";
 import { EnrollmentsService } from "../enrollments/enrollments.service";
@@ -11,6 +14,7 @@ import { PermissionsService } from "../permissions/permissions.service";
 import { RoleTier } from "../org-structure/role-tier.entity";
 import { scanTextForSecrets } from "./secret-pattern-scanner";
 import { TopicVectorService } from "../vector/topic-vector.service";
+import { sanitizeDiscussionText } from "./discussion-content-sanitizer";
 
 const MIN_FIELD_LENGTH = 15; // rule 3 — rejects "ระบบใช้ไม่ได้ แก้ยังไง"-style too-short questions, for real
 const AI_EXPLANATION_MIN_LENGTH = 10;
@@ -64,6 +68,8 @@ export class DiscussionTopicService implements OnApplicationBootstrap {
   constructor(
     @InjectRepository(DiscussionTopic) private repo: Repository<DiscussionTopic>,
     @InjectRepository(DiscussionEditHistory) private historyRepo: Repository<DiscussionEditHistory>,
+    @InjectRepository(DiscussionCategory) private categoryRepo: Repository<DiscussionCategory>,
+    @InjectRepository(DiscussionReply) private replyRepo: Repository<DiscussionReply>,
     private team: TeamService,
     private departments: DepartmentService,
     private enrollments: EnrollmentsService,
@@ -151,9 +157,17 @@ export class DiscussionTopicService implements OnApplicationBootstrap {
     input: CreateTopicInput,
     authorId: string,
     authorDisplayName: string | undefined,
-    asDraft?: boolean
+    asDraft?: boolean,
+    roles: string[] = []
   ): Promise<DiscussionTopic> {
     this.validateStructuredForm(input);
+    const category = await this.categoryRepo.findOneBy({ categoryId: input.categoryId });
+    if (!category) throw new BadRequestException("ไม่พบหมวดหมู่ที่เลือก");
+    if ((input.topicType === "announcement" || category.key === "announcement") && !roles?.includes("admin")) {
+      const roleTier = (["employee", "manager", "executive", "admin"] as RoleTier[]).find((role) => roles?.includes(role));
+      const instructor = !!input.courseId && (await this.permissions.hasPermission(authorId, roleTier, `Instructor:${input.courseId}`));
+      if (!instructor) throw new ForbiddenException("สร้าง Announcement ได้เฉพาะแอดมินหรือ Instructor ของรายวิชานี้");
+    }
 
     const secretWarnings = this.validateSecrets(input);
     if (secretWarnings.length > 0 && !input.confirmedSensitiveReview) {
@@ -175,7 +189,7 @@ export class DiscussionTopicService implements OnApplicationBootstrap {
       input.visibility ?? (input.courseId ? "course" : input.productTag ? "product_group" : "team");
 
     const topic = this.repo.create({
-      title: input.title,
+      title: sanitizeDiscussionText(input.title, "ชื่อกระทู้")!,
       categoryId: input.categoryId,
       topicType: input.topicType ?? "question",
       authorId,
@@ -189,10 +203,10 @@ export class DiscussionTopicService implements OnApplicationBootstrap {
       relatedSkill: input.relatedSkill,
       urgency: input.urgency ?? "normal",
       visibility,
-      body: input.body,
-      problem: input.problem,
-      desiredOutcome: input.desiredOutcome,
-      alreadyTried: input.alreadyTried,
+      body: sanitizeDiscussionText(input.body, "เนื้อหากระทู้"),
+      problem: sanitizeDiscussionText(input.problem, "ปัญหาที่พบ"),
+      desiredOutcome: sanitizeDiscussionText(input.desiredOutcome, "ผลลัพธ์ที่ต้องการ"),
+      alreadyTried: sanitizeDiscussionText(input.alreadyTried, "สิ่งที่ลองแล้ว"),
       envProduct: input.envProduct,
       envVersion: input.envVersion,
       envOS: input.envOS,
@@ -200,7 +214,7 @@ export class DiscussionTopicService implements OnApplicationBootstrap {
       envNetwork: input.envNetwork,
       envBrowserClient: input.envBrowserClient,
       envDeploymentType: input.envDeploymentType,
-      ownHypothesis: input.ownHypothesis,
+      ownHypothesis: sanitizeDiscussionText(input.ownHypothesis, "สมมติฐาน"),
       aiAssisted: !!input.aiAssisted,
       aiAssistedExplanation: input.aiAssistedExplanation,
       confirmedRedacted: !!input.confirmedRedacted,
@@ -291,7 +305,7 @@ export class DiscussionTopicService implements OnApplicationBootstrap {
   async listVisible(
     userId: string,
     roles: string[],
-    filters: { categoryId?: string; courseId?: string; productTag?: string; mine?: boolean }
+    filters: { categoryId?: string; courseId?: string; productTag?: string; mine?: boolean; q?: string }
   ): Promise<DiscussionTopic[]> {
     const all = await this.repo.find({ order: { isPinned: "DESC", lastActivityAt: "DESC" } });
     const visible: DiscussionTopic[] = [];
@@ -300,6 +314,15 @@ export class DiscussionTopicService implements OnApplicationBootstrap {
       if (filters.categoryId && t.categoryId !== filters.categoryId) continue;
       if (filters.courseId && t.courseId !== filters.courseId) continue;
       if (filters.productTag && t.productTag !== filters.productTag) continue;
+      if (filters.q) {
+        const query = filters.q.normalize("NFKC").trim().toLocaleLowerCase("th-TH");
+        const searchable = [t.title, t.body, t.problem, t.desiredOutcome, t.alreadyTried, t.ownHypothesis, t.productTag, t.relatedSkill, t.authorDisplayName, t.authorId]
+          .filter(Boolean)
+          .join(" ")
+          .normalize("NFKC")
+          .toLocaleLowerCase("th-TH");
+        if (!searchable.includes(query)) continue;
+      }
       if (await this.canView(userId, roles, t)) visible.push(t);
     }
     return visible;
@@ -339,6 +362,9 @@ export class DiscussionTopicService implements OnApplicationBootstrap {
     // its visibility level (canView only special-cases status==="draft"),
     // completely bypassing the real "เผยแพร่หัวข้อ" step.
     if (topic.status === "draft") throw new BadRequestException("กรุณาเผยแพร่กระทู้นี้ก่อน (ยังเป็นฉบับร่างอยู่)");
+    if (status === "resolved" || status === "closed") {
+      throw new BadRequestException("ต้องใช้ขั้นตอน resolve/close ที่ตรวจข้อมูลบังคับ ห้ามเปลี่ยนสถานะนี้โดยตรง");
+    }
     await this.assertCanModerate(topic, userId, roles);
     await this.repo.update(topicId, { status, lastActivityAt: new Date() });
     return this.repo.findOneByOrFail({ topicId });
@@ -347,7 +373,7 @@ export class DiscussionTopicService implements OnApplicationBootstrap {
   async resolve(
     topicId: string,
     rootCauseSummary: string,
-    acceptedReplyId: string | undefined,
+    acceptedReplyId: string,
     userId: string,
     roles: string[]
   ): Promise<DiscussionTopic> {
@@ -360,32 +386,59 @@ export class DiscussionTopicService implements OnApplicationBootstrap {
     if (!rootCauseSummary || rootCauseSummary.trim().length < MIN_FIELD_LENGTH) {
       throw new BadRequestException("กรุณาเขียนสรุป Root Cause ให้ละเอียดก่อนปิดเป็นแก้ไขปัญหาแล้ว (กฎข้อ 8)");
     }
+    if (!acceptedReplyId) throw new BadRequestException("ต้องเลือกคำตอบที่ได้รับการยอมรับก่อนเปลี่ยนเป็น RESOLVED");
+    const acceptedReply = await this.replyRepo.findOneBy({ replyId: acceptedReplyId });
+    if (!acceptedReply || acceptedReply.topicId !== topicId || acceptedReply.isHidden) {
+      throw new BadRequestException("คำตอบที่เลือกไม่อยู่ในกระทู้นี้หรือไม่พร้อมใช้งาน");
+    }
     await this.repo.update(topicId, {
       status: "resolved",
-      rootCauseSummary: rootCauseSummary.trim(),
+      rootCauseSummary: sanitizeDiscussionText(rootCauseSummary, "สรุป Root Cause"),
       acceptedReplyId,
+      acceptedBy: userId,
+      acceptedAt: new Date(),
       lastActivityAt: new Date(),
     });
     return this.repo.findOneByOrFail({ topicId });
   }
 
-  async close(topicId: string, userId: string, roles: string[]): Promise<DiscussionTopic> {
+  async close(topicId: string, closeReason: string, userId: string, roles: string[], userDisplayName?: string): Promise<DiscussionTopic> {
     const topic = await this.repo.findOneBy({ topicId });
     if (!topic) throw new NotFoundException("ไม่พบหัวข้อนี้");
     if (topic.status === "draft") throw new BadRequestException("กระทู้นี้ยังเป็นฉบับร่าง ยังไม่ได้เผยแพร่");
     const isAuthor = topic.authorId === userId;
     if (isAuthor && topic.status === "resolved") {
-      // employee-level right: close own resolved topic
+      if (!topic.acceptedReplyId || !topic.acceptedBy || !topic.acceptedAt) {
+        throw new BadRequestException("RESOLVED นี้ไม่มี accepted answer ที่สมบูรณ์ ต้องแก้ข้อมูลก่อนปิดกระทู้");
+      }
     } else {
       await this.assertCanModerate(topic, userId, roles);
     }
-    await this.repo.update(topicId, { status: "closed" });
+    const safeReason = sanitizeDiscussionText(closeReason, "เหตุผลที่ปิด");
+    await this.repo.manager.transaction(async (manager) => {
+      await manager.getRepository(DiscussionTopic).update(topicId, {
+        status: "closed",
+        closedBy: userId,
+        closedAt: new Date(),
+        closeReason: safeReason,
+        lastActivityAt: new Date(),
+      });
+      await manager.getRepository(DiscussionModerationLog).save(manager.getRepository(DiscussionModerationLog).create({
+        targetType: "topic",
+        topicId,
+        targetUserId: topic.authorId,
+        action: "close",
+        reason: safeReason!,
+        actedBy: userId,
+        actedByDisplayName: userDisplayName,
+      }));
+    });
     return this.repo.findOneByOrFail({ topicId });
   }
 
   async reopen(topicId: string, userId: string, roles: string[]): Promise<DiscussionTopic> {
     if (!roles?.includes("admin")) throw new ForbiddenException("เปิดหัวข้อที่ปิดแล้วอีกครั้งได้เฉพาะแอดมิน");
-    await this.repo.update(topicId, { status: "unanswered" });
+    await this.repo.update(topicId, { status: "unanswered", closedBy: undefined, closedAt: undefined, closeReason: undefined });
     return this.repo.findOneByOrFail({ topicId });
   }
 
@@ -401,6 +454,9 @@ export class DiscussionTopicService implements OnApplicationBootstrap {
     const topic = await this.repo.findOneBy({ topicId });
     if (!topic) throw new NotFoundException("ไม่พบหัวข้อนี้");
     await this.assertCanModerate(topic, userId, roles);
+    if (topic.status !== "resolved" || !topic.acceptedReplyId || !topic.acceptedBy || !topic.acceptedAt) {
+      throw new BadRequestException("โปรโมทเป็นองค์ความรู้ได้เฉพาะ RESOLVED ที่มี accepted answer และผู้อนุมัติครบ");
+    }
     await this.repo.update(topicId, {
       promotedToKnowledgeBase: true,
       promotedToKBBy: userId,

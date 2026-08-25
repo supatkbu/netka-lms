@@ -28,12 +28,16 @@ export class PermissionsService {
   // Admin picker — every real Keycloak user tagged with their real realm
   // role, so the picker reflects who can actually be granted/revoked
   // something (not a locally-invented user list).
-  async listUsersWithRoles(): Promise<{ userId: string; userDisplayName: string; roleTier: RoleTier }[]> {
+  async listUsersWithRoles(): Promise<{ userId: string; userDisplayName: string; roleTier: RoleTier; enabled: boolean }[]> {
     const perTier = await Promise.all(TIERS.map((tier) => this.keycloakAdmin.listUsersWithRole(tier)));
-    const result: { userId: string; userDisplayName: string; roleTier: RoleTier }[] = [];
+    const result: { userId: string; userDisplayName: string; roleTier: RoleTier; enabled: boolean }[] = [];
     perTier.forEach((users, i) => {
       for (const u of users) {
-        result.push({ userId: u.id, userDisplayName: displayName(u), roleTier: TIERS[i] });
+        // Keycloak keeps role-mappings intact for a disabled user (this is
+        // deliberate here, not a fallback) — a deactivated employee must
+        // still show up in this list so an admin can find and reactivate
+        // them; `enabled` just flags which ones can currently log in.
+        result.push({ userId: u.id, userDisplayName: displayName(u), roleTier: TIERS[i], enabled: u.enabled ?? true });
       }
     });
     return result;

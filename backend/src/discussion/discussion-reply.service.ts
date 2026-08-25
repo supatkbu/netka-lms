@@ -9,6 +9,7 @@ import { PermissionsService } from "../permissions/permissions.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { RoleTier } from "../org-structure/role-tier.entity";
 import { scanTextForSecrets } from "./secret-pattern-scanner";
+import { sanitizeDiscussionText } from "./discussion-content-sanitizer";
 
 const HELPFUL_VOTES_TO_TIER_UP = 3;
 
@@ -33,7 +34,10 @@ export class DiscussionReplyService {
     private notifications: NotificationsService
   ) {}
 
-  async listForTopic(topicId: string): Promise<DiscussionReply[]> {
+  async listForTopic(topicId: string, userId: string, roles: string[]): Promise<DiscussionReply[]> {
+    const topic = await this.topicRepo.findOneBy({ topicId });
+    if (!topic) throw new NotFoundException("ไม่พบหัวข้อนี้");
+    if (!(await this.topics.canView(userId, roles, topic))) throw new ForbiddenException("ไม่มีสิทธิ์ดูคำตอบของกระทู้นี้");
     return this.repo.find({ where: { topicId, isHidden: false }, order: { createdAt: "ASC" } });
   }
 
@@ -43,10 +47,12 @@ export class DiscussionReplyService {
     authorId: string,
     authorDisplayName: string | undefined,
     authorPosition: string | undefined,
-    authorDepartment: string | undefined
+    authorDepartment: string | undefined,
+    roles: string[] = []
   ): Promise<DiscussionReply> {
     const topic = await this.topicRepo.findOneBy({ topicId });
     if (!topic) throw new NotFoundException("ไม่พบหัวข้อนี้");
+    if (!(await this.topics.canView(authorId, roles, topic))) throw new ForbiddenException("ไม่มีสิทธิ์ตอบกระทู้นี้");
     if (topic.status === "closed") throw new BadRequestException("หัวข้อนี้ปิดการสนทนาแล้ว ไม่สามารถตอบเพิ่มได้");
 
     if (!input.aiAssisted === false && input.aiAssisted && (!input.aiAssistedExplanation || input.aiAssistedExplanation.trim().length < 10)) {
@@ -65,7 +71,7 @@ export class DiscussionReplyService {
         authorDisplayName,
         authorPosition,
         authorDepartment,
-        body: input.body,
+        body: sanitizeDiscussionText(input.body, "เนื้อหาคำตอบ")!,
         answerType: input.answerType as any,
         confidenceLabel: input.confidenceLabel as any,
         aiAssisted: !!input.aiAssisted,
@@ -193,12 +199,19 @@ export class DiscussionReplyService {
 
   // Rule 8 — the topic author picks "the answer that solved it," separate
   // from Tier-3 Verified (which requires a real expert).
-  async acceptAsSolution(replyId: string, userId: string): Promise<DiscussionReply> {
+  async acceptAsSolution(replyId: string, userId: string, userDisplayName?: string): Promise<DiscussionReply> {
     const reply = await this.repo.findOneBy({ replyId });
     if (!reply) throw new NotFoundException("ไม่พบคำตอบนี้");
     const topic = await this.topicRepo.findOneByOrFail({ topicId: reply.topicId });
     if (topic.authorId !== userId) throw new ForbiddenException("เฉพาะเจ้าของหัวข้อเท่านั้นที่เลือกคำตอบที่ช่วยแก้ปัญหาได้");
-    await this.topicRepo.update(topic.topicId, { acceptedReplyId: replyId });
+    if (topic.status === "closed") throw new BadRequestException("กระทู้นี้ปิดการสนทนาแล้ว");
+    await this.topicRepo.update(topic.topicId, {
+      acceptedReplyId: replyId,
+      acceptedBy: userId,
+      acceptedByDisplayName: userDisplayName,
+      acceptedAt: new Date(),
+      lastActivityAt: new Date(),
+    });
     return reply;
   }
 }

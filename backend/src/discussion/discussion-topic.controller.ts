@@ -44,7 +44,12 @@ class CreateTopicDto {
 
 class ResolveTopicDto {
   @IsString() @IsNotEmpty() rootCauseSummary: string;
-  @IsOptional() @IsString() acceptedReplyId?: string;
+  @IsString() @IsNotEmpty() acceptedReplyId: string;
+}
+
+class CloseTopicDto {
+  @IsString() @IsNotEmpty() closeReason: string;
+  @IsOptional() @IsString() userDisplayName?: string;
 }
 
 class SetStatusDto {
@@ -76,9 +81,10 @@ export class DiscussionTopicController {
     @Query("courseId") courseId: string | undefined,
     @Query("productTag") productTag: string | undefined,
     @Query("mine") mine: string | undefined,
+    @Query("q") q: string | undefined,
     @Req() req: any
   ) {
-    return this.service.listVisible(req.user?.sub, req.user?.roles, { categoryId, courseId, productTag, mine: mine === "true" });
+    return this.service.listVisible(req.user?.sub, req.user?.roles, { categoryId, courseId, productTag, mine: mine === "true", q });
   }
 
   @Get(":id")
@@ -91,7 +97,7 @@ export class DiscussionTopicController {
   @Permission("เข้าถึงกระดานสนทนา")
   async create(@Body() dto: CreateTopicDto, @Req() req: any) {
     await this.moderation.assertNotSuspended(req.user?.sub);
-    return this.service.create(dto as any, req.user?.sub, dto.authorDisplayName, dto.asDraft);
+    return this.service.create(dto as any, req.user?.sub, dto.authorDisplayName, dto.asDraft, req.user?.roles);
   }
 
   @Post(":id/publish")
@@ -120,8 +126,8 @@ export class DiscussionTopicController {
   }
 
   @Post(":id/close")
-  close(@Param("id") id: string, @Req() req: any) {
-    return this.service.close(id, req.user?.sub, req.user?.roles);
+  close(@Param("id") id: string, @Body() dto: CloseTopicDto, @Req() req: any) {
+    return this.service.close(id, dto.closeReason, req.user?.sub, req.user?.roles, dto.userDisplayName);
   }
 
   @Post(":id/reopen")

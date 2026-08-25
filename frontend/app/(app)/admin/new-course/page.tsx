@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   CheckCircle2, ClipboardCheck, FlaskConical, Plus, Settings2, ShieldCheck, Sparkles, UploadCloud,
@@ -90,6 +90,7 @@ export default function AdminPage() {
   // longer a placeholder default, since these have to match an actual seeded
   // skill's name for the table's selection-highlight to recognize them.
   const [skillTags, setSkillTags] = useState<string[]>([]);
+  const skillTagSaveQueue = useRef<Promise<void>>(Promise.resolve());
   // Content Review (Section 8 of the plan) — the admin publishing this
   // course IS the reviewer here (no separate L&D Lead role/account exists
   // in this app), so this step is a real self-review checkbox gate rather
@@ -117,6 +118,7 @@ export default function AdminPage() {
     const courseId = params.get("courseId");
     const step = params.get("step");
     if (courseId) setCreatedCourseId(courseId);
+    if (step === "content") setActive(1);
     if (step === "review") setActive(5);
   }, []);
 
@@ -157,6 +159,40 @@ export default function AdminPage() {
     return id;
   };
 
+  const handleSkillTagsChange = (tags: string[]) => {
+    setSkillTags(tags);
+    if (createdCourseId) {
+      skillTagSaveQueue.current = skillTagSaveQueue.current
+        .catch(() => undefined)
+        .then(async () => {
+          await api.admin.updateCourseSkillTags(createdCourseId, tags);
+        })
+        .catch((err: Error) => {
+          setCreateError(`บันทึกแท็กทักษะไม่สำเร็จ: ${err.message}`);
+        });
+    }
+  };
+
+  const handleStepSelect = async (step: number) => {
+    if (step === 0 || createdCourseId) {
+      setActive(step);
+      return;
+    }
+    if (!shortname.trim() || !fullname.trim()) {
+      setCreateError("กรุณากรอกรหัสและชื่อรายวิชาก่อนข้ามไปขั้นตอนอื่น");
+      return;
+    }
+    setCreatingCourse(true);
+    try {
+      await ensureCourseCreated();
+      setActive(step);
+    } catch (err: any) {
+      setCreateError(`สร้างรายวิชาไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setCreatingCourse(false);
+    }
+  };
+
   const handleNext = async () => {
     if (active !== 0 || createdCourseId) {
       setActive((a) => Math.min(a + 1, 6));
@@ -176,14 +212,14 @@ export default function AdminPage() {
 
   return (
     <div className="p-8 max-w-5xl mx-auto">
-      <h1 className="font-bold text-2xl text-ink mb-1">สร้างรายวิชาใหม่</h1>
-      <p className="text-[13px] text-muted mb-6">สร้างและเผยแพร่รายวิชาใหม่เข้าสู่ Course Catalog</p>
+      <h1 className="font-bold text-2xl text-ink mb-1">{createdCourseId ? "จัดการรายวิชา" : "สร้างรายวิชาใหม่"}</h1>
+      <p className="text-[13px] text-muted mb-6">{createdCourseId ? "แก้ไขเนื้อหา แบบทดสอบ งานปฏิบัติ และการตั้งค่าของรายวิชาที่เลือก" : "สร้างและเผยแพร่รายวิชาใหม่เข้าสู่ Course Catalog"}</p>
 
       <div className="flex gap-2 mb-8">
         {STEPS.map((s, i) => (
           <button
             key={i}
-            onClick={() => setActive(i)}
+            onClick={() => void handleStepSelect(i)}
             className="flex-1 rounded-2xl border p-4 text-center transition-colors"
             style={{ borderColor: active === i ? "#C88A00" : "#E5E7EB", background: active === i ? "#FBF1DC" : "#fff" }}
           >
@@ -426,7 +462,7 @@ export default function AdminPage() {
                 <Sparkles size={14} className="text-teal" />
                 <div className="text-[12.5px] font-bold text-ink">แท็กทักษะของรายวิชา (Competency Framework)</div>
               </div>
-              <CompetencyTagStep selectedTags={skillTags} onChange={setSkillTags} />
+              <CompetencyTagStep selectedTags={skillTags} onChange={handleSkillTagsChange} />
             </div>
           </div>
         )}

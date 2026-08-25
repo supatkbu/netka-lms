@@ -14,22 +14,31 @@ docker compose up -d
 
 ## 2. เข้าใช้งานหน้าเว็บหลัก (Netka Academy)
 
-เปิด **http://172.24.109.228:3000**  (⚠ ไม่ใช่ `localhost:3000` — NEXTAUTH_URL/KEYCLOAK_ISSUER ผูกไว้กับ IP นี้ตายตัว
-เปิดผ่าน localhost แล้ว sign-in จะพากลับมาที่ 172.24.109.228:3000 เสมอ ทำให้ session cookie ไม่ตรงกับ origin ที่เปิดค้างไว้
-— ยืนยันซ้ำอีกครั้งในรอบตรวจ 2026-08-11 ว่ายังเป็นแบบนี้)
+เปิด **http://localhost:3000** (⚠ อัปเดต 2026-08-21: เอกสารก่อนหน้านี้ระบุ IP ผ่าน ZeroTier
+`172.24.109.228:3000` แต่ค่านั้นถูก revert กลับมาเป็น localhost-only ตั้งแต่ 2026-08-14 แล้ว —
+`docker-compose.yml` ปัจจุบัน bind ทั้ง frontend/keycloak เข้ากับ `127.0.0.1` เท่านั้น ไม่เปิดผ่าน IP นั้นอีกต่อไป
+ดู comment ใน `docker-compose.yml` และ `docker-compose.yml.bak-20260814-before-zerotier-revert` ถ้าต้องเปิด LAN อีกครั้งในอนาคต)
 
 1. กดปุ่ม **"เข้าสู่ระบบผ่าน SSO องค์กร"**
-2. ระบบจะพาไปหน้า Login ของ Keycloak (`172.24.109.228:8081`, ไม่ใช่ `localhost:8081`)
+2. ระบบจะพาไปหน้า Login ของ Keycloak (`localhost:8081`)
 3. สำหรับ smoke test ให้ใช้บัญชีด้านล่าง โดยอ่านรหัสผ่านจากไฟล์ local-only ที่กำหนดไว้
 4. หลังล็อกอินสำเร็จ จะถูกพากลับมาที่ระบบ พร้อมเมนูซ้ายมือที่ตรงกับบทบาทของบัญชีนั้น
 
 ### บัญชีทดสอบ (Realm: `netka-academy`)
 
-| Username | บทบาท | มองเห็นเมนู | แหล่งรหัสผ่าน |
-|---|---|---|---|
-| `sso-smoke-test` | พนักงาน (`employee`) | หน้าหลัก, เลือกรายวิชา, เส้นทางการเรียนรู้ | `.secrets/sso-smoke.env` (local-only, ห้าม commit) |
+> **อัปเดต 2026-08-21:** ตรวจสอบ live users จริงผ่าน Keycloak admin API แล้ว — realm ปัจจุบันมีผู้ใช้ทั้งหมดเพียง
+> 5 บัญชี: `admin`, `supat`, `test.admin`, `test.manager`, `test.executive`. บัญชี `sso-smoke-test`
+> ที่เอกสารเดิมอ้างถึง **ไม่มีอยู่จริงในระบบแล้ว** (มีแต่ตัวแปร `.secrets/sso-smoke.env` และสคริปต์ที่ยังอ้างถึงมันอยู่ —
+> ต้องสร้างบัญชีใหม่ใน Keycloak หรือแก้สคริปต์ให้ใช้บัญชีที่มีอยู่จริงก่อนจะรัน `test-sso-smoke.ps1` ได้สำเร็จ)
 
-บัญชีนี้ใช้ทดสอบ authorization-code flow, NextAuth session, Dashboard และ protected Backend API แบบ end-to-end โดยไม่บันทึกรหัสผ่านลงในเอกสาร รันซ้ำได้ด้วย:
+| Username | บทบาท | หมายเหตุ | แหล่งรหัสผ่าน |
+|---|---|---|---|
+| `test.executive` | ผู้บริหาร (`executive`) | ใช้ทดสอบ Executive Dashboard | `.secrets/test-executive.env` (local-only, ห้าม commit) |
+| `test.manager` | หัวหน้างาน (`manager`) | ใช้ทดสอบ Team Dashboard | `.secrets/test-manager.env` (local-only, ห้าม commit) |
+| `test.admin` | ผู้ดูแลระบบ (`admin`) | ต้องตั้งรหัสผ่านใหม่ + TOTP ก่อนใช้ (requiredActions: CONFIGURE_TOTP, UPDATE_PASSWORD) | ไม่มีไฟล์ .secrets เฉพาะ — รีเซ็ตผ่าน Keycloak Admin Console |
+| `supat` | พนักงาน (`employee`) | บัญชีพนักงานจริง | Secret ภายในเครื่อง |
+
+บัญชี `sso-smoke-test` (ถ้าถูกสร้างขึ้นใหม่ในอนาคต) มีไว้ใช้ทดสอบ authorization-code flow, NextAuth session, Dashboard และ protected Backend API แบบ end-to-end โดยไม่บันทึกรหัสผ่านลงในเอกสาร รันซ้ำได้ด้วย:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File ".\scripts\test-sso-smoke.ps1"

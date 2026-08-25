@@ -31,7 +31,14 @@ export class CertificatesController {
   async verify(@Param("code") code: string) {
     const cert = await this.service.findByVerificationCode(code);
     return {
-      valid: true,
+      // Still findable (see findByVerificationCode's own reasoning — this
+      // returns the row rather than 404ing so a genuinely-issued-then-
+      // revoked code reads as "revoked", not "fake/mistyped"), but `valid`
+      // now reflects revocation too, not just expiry — a third party
+      // scanning this code shouldn't see "valid" for a certificate the
+      // learner was reset off of (see CertificatesService.revokeForCourseReset).
+      valid: !cert.revoked,
+      revoked: cert.revoked,
       certificateNumber: cert.certificateNumber,
       userDisplayName: cert.userDisplayName,
       courseTitle: cert.courseTitle,
@@ -52,6 +59,16 @@ export class CertificatesController {
     const isAdmin = req.user?.roles?.includes("admin");
     if (!isAdmin && req.user?.sub !== cert.userId) {
       throw new ForbiddenException("ดาวน์โหลดใบประกาศนียบัตรของผู้อื่นไม่ได้");
+    }
+    // A revoked certificate (see CertificatesService.revokeForCourseReset)
+    // is already hidden from findForUser's list, but the PDF route is keyed
+    // by certificateId, not by list membership — without this, a learner
+    // who already had this URL open (or bookmarked it) before their reset
+    // could still download a "valid-looking" PDF for a course they no
+    // longer show as completed. Admin can still pull it up for audit
+    // purposes (e.g. confirming what a since-reset learner actually held).
+    if (cert.revoked && !isAdmin) {
+      throw new ForbiddenException("ใบประกาศนียบัตรนี้ถูกเพิกถอนแล้ว");
     }
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `inline; filename="${cert.certificateNumber}.pdf"`);

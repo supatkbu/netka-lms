@@ -41,6 +41,11 @@ import { KnowledgeCheckModule } from "./knowledge-check/knowledge-check.module";
 import { TeamScoringSettingsModule } from "./team-scoring/team-scoring-settings.module";
 import { TrainingSessionsModule } from "./training-sessions/training-sessions.module";
 import { SkillWorkspaceModule } from "./skill-workspace/skill-workspace.module";
+import { PdpaModule } from "./pdpa/pdpa.module";
+import {
+  getReportingDatabaseConfig,
+  isTypeOrmSynchronizeEnabled,
+} from "./migrations/environment";
 
 @Module({
   imports: [
@@ -49,15 +54,18 @@ import { SkillWorkspaceModule } from "./skill-workspace/skill-workspace.module";
     // Reporting/analytics DB — PostgreSQL, per System Architecture doc.
     // Moodle's own MariaDB is accessed read-only via the Moodle Web Service API,
     // not through TypeORM directly, to avoid coupling to Moodle's internal schema.
-    TypeOrmModule.forRoot({
-      type: "postgres",
-      host: process.env.PG_HOST || "localhost",
-      port: Number(process.env.PG_PORT) || 5432,
-      username: process.env.PG_USER || "lms",
-      password: process.env.PG_PASSWORD || "lms",
-      database: process.env.PG_DATABASE || "lms_reporting",
-      autoLoadEntities: true,
-      synchronize: process.env.NODE_ENV !== "production", // dev only — use migrations in prod
+    TypeOrmModule.forRootAsync({
+      // ConfigModule.forRoot loads a local .env before this factory executes.
+      // Production values still come from the container environment.
+      useFactory: () => ({
+        type: "postgres" as const,
+        ...getReportingDatabaseConfig(),
+        autoLoadEntities: true,
+        // Off by default everywhere. TYPEORM_SYNCHRONIZE=true is accepted only
+        // outside production; environment.ts makes it impossible in production.
+        synchronize: isTypeOrmSynchronizeEnabled(),
+        migrationsRun: false,
+      }),
     }),
 
     CoursesModule,
@@ -97,6 +105,7 @@ import { SkillWorkspaceModule } from "./skill-workspace/skill-workspace.module";
     TeamScoringSettingsModule,
     TrainingSessionsModule,
     SkillWorkspaceModule,
+    PdpaModule,
   ],
 })
 export class AppModule implements NestModule {

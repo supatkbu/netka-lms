@@ -124,6 +124,15 @@ export class DiscussionTopic {
   @Column({ nullable: true })
   acceptedReplyId?: string;
 
+  @Column({ nullable: true })
+  acceptedBy?: string;
+
+  @Column({ nullable: true })
+  acceptedByDisplayName?: string;
+
+  @Column({ type: "timestamp", nullable: true })
+  acceptedAt?: Date;
+
   // Required (rule 8) before a topic can move to "resolved" — see
   // DiscussionTopicService.resolve().
   @Column({ type: "text", nullable: true })
@@ -229,6 +238,15 @@ export class DiscussionTopic {
 
   @Column({ type: "timestamp", nullable: true })
   lastActivityAt?: Date;
+
+  @Column({ nullable: true })
+  closedBy?: string;
+
+  @Column({ type: "timestamp", nullable: true })
+  closedAt?: Date;
+
+  @Column({ type: "text", nullable: true })
+  closeReason?: string;
 
   @Column({ default: false })
   isRedactedRequested: boolean;

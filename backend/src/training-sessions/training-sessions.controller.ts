@@ -42,6 +42,12 @@ class CreateSessionDto {
   @Min(1)
   capacity: number;
 
+  // ผู้สอน — free-text, optional (same §3 "no separate entity" philosophy
+  // as `location`; see training-session.entity.ts).
+  @IsOptional()
+  @IsString()
+  instructor?: string;
+
   @IsOptional()
   @IsString()
   createdByDisplayName?: string;
@@ -68,6 +74,13 @@ class UpdateSessionDto {
   @IsInt()
   @Min(1)
   capacity?: number;
+
+  // "" (empty string from the admin clearing the input) is intentionally
+  // allowed through here — the service below treats `!== undefined` as
+  // "field was submitted", so clearing it is a valid edit, not a no-op.
+  @IsOptional()
+  @IsString()
+  instructor?: string;
 
   @IsOptional()
   @IsIn(["cancelled"])

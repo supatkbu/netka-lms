@@ -2,6 +2,7 @@ import { Body, Controller, ForbiddenException, Get, Param, Post, Req } from "@ne
 import { IsArray, IsNotEmpty, IsNumber, IsOptional, IsString, Max, Min, ValidateNested } from "class-validator";
 import { Type } from "class-transformer";
 import { ProgressService } from "./progress.service";
+import { LogsPiiAccess } from "../audit/pii-access.decorator";
 
 // Workflow 28 ("การประเมินโดยหัวหน้า") ขั้นตอน 7 "ให้คะแนน Skill" — ต่อ skill
 // หนึ่งแถว, เขียนเป็น ManagerSkillEvaluation (ดู ProgressService.createCourseEvaluation)
@@ -50,7 +51,11 @@ export class ProgressController {
     });
   }
 
+  // :userId-scoped personal-data reads — tagged @LogsPiiAccess() (per-user
+  // progress/evaluation history is exactly the "enrollment/progress
+  // endpoints for a specific user" category this Phase 2 sweep targets).
   @Get("course-evaluations/:userId/:courseId")
+  @LogsPiiAccess()
   async listForUser(@Param("userId") userId: string, @Param("courseId") courseId: string, @Req() req: any) {
     if (!(await this.service.canView(req.user?.sub, req.user?.roles, userId))) {
       throw new ForbiddenException("ดูผลประเมินได้เฉพาะของตัวเองหรือของสมาชิกในทีมคุณเท่านั้น");
@@ -59,6 +64,7 @@ export class ProgressController {
   }
 
   @Get("overall/:userId/:courseId")
+  @LogsPiiAccess()
   async overall(@Param("userId") userId: string, @Param("courseId") courseId: string, @Req() req: any) {
     if (!(await this.service.canView(req.user?.sub, req.user?.roles, userId))) {
       throw new ForbiddenException("ดูความคืบหน้าได้เฉพาะของตัวเองหรือของสมาชิกในทีมคุณเท่านั้น");

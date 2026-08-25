@@ -22,12 +22,36 @@ export const LEVEL_COLOR: Record<CourseLevel, string> = {
 };
 
 export const LEVEL_LABEL: Record<CourseLevel, string> = {
-  "101": "Beginner",
-  "201": "Intermediate",
-  "301": "Advanced",
-  "401": "Advanced",
-  "501": "Advanced",
+  "101": "ระดับเริ่มต้น",
+  "201": "ระดับกลาง",
+  "301": "ระดับขั้นสูง",
+  "401": "ระดับขั้นสูง",
+  "501": "ระดับขั้นสูง",
 };
+
+export function getOverviewDueLabel(dueDate: string | null | undefined, today: string | Date = new Date()): string {
+  if (!dueDate) return "ไม่มีกำหนดเวลา";
+  const due = new Date(`${dueDate}T00:00:00`);
+  const todayDate = typeof today === "string" ? new Date(`${today}T00:00:00`) : new Date(today);
+  todayDate.setHours(0, 0, 0, 0);
+  const diffDays = Math.round((due.getTime() - todayDate.getTime()) / (24 * 60 * 60 * 1000));
+
+  if (diffDays < 0) return `เกินกำหนด ${Math.abs(diffDays)} วัน`;
+  if (diffDays === 0) return "ครบกำหนดวันนี้";
+
+  const label = due.toLocaleDateString("th-TH", { day: "numeric", month: "short" });
+  return `อีก ${diffDays} วัน (${label})`;
+}
+
+export function getCourseCardCtaLabel({
+  status,
+}: {
+  status?: "passed" | "in-progress" | "overdue" | "not-started" | "completed" | string;
+}): string {
+  if (status === "passed" || status === "completed") return "ดูใบประกาศ";
+  if (status === "in-progress" || status === "overdue") return "เรียนต่อ";
+  return "ลงทะเบียนเรียน";
+}
 
 // Course-code -> logo lookup. Drop files in public/courses/ and add an entry
 // here; courses without one just show the level accent bar with no image.
@@ -60,7 +84,9 @@ export default function CourseCard({
   const accentColor = LEVEL_COLOR[course.level] ?? "#6366f1";
 
   const passed = statusLabel === "จบแล้ว";
-  const ctaLabel = passed ? "ดูใบประกาศ" : progress > 0 ? "เรียนต่อ" : "ลงทะเบียนเรียน";
+  const ctaLabel = getCourseCardCtaLabel({
+    status: passed ? "passed" : statusLabel === "เกินกำหนด" ? "overdue" : statusLabel === "กำลังเรียน" ? "in-progress" : "not-started",
+  });
 
   const body = (
     <>
@@ -96,21 +122,24 @@ export default function CourseCard({
         <div className="text-[11px] text-muted mb-2">
           {enrolledCount ? `👥 ${enrolledCount} คนกำลังเรียน` : ""}
           {enrolledCount && dueDate ? " · " : ""}
-          {dueDate ? `⏰ ครบกำหนด ${dueDate}` : ""}
+          {dueDate ? `⏰ ${getOverviewDueLabel(dueDate)}` : ""}
         </div>
       )}
 
       {locked ? (
         <div className="flex items-center gap-1.5 rounded-lg px-3 py-2 bg-gray-100 text-[11.5px] text-muted">
-          <Lock size={12} /> ต้องผ่าน {course.prerequisiteCourseCode} ก่อน
+          <Lock size={12} /> ต้องผ่าน {course.prerequisiteCourseCode ?? course.prerequisiteCourseId} · {course.prerequisiteCourseTitle ?? "รายวิชาก่อนหน้า"} ก่อน
         </div>
       ) : progress > 0 ? (
         <div className="mb-2">
-          <div className="rounded-full h-1.5 mb-1" style={{ background: "#EEF0F3" }}>
-            <div
-              className="rounded-full h-1.5"
-              style={{ width: `${progress}%`, background: progress === 100 ? "#0F766E" : "#C88A00" }}
-            />
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <div className="rounded-full h-1.5 flex-1" style={{ background: "#EEF0F3" }}>
+              <div
+                className="rounded-full h-1.5"
+                style={{ width: `${progress}%`, background: progress === 100 ? "#0F766E" : "#C88A00" }}
+              />
+            </div>
+            <span className="text-[11px] font-semibold text-muted">{progress}%</span>
           </div>
           <span className="text-[11px] text-muted">{statusLabel}</span>
         </div>
@@ -133,7 +162,7 @@ export default function CourseCard({
 
   if (locked) {
     return (
-      <div className="rounded-2xl border border-gray-200 bg-white overflow-hidden opacity-60 cursor-not-allowed">
+      <div className="rounded-2xl border border-gray-200 bg-white overflow-hidden opacity-70 cursor-not-allowed" role="note" tabIndex={0} aria-label={course.lockReason ?? `รายวิชาถูกล็อก ต้องผ่าน ${course.prerequisiteCourseCode ?? course.prerequisiteCourseId} ${course.prerequisiteCourseTitle ?? ""} ก่อน`}>
         <div className="h-[5px]" style={{ background: accentColor }} />
         <div className="p-5">{body}</div>
       </div>

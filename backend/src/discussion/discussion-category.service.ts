@@ -11,10 +11,10 @@ const SEED: { key: string; name: string; description: string; sortOrder: number 
   { key: "product_knowledge", name: "Product Knowledge", description: "NDPP, NLG, NSDX, SMS, Enxus, EnTelligence", sortOrder: 2 },
   { key: "technical_support", name: "Technical Support", description: "Installation, Configuration, Network, Database", sortOrder: 3 },
   { key: "case_study", name: "Case Study", description: "ปัญหาจริงจากลูกค้าหรือโครงการ", sortOrder: 4 },
-  { key: "troubleshooting", name: "Troubleshooting", description: "Error, Log, Service Down และ Performance", sortOrder: 5 },
+  { key: "troubleshooting", name: "Troubleshooting", description: "การวิเคราะห์ Error, Log และ Performance สำหรับแลกเปลี่ยนความรู้", sortOrder: 5 },
   { key: "best_practice", name: "Best Practice", description: "แนวทางติดตั้งและแก้ปัญหาที่ได้รับการยืนยัน", sortOrder: 6 },
   { key: "project_experience", name: "Project Experience", description: "บทเรียนจากการทำโครงการ", sortOrder: 7 },
-  { key: "general_knowledge", name: "General Knowledge", description: "ความรู้ที่เกี่ยวข้องกับงาน", sortOrder: 8 },
+  { key: "general_knowledge", name: "Knowledge Management", description: "องค์ความรู้ที่รวบรวม ตรวจสอบ และพร้อมนำกลับมาใช้", sortOrder: 8 },
   { key: "announcement", name: "Announcement", description: "ข่าวจากผู้ดูแลระบบหรือผู้สอน", sortOrder: 9 },
 ];
 
@@ -39,8 +39,16 @@ export class DiscussionCategoryService implements OnModuleInit {
 
   async onModuleInit() {
     const count = await this.repo.count();
-    if (count > 0) return;
-    await this.repo.save(SEED.map((s) => this.repo.create(s)));
+    if (count === 0) {
+      await this.repo.save(SEED.map((s) => this.repo.create(s)));
+      return;
+    }
+    for (const canonical of SEED.filter((item) => ["troubleshooting", "general_knowledge"].includes(item.key))) {
+      const current = await this.repo.findOneBy({ key: canonical.key });
+      if (current && (current.name !== canonical.name || current.description !== canonical.description)) {
+        await this.repo.update(current.categoryId, { name: canonical.name, description: canonical.description });
+      }
+    }
   }
 
   async listWithSummary(): Promise<DiscussionCategorySummary[]> {

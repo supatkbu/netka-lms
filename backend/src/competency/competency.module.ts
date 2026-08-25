@@ -5,6 +5,7 @@ import { IsIn, IsNotEmpty, IsOptional, IsString } from "class-validator";
 import { CompetencyCategory, CompetencySkill } from "./competency-skill.entity";
 import { Competency, CompetencyStatus } from "./competency.entity";
 import { Roles } from "../auth/roles.guard";
+import { assertSkillSemantic, isKpiSemanticSkill } from "./skill-semantics";
 
 const CATEGORIES: CompetencyCategory[] = [
   "Product Knowledge", "Technical Skill", "Project & Delivery", "Sales & Presales",
@@ -23,7 +24,7 @@ const SEED: Record<CompetencyCategory, string[]> = {
   "Sales & Presales": ["Consultative Selling", "Demo", "Proposal", "TOR/RFP", "Negotiation"],
   "Communication": ["Email", "Meeting Summary", "Cross-team", "Escalation"],
   "Customer & Support": ["Incident", "SLA", "RCA", "Ticket", "User Training"],
-  "Management & Leadership": ["Planning", "Coaching", "KPI", "Retention"],
+  "Management & Leadership": ["Planning", "Coaching", "Retention"],
   "Learning & KM": ["Course Design", "Quiz", "Skill Matrix", "Learning Path", "KB"],
 };
 
@@ -99,11 +100,15 @@ export class CompetencyService implements OnModuleInit {
     ]);
     const nameById = new Map(competencies.map((c) => [c.competencyId, c.name]));
     return skills
+      // Quarantine legacy KPI-as-skill rows without deleting production data.
+      // A controlled backfill can archive/remap them after AG05/AG02 review.
+      .filter((s) => !isKpiSemanticSkill(s.name))
       .map((s) => ({ ...s, competencyName: nameById.get(s.competencyId) }))
       .sort((a, b) => (a.competencyName ?? "").localeCompare(b.competencyName ?? "") || a.name.localeCompare(b.name));
   }
 
   async addSkill(competencyId: string, name: string): Promise<CompetencySkill> {
+    assertSkillSemantic(name);
     const competency = await this.competencyRepo.findOneBy({ competencyId });
     if (!competency) throw new BadRequestException("ไม่พบ Competency นี้");
     return this.repo.save(this.repo.create({ competencyId, name }));

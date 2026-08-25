@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { UserCog } from "lucide-react";
-import { api, AssignmentTargetType, AssignmentType, Course, DEPARTMENTS } from "@/lib/api";
+import { api, AssignmentTargetType, AssignmentType, Course, DEPARTMENTS, RoleTier, RoleTierDefinition } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
 
 // Course assignment — moved from manager to admin-only at the user's
@@ -24,6 +24,8 @@ const REALM_ROLES = ["employee", "manager", "executive", "admin"];
 export default function AdminAssignCoursePage() {
   const { data: session } = useSession();
   const [courses, setCourses] = useState<Course[]>([]);
+  const [users, setUsers] = useState<{ userId: string; userDisplayName: string; roleTier: RoleTier }[]>([]);
+  const [positions, setPositions] = useState<string[]>([]);
 
   const [targetType, setTargetType] = useState<AssignmentTargetType>("department");
   const [targetValue, setTargetValue] = useState("");
@@ -36,6 +38,10 @@ export default function AdminAssignCoursePage() {
 
   useEffect(() => {
     api.courses.list().then(setCourses);
+    api.permissions.listUsers().then(setUsers);
+    api.roleTiers.list().then((tiers) =>
+      setPositions(Array.from(new Set(tiers.flatMap((t: RoleTierDefinition) => t.positions))).sort())
+    );
   }, []);
 
   const handleAssign = async (e: React.FormEvent) => {
@@ -127,22 +133,34 @@ export default function AdminAssignCoursePage() {
             </select>
           )}
           {targetType === "position" && (
-            <input
+            <select
               value={targetValue}
               onChange={(e) => setTargetValue(e.target.value)}
-              placeholder="ตำแหน่ง เช่น Engineer"
               className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
               required
-            />
+            >
+              <option value="">— เลือกตำแหน่ง —</option>
+              {positions.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
           )}
           {targetType === "user" && (
-            <input
+            <select
               value={targetValue}
               onChange={(e) => setTargetValue(e.target.value)}
-              placeholder="Keycloak user id"
               className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
               required
-            />
+            >
+              <option value="">— เลือกพนักงาน —</option>
+              {users.map((u) => (
+                <option key={u.userId} value={u.userId}>
+                  {u.userDisplayName}
+                </option>
+              ))}
+            </select>
           )}
 
           <select

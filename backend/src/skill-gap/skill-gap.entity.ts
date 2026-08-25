@@ -30,18 +30,14 @@ export class SkillGapEntity {
   @Column({ type: "float" })
   gapScore: number;
 
-  // 0-100, higher = better. Weighted blend of every real signal available
-  // for this skill (course completion ratio, quiz skillBreakdown, graded
-  // practical/lab score, latest manager evaluation) — see
-  // SkillGapService.recomputeForUser. Only sources that actually have data
-  // for this user/skill are averaged in, so a skill with no quiz questions
-  // tagged yet isn't unfairly dragged toward 0.
+  // 0-100, higher = better. Currently derived only from explicitly
+  // configured CourseSkillWeight mappings; unapproved cross-source blending
+  // is disabled in SkillGapService.recomputeForUser.
   @Column({ type: "float", default: 0 })
   proficiencyScore: number;
 
-  // 0-100 — from SkillTargetLevel for this user's (position, skill), or the
-  // documented default when admin hasn't set one yet. See
-  // skill-target-level.entity.ts.
+  // 0-100 from an explicit SkillTargetLevel for this user position/skill.
+  // No fallback target is used when configuration is missing.
   @Column({ type: "float", default: 0 })
   targetLevel: number;
 }

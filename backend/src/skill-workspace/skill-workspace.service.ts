@@ -5,6 +5,7 @@ import { SkillEvidence } from "./skill-evidence.entity";
 import { SkillHistory } from "./skill-history.entity";
 import { DepartmentSkillRule } from "./department-skill-rule.entity";
 import { TeamService } from "../team/team.service";
+import { assertSkillSemantic, isKpiSemanticSkill } from "../competency/skill-semantics";
 
 @Injectable()
 export class SkillWorkspaceService {
@@ -28,30 +29,32 @@ export class SkillWorkspaceService {
 
   async canView(callerId: string, callerRoles: string[], targetEmployeeId: string): Promise<boolean> {
     if (callerId === targetEmployeeId) return true; // skill.view_own
-    if (callerRoles?.includes("executive")) return true; // ภาพรวมองค์กรเท่านั้น ไม่ใช่ราย
-    // บุคคลแบบละเอียด — การจำกัดขอบเขตจริงเป็นหน้าที่ของหน้าที่เรียก endpoint นี้
-    // (ยังไม่มีหน้า executive ใช้ endpoint นี้โดยตรงในตอนนี้)
     return this.canManageEvidence(callerId, callerRoles, targetEmployeeId);
   }
 
-  listEvidence(employeeId: string): Promise<SkillEvidence[]> {
-    return this.evidenceRepo.find({ where: { employeeId }, order: { occurredAt: "DESC" } });
+  async listEvidence(employeeId: string): Promise<SkillEvidence[]> {
+    const rows = await this.evidenceRepo.find({ where: { employeeId }, order: { occurredAt: "DESC" } });
+    return rows.filter((row) => !isKpiSemanticSkill(row.skillName));
   }
 
   addEvidence(dto: Partial<SkillEvidence> & { employeeId: string; skillName: string }): Promise<SkillEvidence> {
+    assertSkillSemantic(dto.skillName);
     return this.evidenceRepo.save(this.evidenceRepo.create(dto));
   }
 
-  listHistory(employeeId: string): Promise<SkillHistory[]> {
-    return this.historyRepo.find({ where: { employeeId }, order: { changedAt: "DESC" } });
+  async listHistory(employeeId: string): Promise<SkillHistory[]> {
+    const rows = await this.historyRepo.find({ where: { employeeId }, order: { changedAt: "DESC" } });
+    return rows.filter((row) => !isKpiSemanticSkill(row.skillName));
   }
 
   recordHistory(employeeId: string, skillName: string, score: number, reason?: string): Promise<SkillHistory> {
+    assertSkillSemantic(skillName);
     return this.historyRepo.save(this.historyRepo.create({ employeeId, skillName, score, reason }));
   }
 
-  listRules(): Promise<DepartmentSkillRule[]> {
-    return this.ruleRepo.find({ order: { department: "ASC" } });
+  async listRules(): Promise<DepartmentSkillRule[]> {
+    const rows = await this.ruleRepo.find({ order: { department: "ASC" } });
+    return rows.map((row) => ({ ...row, mustHave: (row.mustHave ?? []).filter((skill) => !isKpiSemanticSkill(skill)) }));
   }
 
   getRule(department: string): Promise<DepartmentSkillRule | null> {
@@ -63,6 +66,9 @@ export class SkillWorkspaceService {
     dto: Partial<DepartmentSkillRule>,
     adminId?: string
   ): Promise<DepartmentSkillRule> {
+    for (const skillName of dto.mustHave ?? []) {
+      assertSkillSemantic(skillName);
+    }
     const existing = await this.ruleRepo.findOneBy({ department });
     const merged = this.ruleRepo.create({
       ...existing,
@@ -74,11 +80,18 @@ export class SkillWorkspaceService {
     return this.ruleRepo.save(merged);
   }
 
-  // Aggregate read สำหรับหน้า /admin/skill-workspace — คืนทั้ง evidence/history
-  // จริง (มักว่างเปล่าตอนนี้) พร้อม flag isMock ให้ frontend ตัดสินใจเอง ว่าต้อง
-  // fallback ไป lib/skills/mock.ts หรือไม่ (แทนที่จะให้ backend เดาแทน)
+  // Raw evidence/history remain visible for audit, but no employee score is
+  // inferred. The response is explicitly UNVERIFIED until AG25 certification
+  // and an approved aggregation policy are available.
   async getWorkspace(employeeId: string) {
     const [evidence, history] = await Promise.all([this.listEvidence(employeeId), this.listHistory(employeeId)]);
-    return { employeeId, evidence, history, isMock: evidence.length === 0 };
+    return {
+      employeeId,
+      evidence,
+      history,
+      isMock: false,
+      verificationStatus: "UNVERIFIED" as const,
+      unavailableReason: "No AG25-certified evidence aggregation policy is configured.",
+    };
   }
 }

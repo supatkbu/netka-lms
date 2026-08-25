@@ -3,11 +3,13 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, Download, Upload } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { api, ImportJob } from "@/lib/api";
+import { api, DEPARTMENTS, ImportJob } from "@/lib/api";
 
 // นำเข้าพนักงานเป็นชุดจาก CSV — ปิด gap ที่เดิมมีแต่ import-employees.script.ts
 // รันด้วยมือจาก command line เท่านั้น (คอลัมน์: username,first_name,last_name,
-// email,org_unit_slug,position,role_level — เหมือน employees_template.csv เดิม)
+// email,org_unit_slug,position,role_level,department — department เพิ่มเข้ามา
+// เพื่อปิด gap ที่แถวนำเข้าผ่าน CSV เคยไม่มี user_department เลย ดู
+// backend/src/org-structure/bulk-import.module.ts BulkImportService.import())
 export default function BulkImportPage() {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
@@ -61,8 +63,8 @@ export default function BulkImportPage() {
 
       <div className="text-xl font-bold text-ink mb-1">นำเข้าพนักงานเป็นชุด (CSV)</div>
       <div className="text-[12.5px] text-muted mb-4">
-        คอลัมน์ที่ต้องมี: username, first_name, last_name, email, org_unit_slug, position, role_level
-        (role_level ต้องเป็น employee/manager/executive/admin)
+        คอลัมน์ที่ต้องมี: username, first_name, last_name, email, org_unit_slug, position, role_level, department
+        (role_level ต้องเป็น employee/manager/executive/admin, department ต้องเป็นหนึ่งใน: {DEPARTMENTS.join(", ")})
       </div>
 
       <div className="mb-6">

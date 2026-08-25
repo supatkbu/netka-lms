@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
+import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
 import { useParams } from "next/navigation";
 import { renderAsync as renderDocxAsync } from "docx-preview";
 import { marked } from "marked";
@@ -10,7 +11,7 @@ import {
   TrendingUp, AlertTriangle, X, ChevronDown, ChevronRight, ChevronLeft, SkipBack, SkipForward,
   Target, Sparkles, NotebookPen, Clock, ArrowRight, BookOpen, Calendar,
 } from "lucide-react";
-import { api, Chapter, ContentFile, Course, Enrollment, Lesson, QuizQuestion, ResetGate, SkillBreakdownEntry, VideoWatchProgress } from "@/lib/api";
+import { api, Chapter, ContentFile, Course, DocumentReadProgress, Enrollment, Lesson, QuizQuestion, ResetGate, SkillBreakdownEntry, VideoWatchProgress } from "@/lib/api";
 import { LoopBanner } from "@/components/ui/LoopBanner";
 import { PracticalAssessmentsPanel } from "@/components/learning/PracticalAssessmentsPanel";
 import { KnowledgeCheckPanel } from "@/components/learning/KnowledgeCheckPanel";
@@ -82,16 +83,45 @@ function ProgressRing({
 export default function LearningPage() {
   const params = useParams<{ id: string }>();
   const { data: session } = useSession();
-  const userId = session?.userId;
+  const { userId, selectedEmployee } = useEffectiveUserId();
+  const effectiveDisplayName = selectedEmployee?.userDisplayName ?? session?.user?.name ?? "";
 
   const [course, setCourse] = useState<Course | null>(null);
   const [allCourses, setAllCourses] = useState<Course[]>([]);
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
   const [contentFiles, setContentFiles] = useState<ContentFile[]>([]);
+  // Real report ("วีดีโอไม่ขึ้นที่ user admin test คนเดียวเท่านั้น") — the
+  // content-files-by-course fetch below had a bare .catch(() => []), same
+  // silent-swallow shape as the presigned-URL bug documented below, just one
+  // level higher up the chain: if THIS call fails (a transient 401/500 — one
+  // real trigger is a Keycloak token that's mid-refresh for a session that's
+  // sat open a while, more likely on an admin account used for occasional
+  // spot-checks than on a freshly-logged-in daily one), primaryVideo silently
+  // ends up undefined and renders the exact same "ยังไม่มีวิดีโอ..." placeholder
+  // as a lesson that genuinely has none — indistinguishable from this actually
+  // failing. contentFilesError makes that failure visible instead.
+  const [contentFilesError, setContentFilesError] = useState<string | null>(null);
+  const [contentReloadToken, setContentReloadToken] = useState(0);
   // Workflow 13 ข้อ 8 — เอกสารไหนที่ผู้เรียนคนนี้เคยกดยืนยันว่าอ่านแล้ว
   const [acknowledgedFileIds, setAcknowledgedFileIds] = useState<Set<string>>(new Set());
   const [acknowledging, setAcknowledging] = useState<string | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  // Real bug report follow-up ("วิดีโอบทเรียนแรกไม่ขึ้นเลยแม้ hard refresh") —
+  // the presigned-URL fetch below used to have no .catch() at all, and while
+  // it was in flight (or had silently failed) the render logic showed the
+  // EXACT SAME "ยังไม่มีวิดีโอบทเรียนอัปโหลดสำหรับบทนี้" placeholder as when a
+  // Lesson genuinely has no video — indistinguishable from "still loading" or
+  // "failed", so any transient failure (a real one hit in production earlier
+  // today — see minio.client.ts's getBucketRegionAsync/region comment) looked
+  // exactly like the video never existed, forever, with a hard refresh
+  // retrying the same failing call and looking just as broken. These two
+  // states make loading/failure visible instead of silent.
+  const [videoUrlLoading, setVideoUrlLoading] = useState(false);
+  const [videoUrlError, setVideoUrlError] = useState<string | null>(null);
+  // Bumped by the "ลองใหม่" button in the failed-video state below to
+  // re-trigger the presigned-URL effect without a full page reload (the
+  // effect's own dependency array already reacts to this).
+  const [videoRetryToken, setVideoRetryToken] = useState(0);
   const [openingFileId, setOpeningFileId] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   // Surfaces the "courses.get/courses.list/enrollments.mine rejected" case
@@ -118,6 +148,16 @@ export default function LearningPage() {
   // 500 chars/min is a rough "reading study material carefully" pace, not a
   // measured constant — revisit with real data if it feels off in practice.
   const [docSecondsRemaining, setDocSecondsRemaining] = useState<number | null>(null);
+  // Real report (2026-08-18): the "manual" completionRule button (271/318
+  // lessons use it) had zero verification at all — clickable the instant a
+  // Lesson opened, whether or not its video/document had ever been touched.
+  // This tracks each lesson's Document/Slide read-progress (see
+  // DocumentReadProgress — status flips "completed" once readSeconds crosses
+  // the Lesson's durationMinutes-derived target, same backend calc that
+  // already drives watch_percent's threshold) so the manual button can be
+  // gated on it exactly like watch_percent already gates on watchProgress
+  // below. Keyed by contentFileId since a Lesson can have more than one.
+  const [docReadProgress, setDocReadProgress] = useState<Record<string, DocumentReadProgress | null>>({});
   // Set only for Word docs (see WORD_MIME_TYPES) — presence of this blob is
   // what tells the modal to render via docx-preview instead of an iframe.
   const [docViewerBlob, setDocViewerBlob] = useState<Blob | null>(null);
@@ -278,6 +318,8 @@ export default function LearningPage() {
   useEffect(() => {
     if (!userId) return;
     setLoadError(null);
+    setContentFilesError(null);
+    let filesFailed = false;
     Promise.all([
       // These three previously had no .catch() — a transient failure (e.g.
       // Moodle briefly erroring on core_course_get_courses, which happens
@@ -287,8 +329,8 @@ export default function LearningPage() {
       // the main render either, so the learner landed on what looked like a
       // blank page right after enrolling, with no error shown anywhere —
       // this is the fix for that "กดลงทะเบียนแล้วไม่ขึ้นว่าลงทะเบียน" report.
-      api.courses.get(params.id).catch(() => null),
-      api.courses.list().catch(() => []),
+      api.courses.get(params.id, userId).catch(() => null),
+      api.courses.list(userId).catch(() => []),
       api.enrollments.mine(userId).catch(() => []),
       // Previously uncaught, unlike every sibling call in this Promise.all —
       // a real 403 (e.g. this enrollment record isn't in sync yet) rejected
@@ -297,8 +339,14 @@ export default function LearningPage() {
       // section. Falls back to null, same as "no quiz configured for this
       // course" already does — the rest of the page (which doesn't need a
       // quiz to render) keeps working either way.
-      api.quiz.start(params.id, userId).catch(() => null),
-      api.content.listFilesForCourse(params.id, userId).catch(() => []),
+      // Read metadata only; openQuiz() creates a draft after an explicit click.
+      // Page visits must never consume/start an assessment attempt.
+      api.quiz.forLearner(params.id, userId).catch(() => null),
+      api.content.listFilesForCourse(params.id, userId).catch((err) => {
+        filesFailed = true;
+        console.error("listFilesForCourse failed", err);
+        return [];
+      }),
       api.content.listChapters(params.id).catch(() => []),
       api.content.getChapterProgress(userId, params.id).catch(() => [] as string[]),
       api.content.getLessonProgress(userId, params.id).catch(() => [] as string[]),
@@ -312,6 +360,9 @@ export default function LearningPage() {
       setEnrollment(enrollments.find((e) => e.courseId === params.id) ?? null);
       setQuiz(q);
       setContentFiles(files);
+      if (filesFailed) {
+        setContentFilesError("โหลดรายการเอกสาร/วิดีโอของบทเรียนไม่สำเร็จ อาจเกิดจากปัญหาชั่วคราวของระบบหรือ session หมดอายุ");
+      }
       const needAck = files.filter((f) => f.requireReadAcknowledgment);
       if (needAck.length > 0) {
         Promise.all(needAck.map((f) => api.content.getAcknowledgment(f.contentFileId).catch(() => null))).then(
@@ -326,7 +377,7 @@ export default function LearningPage() {
         // session (start() resumes the same in-progress draft rather than
         // reshuffling a fresh one), so a refresh never loses picks already
         // made.
-        setAnswers(q.answers);
+        setAnswers([]);
         // Not starting the countdown here (was: setSecondsLeft(...)) — the
         // quiz-taking UI that used to display it and let a learner answer
         // was removed from this page, but the auto-submit effect below still
@@ -365,7 +416,7 @@ export default function LearningPage() {
       const firstOpenLesson = lessonsInOpenChapter.find((l) => !lessonProgress.includes(l.lessonId));
       setSelectedLessonId(firstOpenLesson?.lessonId ?? lessonsInOpenChapter[0]?.lessonId ?? null);
     });
-  }, [userId, params.id]);
+  }, [userId, params.id, contentReloadToken]);
 
   // Re-derive the selected Lesson whenever the learner switches Chapter in
   // the left nav — same "first not-yet-done" default as the initial load.
@@ -389,6 +440,21 @@ export default function LearningPage() {
 
   const isChapterLocked = (index: number) => index > 0 && !completedChapterIds.includes(chapters[index - 1].chapterId);
   const allChaptersComplete = chapters.length > 0 && chapters.every((ch) => completedChapterIds.includes(ch.chapterId));
+
+  // Real bug report follow-up: the end-of-course exam panel below used to
+  // just not render at all while !allChaptersComplete — no message, nothing,
+  // a silent gap where the exam "should" be. This is what fills that gap:
+  // exactly which Chapter(s)/Lesson(s) are still incomplete, computed purely
+  // from state already loaded for the sidebar (chapters/completedChapterIds/
+  // allLessons/completedLessonIds) — no new API call or backend field needed.
+  const incompleteChapterLessons = chapters
+    .filter((ch) => !completedChapterIds.includes(ch.chapterId))
+    .map((ch) => ({
+      chapter: ch,
+      lessons: allLessons
+        .filter((l) => l.chapterId === ch.chapterId && !completedLessonIds.includes(l.lessonId))
+        .sort((a, b) => a.order - b.order),
+    }));
 
   const lessonsInChapter = allLessons.filter((l) => l.chapterId === selectedChapterId).sort((a, b) => a.order - b.order);
 
@@ -538,6 +604,10 @@ export default function LearningPage() {
   // attach the Bearer token the backend's global guard requires.
   const primaryVideo = chapterFiles.find((f) => f.contentType === "Video");
   const otherFiles = chapterFiles.filter((f) => f !== primaryVideo);
+  // Document/Slide are the only two types openContentFile routes through the
+  // tracked embedded viewer (see its own comment) — Lab/H5P open in a new tab
+  // with no read-tracking, so they're deliberately excluded from this gate.
+  const lessonDocs = chapterFiles.filter((f) => f.contentType === "Document" || f.contentType === "Slide");
 
   // Guards the watch_percent POST to firing once per Lesson, not on every
   // <video> timeupdate tick (several per second) once the threshold's
@@ -610,6 +680,37 @@ export default function LearningPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedLessonId, userId, params.id]);
 
+  // Same "load existing progress when the Lesson changes" shape as
+  // watchProgress's own effect just above, one fetch per Document/Slide file
+  // instead of one video — this is what lets the manual-completion gate below
+  // recognize a document already fully read in a PAST session (not just live
+  // within this page load) without making the learner re-open it.
+  useEffect(() => {
+    setDocReadProgress({});
+    if (!userId || !selectedLessonId || lessonDocs.length === 0) return;
+    Promise.all(
+      lessonDocs.map((f) =>
+        api.content
+          .getReadProgress(f.contentFileId, userId, params.id)
+          .then((p) => [f.contentFileId, p] as const)
+          .catch(() => [f.contentFileId, null] as const)
+      )
+    ).then((entries) => setDocReadProgress(Object.fromEntries(entries)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedLessonId, userId, params.id]);
+
+  // Real gate for the "manual" completionRule button below (271/318 lessons
+  // — every OTHER rule already has its own real gate: watch_percent
+  // auto-completes off watchProgress, submit_required/session_attendance
+  // have their own distinct flows). Vacuously satisfied when this Lesson has
+  // no video/no document at all, so Workshop-adjacent manual Lessons with
+  // neither keep working exactly as before — this only tightens the 144/271
+  // manual Lessons that actually have a document (and, if content ever grows
+  // to attach a video to a manual Lesson too — none do today — that as well).
+  const manualVideoSatisfied = !primaryVideo || watchProgress?.status === "completed";
+  const manualDocsSatisfied = lessonDocs.every((f) => docReadProgress[f.contentFileId]?.status === "completed");
+  const manualCompletionReady = manualVideoSatisfied && manualDocsSatisfied;
+
   const flushWatchProgress = (position: number, duration?: number) => {
     if (!userId || !selectedLessonId || !primaryVideo) return;
     const delta = accumulatedWatchedRef.current;
@@ -632,7 +733,14 @@ export default function LearningPage() {
     docAccumulatedRef.current = 0;
     docLastBeaconAtRef.current = Date.now();
     if (!file || !userId || !selectedLessonId || delta <= 0) return;
-    api.content.recordReadProgress(file.contentFileId, userId, selectedLessonId, params.id, delta).catch(() => {});
+    // Feeds the manual-completion gate below live — without this, finishing
+    // the required reading time only unlocked the "mark complete" button
+    // after a full page reload (the next getReadProgress fetch), not the
+    // moment the countdown actually hit zero.
+    api.content
+      .recordReadProgress(file.contentFileId, userId, selectedLessonId, params.id, delta)
+      .then((p) => setDocReadProgress((prev) => ({ ...prev, [file.contentFileId]: p })))
+      .catch(() => {});
   };
 
   const closeDocViewer = () => {
@@ -716,22 +824,126 @@ export default function LearningPage() {
     flushWatchProgress(video.currentTime, video.duration || undefined);
   };
 
+  // Real gap found investigating "วิดีโอไม่ขึ้นเลย, empty dark box, ไม่มี
+  // loading/error ใดๆ" (2026-08-18 follow-up on the videoUrlError state
+  // added earlier) — that earlier fix only covers the PRESIGNED-URL FETCH
+  // failing. Once that fetch succeeds and videoUrl is set, control passes
+  // entirely to the native <video> element with zero error handling below
+  // it: if the browser then fails to actually load bytes from that URL
+  // (MinIO transiently unreachable, the URL's host:port unreachable from
+  // THIS particular browser/network — see MINIO_PUBLIC_ENDPOINT's
+  // docker-compose comment, an expired-mid-fetch presigned URL, a
+  // corrupted/unsupported file, an ad-blocker/extension interfering...),
+  // the <video> tag just fails silently: no onError handler existed here
+  // at all, so this failure mode looked EXACTLY like the "no video exists"
+  // placeholder used to (the original bug report), just one layer deeper
+  // than the fetch-level fix already covers. MediaError codes 1-4 (see MDN
+  // HTMLMediaElement.error) map to network/decode/support failures, none
+  // of which retrying the SAME URL fixes — routes into the same
+  // videoUrlError UI (with its "ลองใหม่" button) as a fetch failure would,
+  // which re-requests a FRESH presigned URL rather than retrying the dead
+  // one.
+  const handleVideoError = (e: React.SyntheticEvent<HTMLVideoElement>) => {
+    const mediaError = e.currentTarget.error;
+    const reasons: Record<number, string> = {
+      1: "การโหลดวิดีโอถูกยกเลิก",
+      2: "เครือข่ายขัดข้องระหว่างโหลดวิดีโอ",
+      3: "ไฟล์วิดีโอเสียหายหรือถอดรหัสไม่ได้",
+      4: "รูปแบบไฟล์วิดีโอนี้เบราว์เซอร์ไม่รองรับ หรือลิงก์วิดีโอใช้งานไม่ได้",
+    };
+    setVideoUrl(null);
+    setVideoUrlLoading(false);
+    setVideoUrlError(
+      (mediaError ? reasons[mediaError.code] : undefined) ?? "เล่นวิดีโอไม่สำเร็จ กรุณาลองใหม่อีกครั้ง"
+    );
+  };
+
+  // Architecture fix (2026-08) — was api.content.download() (fetch the
+  // ENTIRE file into a Blob, then URL.createObjectURL it) before this: that
+  // meant every video fully downloaded through this backend's Node process
+  // before a single frame could play, and "seeking" only ever moved within
+  // bytes already sitting in browser memory — the backend's own Range
+  // support (ContentService.getDownloadStream) was never actually being
+  // exercised by real playback at all. A presigned MinIO URL set directly
+  // as <video src> lets the browser's native media engine issue real Range
+  // GET requests straight to MinIO — instant start, real seeking, and this
+  // backend is out of the byte-streaming path entirely for video.
   useEffect(() => {
+    // New Lesson selected (or none) — drop whatever URL/error belonged to
+    // the PREVIOUS Lesson's video immediately, rather than leaving it
+    // rendered (with a mismatched title) until the new one resolves.
+    setVideoUrl(null);
+    setVideoUrlError(null);
+    setVideoUrlLoading(false);
     if (!primaryVideo) return;
     if (primaryVideo.externalLink) {
       setVideoUrl(primaryVideo.externalLink);
       return;
     }
-    let revoke: string | null = null;
-    api.content.download(primaryVideo.contentFileId).then((blob) => {
-      const url = URL.createObjectURL(blob);
-      revoke = url;
-      setVideoUrl(url);
-    });
-    return () => {
-      if (revoke) URL.revokeObjectURL(revoke);
+    let cancelled = false;
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    setVideoUrlLoading(true);
+
+    // isRefresh distinguishes the FIRST load of this Lesson's video (no
+    // video showing yet — a failure here must be surfaced, see the
+    // videoUrlError-driven UI branch below) from a background refresh of an
+    // already-playing video's about-to-expire URL (a failure here should
+    // NOT rip a working <video> out from under someone mid-watch just
+    // because one refresh attempt failed — retry quietly instead).
+    const loadPresignedUrl = (isRefresh: boolean) => {
+      api.content
+        .getPresignedUrl(primaryVideo.contentFileId)
+        .then(({ url, expiresInSeconds }) => {
+          if (cancelled) return;
+          // Preserve playback position/state across a mid-session URL
+          // refresh below — swapping <video src> otherwise resets
+          // currentTime to 0 and pauses. (handleVideoLoadedMetadata's own
+          // "resume from server position" logic only fires once per lesson
+          // via resumedLessonRef, so it won't fight with this on a refresh.)
+          const video = videoElRef.current;
+          const resumeAt = video && video.currentTime > 0 ? video.currentTime : null;
+          const wasPlaying = !!video && !video.paused && !video.ended;
+          setVideoUrl(url);
+          setVideoUrlError(null);
+          setVideoUrlLoading(false);
+          if (video && resumeAt !== null) {
+            const onLoaded = () => {
+              video.currentTime = resumeAt;
+              if (wasPlaying) video.play().catch(() => undefined);
+              video.removeEventListener("loadedmetadata", onLoaded);
+            };
+            video.addEventListener("loadedmetadata", onLoaded);
+          }
+          // Presigned URLs expire (backend default 20 min, see
+          // CONTENT_PRESIGNED_URL_TTL_SECONDS) — refresh with time to spare
+          // (70% of the TTL) rather than waiting for MinIO to actually start
+          // rejecting requests, so a training video longer than the TTL
+          // doesn't break mid-watch.
+          refreshTimer = setTimeout(() => loadPresignedUrl(true), expiresInSeconds * 0.7 * 1000);
+        })
+        .catch((err: any) => {
+          if (cancelled) return;
+          setVideoUrlLoading(false);
+          if (isRefresh) {
+            // Already had a working URL playing — don't blank the player
+            // over a transient refresh failure, just try again shortly.
+            refreshTimer = setTimeout(() => loadPresignedUrl(true), 30_000);
+          } else {
+            // Nothing has ever loaded for this Lesson yet — this is the
+            // case that used to fail completely silently (see the state
+            // declarations above): no error, no retry, just the same
+            // "ยังไม่มีวิดีโอ..." placeholder as genuinely having no video.
+            setVideoUrlError(err?.message || "โหลดวิดีโอไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
+          }
+        });
     };
-  }, [primaryVideo]);
+    loadPresignedUrl(false);
+
+    return () => {
+      cancelled = true;
+      if (refreshTimer) clearTimeout(refreshTimer);
+    };
+  }, [primaryVideo, videoRetryToken]);
 
   const openContentFile = async (file: ContentFile) => {
     if (file.externalLink) {
@@ -840,7 +1052,7 @@ export default function LearningPage() {
 
       const res = await api.quiz.submit(params.id, {
         userId: userId!,
-        userDisplayName: session?.user?.name ?? "",
+        userDisplayName: effectiveDisplayName,
         courseTitle: course.title,
         enrollmentId: enrollment.enrollmentId,
         answers: orderedAnswers,
@@ -961,14 +1173,15 @@ export default function LearningPage() {
               <span>
                 {resetGate.canSelfReset
                   ? `รีเซ็ตบทเรียนรายวิชานี้ได้เอง (เหลือ ${resetGate.limit - resetGate.selfResetsUsed} จาก ${resetGate.limit} ครั้ง)`
-                  : `ใช้สิทธิ์รีเซ็ตด้วยตัวเองครบ ${resetGate.limit} ครั้งแล้ว — กรุณาให้หัวหน้างานเป็นผู้รีเซ็ตให้ในครั้งถัดไป`}
+                  : `ใช้สิทธิ์รีเซ็ตด้วยตัวเองครบ ${resetGate.selfResetsUsed}/${resetGate.limit} ครั้งแล้ว ปุ่มจึงถูกปิดตามกติกา กรุณาติดต่อผู้ดูแลระบบ LMS ที่มีบทบาท Admin โดย Admin ต้องไปที่เมนู “Admin → รีเซ็ตรายวิชาที่เรียน” เลือกชื่อคุณและรายวิชานี้ แล้วกด “Admin รีเซ็ตและคืนสิทธิ์ 3 ครั้ง”`}
               </span>
               <button
                 onClick={handleSelfReset}
                 disabled={!resetGate.canSelfReset || selfResetting}
+                title={!resetGate.canSelfReset ? "ครบสิทธิ์รีเซ็ตด้วยตัวเองแล้ว ต้องให้ผู้ดูแลระบบ LMS ที่มีบทบาท Admin รีเซ็ตให้" : undefined}
                 className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-red text-white text-[12px] font-semibold disabled:opacity-40 disabled:bg-gray-300 shrink-0"
               >
-                <RefreshCw size={13} /> {selfResetting ? "กำลังรีเซ็ต..." : "รีเซ็ตบทเรียนของฉัน"}
+                <RefreshCw size={13} /> {selfResetting ? "กำลังรีเซ็ต..." : resetGate.canSelfReset ? "รีเซ็ตบทเรียนของฉัน" : `ครบสิทธิ์ ${resetGate.selfResetsUsed}/${resetGate.limit}`}
               </button>
             </span>
           </LoopBanner>
@@ -1027,7 +1240,7 @@ export default function LearningPage() {
                 completionRule (Workflow 11), not just the Chapter button above. */}
             {selectedLesson && !completedLessonIds.includes(selectedLesson.lessonId) && (
               <div className="rounded-xl border border-dashed border-gray-300 px-3 py-2.5 mb-3 flex items-center justify-between gap-3">
-                {selectedLesson.completionRule === "manual" && (
+                {selectedLesson.completionRule === "manual" && manualCompletionReady && (
                   <>
                     <span className="text-[11.5px] text-muted">Lesson นี้ต้องกดยืนยันด้วยตัวเองว่าเรียนจบแล้ว</span>
                     <button
@@ -1038,6 +1251,18 @@ export default function LearningPage() {
                       {markingLessonComplete ? "กำลังบันทึก..." : "ทำเครื่องหมายว่าเรียนจบ Lesson นี้"}
                     </button>
                   </>
+                )}
+                {selectedLesson.completionRule === "manual" && !manualCompletionReady && (
+                  // Real gap fixed 2026-08-18: this button used to be
+                  // unconditionally clickable the instant a Lesson opened,
+                  // whether or not its video/document had ever been touched.
+                  <span className="text-[11.5px] text-muted">
+                    {!manualVideoSatisfied && !manualDocsSatisfied
+                      ? "ต้องดูวิดีโอให้ครบ 100% และอ่านเอกสารประกอบให้ครบเวลาก่อน ปุ่มยืนยันว่าเรียนจบจะปรากฏขึ้นเอง"
+                      : !manualVideoSatisfied
+                        ? "ต้องดูวิดีโอให้ครบ 100% ก่อน ปุ่มยืนยันว่าเรียนจบจะปรากฏขึ้นเอง"
+                        : "ต้องเปิดอ่านเอกสารประกอบให้ครบเวลาก่อน ปุ่มยืนยันว่าเรียนจบจะปรากฏขึ้นเอง"}
+                  </span>
                 )}
                 {selectedLesson.completionRule === "submit_required" && (
                   <>
@@ -1076,6 +1301,32 @@ export default function LearningPage() {
           </div>
         )}
 
+        {/* completionRule "watch_percent" — real bug report: learners had no
+            idea WHY the end-of-chapter exam never showed up, because the only
+            explanation of the rule lived in the small muted line inside the
+            dashed box above (easy to miss, and never mentioned the exam
+            consequence at all). This is a separate, louder, amber "pay
+            attention" banner (same bg-amberbg/text-amber pattern used for
+            other must-notice callouts, e.g. PublishCourseStep.tsx) placed
+            directly above the video player itself so it's impossible to miss
+            while actually watching. Hidden once this Lesson is already
+            complete (nothing left to warn about) — same gating as the box
+            above. Deliberately keyed off completionRule, not the course/lesson
+            title, so this covers every course that uses watch_percent, not
+            just NDPP100. */}
+        {selectedLesson &&
+          selectedLesson.completionRule === "watch_percent" &&
+          !completedLessonIds.includes(selectedLesson.lessonId) && (
+            <div className="rounded-xl bg-amberbg px-3.5 py-2.5 mb-3 flex items-start gap-2.5">
+              <AlertTriangle size={16} className="text-amber shrink-0 mt-0.5" />
+              <span className="text-[12px] text-ink leading-relaxed">
+                <strong>ต้องดูวิดีโอนี้ให้จบ</strong> (อย่างน้อย {selectedLesson.completionThreshold ?? 90}%)
+                จึงจะนับว่าเรียนบทเรียนนี้เสร็จสิ้น — หากยังดูไม่ครบ{" "}
+                <strong>แบบทดสอบท้ายบทจะยังไม่ปรากฏ</strong>
+              </span>
+            </div>
+          )}
+
         {/* Onsite Training Sessions (ONSITE_TRAINING_SESSION_DESIGN.md §7.2)
             — takes priority over the normal video/placeholder area below:
             a Workshop lesson gated on real session attendance has nothing
@@ -1095,6 +1346,7 @@ export default function LearningPage() {
               onLoadedMetadata={handleVideoLoadedMetadata}
               onPause={handleVideoPauseOrEnd}
               onEnded={handleVideoPauseOrEnd}
+              onError={handleVideoError}
               style={{ width: "100%", height: 320, background: "#000" }}
             />
             {/* Light custom toolbar — skip ±10s / playback speed. Acts only on
@@ -1160,6 +1412,52 @@ export default function LearningPage() {
                 />
               </div>
             </div>
+          </div>
+        ) : primaryVideo && videoUrlLoading ? (
+          // A real video exists (primaryVideo is set) but its presigned URL
+          // hasn't come back yet — this used to render the exact same
+          // "ยังไม่มีวิดีโอ..." box below as genuinely having no video at all,
+          // which is what made the real bug report ("วิดีโอบทเรียนแรกไม่ขึ้น
+          // เลยแม้ hard refresh") indistinguishable from an actual missing
+          // file. This spinner is the honest "still loading" state.
+          <div className="rounded-2xl flex flex-col items-center justify-center gap-2 mb-4" style={{ background: "#0B1220", height: 320 }}>
+            <RefreshCw size={22} className="text-white/70 animate-spin" />
+            <span className="text-[11.5px] text-white/60">กำลังโหลดวิดีโอ...</span>
+          </div>
+        ) : primaryVideo && videoUrlError ? (
+          // The presigned-URL fetch actually failed (e.g. the region/
+          // getBucketRegionAsync regression fixed in minio.client.ts earlier
+          // today) — previously silent (no .catch() at all), leaving
+          // videoUrl null forever with no way for the learner to tell
+          // "broken" from "no video was ever here". Now visible, with a
+          // scoped retry that doesn't require a full page reload.
+          <div className="rounded-2xl flex flex-col items-center justify-center gap-2 mb-4 px-6 text-center" style={{ background: "#0B1220", height: 320 }}>
+            <AlertTriangle size={22} className="text-amber" />
+            <span className="text-[12px] text-white/80 font-semibold">โหลดวิดีโอไม่สำเร็จ</span>
+            <span className="text-[11px] text-white/50">{videoUrlError}</span>
+            <button
+              onClick={() => setVideoRetryToken((n) => n + 1)}
+              className="mt-1 flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-white/10 text-white text-[11.5px] font-semibold hover:bg-white/20"
+            >
+              <RefreshCw size={13} /> ลองใหม่
+            </button>
+          </div>
+        ) : !primaryVideo && contentFilesError && selectedLesson && selectedLesson.type !== "Workshop" && selectedLesson.type !== "Quiz" ? (
+          // One level up from the videoUrlError case above: the
+          // content-files-by-course call itself failed, so primaryVideo never
+          // got set at all — without this branch that's indistinguishable
+          // from "this lesson genuinely has no video" (the placeholder right
+          // below), which is exactly the "วิดีโอไม่ขึ้น" report this account hit.
+          <div className="rounded-2xl flex flex-col items-center justify-center gap-2 mb-4 px-6 text-center" style={{ background: "#0B1220", height: 320 }}>
+            <AlertTriangle size={22} className="text-amber" />
+            <span className="text-[12px] text-white/80 font-semibold">โหลดข้อมูลบทเรียนไม่สำเร็จ</span>
+            <span className="text-[11px] text-white/50">{contentFilesError}</span>
+            <button
+              onClick={() => setContentReloadToken((n) => n + 1)}
+              className="mt-1 flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-white/10 text-white text-[11.5px] font-semibold hover:bg-white/20"
+            >
+              <RefreshCw size={13} /> ลองใหม่
+            </button>
           </div>
         ) : selectedLesson && selectedLesson.type !== "Workshop" && selectedLesson.type !== "Quiz" ? (
           // Workshop/Quiz lessons are never expected to have a lecture video
@@ -1431,6 +1729,48 @@ export default function LearningPage() {
               </button>
             )}
             {certError && <div className="text-[11.5px] text-red mt-2">เปิดใบประกาศนียบัตรไม่สำเร็จ: {certError}</div>}
+          </div>
+        )}
+
+        {/* Real bug report: when !allChaptersComplete this whole exam panel
+            used to just not render — nothing in its place, no explanation.
+            A learner landing on the Quiz Lesson saw an empty gap where the
+            exam "should" be with zero indication of what they still needed
+            to do. This replaces that silence with the actual list of what's
+            blocking the gate (same allChaptersComplete gate as above/as the
+            server's isLessonGateOpen in quiz.service.ts), reusing
+            incompleteChapterLessons computed near allChaptersComplete —
+            no new fetch, just state already loaded for the sidebar. */}
+        {quiz && selectedLesson?.type === "Quiz" && !allChaptersComplete && (
+          <div className="rounded-2xl border border-dashed border-gray-300 p-5 mt-4 bg-gray-50">
+            <div className="flex items-center gap-2 mb-1">
+              <Lock size={16} className="text-muted" />
+              <span className="text-[13.5px] font-bold text-ink">แบบทดสอบท้ายรายวิชายังไม่ปรากฏ</span>
+            </div>
+            <p className="text-[12px] text-muted mb-3">
+              ต้องเรียนให้ครบทุกบทเรียนก่อน แบบทดสอบท้ายรายวิชาจึงจะปรากฏ — ขณะนี้ยังเหลือดังนี้
+            </p>
+            <div className="flex flex-col gap-2.5">
+              {incompleteChapterLessons.map(({ chapter, lessons }) => (
+                <div key={chapter.chapterId} className="text-[12px]">
+                  <span className="font-semibold text-ink">{chapter.title}</span>
+                  {lessons.length > 0 && (
+                    <ul className="mt-1 ml-4 flex flex-col gap-1 list-disc text-muted">
+                      {lessons.map((l) => (
+                        <li key={l.lessonId}>
+                          {l.title}
+                          {l.completionRule === "watch_percent" && (
+                            <span> — ต้องดูวิดีโอให้ครบอย่างน้อย {l.completionThreshold ?? 90}%</span>
+                          )}
+                          {l.completionRule === "submit_required" && <span> — ต้องส่งงาน/แลป</span>}
+                          {l.completionRule === "session_attendance" && <span> — ต้องเข้าร่วมรอบอบรมและถูกเช็คชื่อ</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </div>

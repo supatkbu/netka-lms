@@ -50,17 +50,25 @@ export default function VerifyCertificatePage() {
         {!loading && result && (
           <div>
             <div className="text-center py-4">
-              {result.expired ? (
+              {result.revoked || result.expired ? (
                 <XCircle size={40} className="text-red mx-auto mb-3" />
               ) : (
                 <CheckCircle2 size={40} className="text-teal mx-auto mb-3" />
               )}
               <span
                 className={`inline-block text-[11px] font-bold px-3 py-1 rounded-full ${
-                  result.expired ? "bg-redbg text-red" : "bg-tealbg text-teal"
+                  result.revoked || result.expired ? "bg-redbg text-red" : "bg-tealbg text-teal"
                 }`}
               >
-                {result.expired ? "ใบประกาศนียบัตรหมดอายุแล้ว" : "ใบประกาศนียบัตรถูกต้อง"}
+                {/* Checked before `expired` — a revoked certificate is the
+                    more specific/important fact to surface (it was pulled
+                    back after a progress reset, see
+                    CertificatesService.revokeForCourseReset), not just "old" */}
+                {result.revoked
+                  ? "ใบประกาศนียบัตรถูกเพิกถอนแล้ว"
+                  : result.expired
+                    ? "ใบประกาศนียบัตรหมดอายุแล้ว"
+                    : "ใบประกาศนียบัตรถูกต้อง"}
               </span>
             </div>
 

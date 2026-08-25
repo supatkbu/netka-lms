@@ -32,9 +32,12 @@ export default withAuth(
     }
     return NextResponse.next();
   },
-  { callbacks: { authorized: ({ token }) => !!token } },
+  {
+    callbacks: { authorized: ({ token }) => !!token },
+    pages: { signIn: "/login" },
+  },
 );
 
 export const config = {
-  matcher: ["/((?!login|verify|api/auth|api/certificates/verify|_next/static|_next/image|favicon.ico).*)"],
+  matcher: ["/((?!login|verify|privacy|api/auth|api/certificates/verify|_next/static|_next/image|favicon.ico|icon.svg|robots.txt|manifest.webmanifest).*)"],
 };

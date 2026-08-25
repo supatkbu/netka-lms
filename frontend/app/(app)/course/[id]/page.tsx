@@ -8,6 +8,7 @@ import { marked } from "marked";
 import { api, Certificate, Chapter, ContentFile, Course, CourseRating, CourseRatingSummary, Enrollment, EnrollmentRequest, Lesson, ManagerCourseEvaluation, PracticalAssessment, PracticalAttempt, TeamMembership } from "@/lib/api";
 import { computeCertificateGap } from "@/lib/certificateGap";
 import CourseDetailDemo from "@/components/CourseDetailDemo";
+import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
 
 // Real course-detail page, parameterized by the [id] dynamic route segment —
 // renders the CourseDetailDemo visual design (hero, learning outcomes,
@@ -30,10 +31,12 @@ export default function CourseDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const { data: session } = useSession();
-  const userId = session?.userId;
+  const { userId, selectedEmployee } = useEffectiveUserId();
+  const effectiveDisplayName = selectedEmployee?.userDisplayName ?? session?.user?.name ?? undefined;
 
   const [course, setCourse] = useState<Course | null>(null);
   const [allEnrollments, setAllEnrollments] = useState<Enrollment[]>([]);
+  const [courseProgress, setCourseProgress] = useState<number | null>(null);
   const [membership, setMembership] = useState<TeamMembership | null>(null);
   const [myRequests, setMyRequests] = useState<EnrollmentRequest[]>([]);
   const [contentFiles, setContentFiles] = useState<ContentFile[]>([]);
@@ -87,7 +90,7 @@ export default function CourseDetailPage() {
     setLoadError(null);
     let courseLoadFailed: string | null = null;
     Promise.all([
-      api.courses.get(params.id).catch((err: any) => {
+      api.courses.get(params.id, userId).catch((err: any) => {
         courseLoadFailed = err.message;
         return null;
       }),
@@ -108,8 +111,9 @@ export default function CourseDetailPage() {
       api.practical.myAttempts(params.id).catch(() => []),
       api.progress.courseEvaluations(userId, params.id).catch(() => []),
       api.certificates.forUser(userId).catch(() => []),
+      api.progress.overall(userId, params.id).catch(() => null),
     ])
-      .then(async ([c, enrollments, member, requests, files, myRatingRes, summary, practical, chapterList, myAttempts, managerEvals, certs]) => {
+      .then(async ([c, enrollments, member, requests, files, myRatingRes, summary, practical, chapterList, myAttempts, managerEvals, certs, progress]) => {
         if (courseLoadFailed) setLoadError(courseLoadFailed);
         setCourse(c);
         setAllEnrollments(enrollments);
@@ -122,6 +126,7 @@ export default function CourseDetailPage() {
         setMyPracticalAttempts(myAttempts);
         setMyManagerEvaluations(managerEvals);
         setMyCertificates(certs);
+        setCourseProgress(progress?.requiredActivityPercent ?? null);
         if (myRatingRes) {
           setRatingValue(myRatingRes.rating);
           setRatingComment(myRatingRes.comment ?? "");
@@ -162,6 +167,22 @@ export default function CourseDetailPage() {
     setPreviewError(null);
     setPreviewLoading(file.contentFileId);
     try {
+      if (file.contentType === "Video") {
+        // Video preview doesn't need the actual bytes client-side (no
+        // docx/markdown rendering involved below, just a URL for <video
+        // src>) — presigned MinIO URL instead of a full Blob download, same
+        // fix as the real Lesson Player (learning/[id]/page.tsx): instant
+        // start + real Range-request seeking instead of downloading the
+        // whole clip up front. closePreview's URL.revokeObjectURL(url) is a
+        // silent no-op on a non-blob: URL like this one, so no change
+        // needed there.
+        const { url } = await api.content.getPresignedUrl(file.contentFileId);
+        setPreviewFile(file);
+        setPreviewUrl(url);
+        setPreviewBlob(null);
+        setPreviewMarkdownHtml(null);
+        return;
+      }
       const blob = await api.content.download(file.contentFileId);
       const blobUrl = URL.createObjectURL(blob);
       setPreviewFile(file);
@@ -189,7 +210,7 @@ export default function CourseDetailPage() {
     setRequesting(true);
     setRequestError(null);
     try {
-      const req = await api.enrollmentRequests.create(userId, params.id, requestReason || undefined, session?.user?.name ?? undefined);
+      const req = await api.enrollmentRequests.create(userId, params.id, requestReason || undefined, effectiveDisplayName);
       setMyRequests((cur) => [req, ...cur]);
       setShowRequestForm(false);
     } catch (err: any) {
@@ -228,7 +249,7 @@ export default function CourseDetailPage() {
     try {
       await api.enrollments.create({
         userId,
-        userDisplayName: session?.user?.name ?? undefined,
+        userDisplayName: effectiveDisplayName,
         courseId: params.id,
         type: "self",
       });
@@ -297,6 +318,7 @@ export default function CourseDetailPage() {
       contentFiles={contentFiles}
       practicalAssessments={practicalAssessments}
       enrollment={enrollment}
+      courseProgress={courseProgress}
       hasCertificate={!!myCertificate}
       certificateGap={certificateGap}
       enrolling={enrolling}

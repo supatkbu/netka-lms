@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CalendarClock, MapPin } from "lucide-react";
+import { CalendarClock, MapPin, UserRound } from "lucide-react";
 import { api, TrainingSessionWithCounts } from "@/lib/api";
 
 // Onsite Training Sessions (ONSITE_TRAINING_SESSION_DESIGN.md §7.2) —
@@ -91,6 +91,12 @@ export function TrainingSessionPicker({ lessonId }: { lessonId: string }) {
                       <CalendarClock size={12} /> {formatDateTime(s.startAt)}
                       <span className="mx-1">·</span>
                       <MapPin size={12} /> {s.location}
+                      {s.instructor && (
+                        <>
+                          <span className="mx-1">·</span>
+                          <UserRound size={12} /> {s.instructor}
+                        </>
+                      )}
                     </div>
                     <div className="text-[11.5px] mt-1 font-semibold">
                       {s.seatsRemaining > 0 ? (

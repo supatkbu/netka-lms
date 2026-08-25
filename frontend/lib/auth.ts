@@ -20,6 +20,20 @@ import KeycloakProvider from "next-auth/providers/keycloak";
 const issuer = process.env.KEYCLOAK_ISSUER!;
 const internalUrl = process.env.KEYCLOAK_INTERNAL_URL || issuer;
 
+function accessTokenHasAudience(accessToken: unknown, expectedAudience: string): boolean {
+  if (typeof accessToken !== "string") return false;
+  try {
+    const payload = accessToken.split(".")[1];
+    if (!payload) return false;
+    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { aud?: string | string[] };
+    return Array.isArray(claims.aud)
+      ? claims.aud.includes(expectedAudience)
+      : claims.aud === expectedAudience;
+  } catch {
+    return false;
+  }
+}
+
 // Keycloak's access token has its own short lifespan (independent of the
 // NextAuth session cookie's maxAge/updateAge below) — previously the jwt()
 // callback only ever captured it once, at initial sign-in, and never
@@ -117,6 +131,16 @@ export const authOptions: NextAuthOptions = {
         token.roles = roles.filter((r: string) =>
           ["employee", "manager", "executive", "admin"].includes(r)
         );
+      }
+
+      // Sessions created before the API audience mapper was installed can
+      // still contain an unexpired but now-unacceptable access token. Refresh
+      // those once immediately so users recover without weakening backend JWT
+      // verification or manually deleting browser cookies.
+      const expectedAudience = process.env.KEYCLOAK_AUDIENCE?.trim();
+      if (expectedAudience && token.accessToken && !accessTokenHasAudience(token.accessToken, expectedAudience)) {
+        if (!token.refreshToken) return { ...token, error: "RefreshAccessTokenError" };
+        return refreshAccessToken(token);
       }
 
       // Still valid (30s safety margin so a call doesn't race the expiry

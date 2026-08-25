@@ -5,6 +5,7 @@ import {
   Delete,
   ForbiddenException,
   Get,
+  NotFoundException,
   Param,
   Patch,
   Post,
@@ -206,6 +207,10 @@ class ResetChapterProgressDto {
   @IsString()
   @IsNotEmpty()
   courseId: string;
+
+  @IsOptional()
+  @IsBoolean()
+  adminOverride?: boolean;
 }
 
 class UpdateStatusDto {
@@ -388,8 +393,8 @@ export class ContentController {
   }
 
   @Get("lessons")
-  listLessons(@Query("chapterId") chapterId: string) {
-    return this.service.listLessons(chapterId);
+  listLessons(@Query("chapterId") chapterId?: string, @Query("courseId") courseId?: string) {
+    return this.service.listLessons(chapterId, courseId);
   }
 
   // Real per-user chapter completion, powering the sequential Lesson
@@ -487,7 +492,13 @@ export class ContentController {
     const isSelf = req.user?.sub === dto.userId;
     let reason: "manual_admin" | "self_service";
 
-    if (isSelf) {
+    if (dto.adminOverride) {
+      if (!isAdmin) {
+        throw new ForbiddenException("เฉพาะ admin เท่านั้นที่คืนโควตารีเซ็ตด้วยตัวเองได้");
+      }
+      // Must win over isSelf so an admin can restore their own/test-admin quota.
+      reason = "manual_admin";
+    } else if (isSelf) {
       if (!isAdmin) {
         const gate = await this.service.getSelfServiceResetGate(dto.userId, dto.courseId);
         if (!gate.canSelfReset) {
@@ -508,7 +519,13 @@ export class ContentController {
     // seeing it as "passed"/100% on their own dashboard/catalog even though
     // they're now locked back to chapter 1 — the reset needs to actually
     // show up on the employee's page, not just internally.
-    await this.enrollments.resetToInProgress(dto.userId, dto.courseId);
+    //
+    // extendDueDate only true for a real admin-on-someone-else reset — a
+    // learner sent back to chapter 1 by an admin shouldn't be left with
+    // their stale (possibly already-past) original deadline; see
+    // EnrollmentsService.resetToInProgress's own comment on why this is
+    // deliberately NOT extended for a self_service reset.
+    await this.enrollments.resetToInProgress(dto.userId, dto.courseId, reason === "manual_admin");
     return { userId: dto.userId, courseId: dto.courseId, reset: true, reason };
   }
 
@@ -714,12 +731,78 @@ export class ContentController {
     return { contentFileId: id, deleted: true };
   }
 
+  // Architecture fix (2026-08) — presigned MinIO URL, used by the video
+  // player instead of the Node-streamed /download route below. Solves two
+  // problems at once: (1) large video files no longer get piped through
+  // this single Node process for every concurrent viewer — the browser
+  // fetches straight from MinIO once it has this URL; (2) MinIO's own
+  // S3-compatible HTTP server handles Range requests (seeking/scrubbing)
+  // correctly natively, so a real <video src="..."> here gets proper
+  // partial-content behavior for free, unlike the frontend's old
+  // fetch-the-whole-thing-into-a-Blob-first approach. Access control still
+  // happens here, exactly once, at generation time — the URL that comes
+  // back is short-lived and signed (see getPresignedDownloadUrl's comment),
+  // not a standing open door to the object.
+  //
+  // Left DELIBERATELY narrow to video for now — documents/slides/etc. stay
+  // on the Node-streamed /download route below (small enough files that
+  // the scaling concern doesn't really apply, and it already has working
+  // Range support of its own). Not a "this is the only way to fetch a
+  // file" replacement.
+  @Get("content-files/:id/presigned-url")
+  async presignedUrl(@Param("id") id: string, @Req() req: any) {
+    // A presigned URL is a bearer credential until it expires. Keep this
+    // route narrower than the ordinary authenticated download route: only a
+    // ready, published Video may be handed to a learner. Admins retain access
+    // to draft/non-video files for content-management verification.
+    if (!req.user?.roles?.includes("admin")) {
+      const file = await this.service.findOne(id);
+      if (file.contentType !== "Video" || !file.published || file.status !== "ready") {
+        // Do not reveal whether a guessed id belongs to unpublished content.
+        throw new NotFoundException("Published video content not found");
+      }
+    }
+    await this.assertContentAccess(req, id);
+    return this.service.getPresignedDownloadUrl(id);
+  }
+
+  // HTTP Range support (video seeking/scrubbing) — previously this route
+  // ignored the `Range` header entirely and always piped the whole object,
+  // so every seek had to wait for the full file to finish streaming first.
+  // Always advertises `Accept-Ranges: bytes` (even on a full, non-Range
+  // request) so the browser knows up front that seeking is supported. Still
+  // used for non-video content types and as the fallback path — see
+  // presignedUrl above for the route the video player actually uses now.
   @Get("content-files/:id/download")
   async download(@Param("id") id: string, @Res() res: Response, @Req() req: any) {
     await this.assertContentAccess(req, id);
-    const { file, stream } = await this.service.getDownloadStream(id);
+    const rangeHeader = req.headers["range"] as string | undefined;
+    const { file, totalSize, range, unsatisfiable, stream } = await this.service.getDownloadStream(id, rangeHeader);
+
+    res.setHeader("Accept-Ranges", "bytes");
+
+    if (unsatisfiable) {
+      // RFC 7233 §4.4 — malformed/out-of-bounds Range (e.g. start beyond
+      // EOF): tell the client the real size so it can retry sanely, and
+      // send no body.
+      res.status(416);
+      res.setHeader("Content-Range", `bytes */${totalSize}`);
+      res.end();
+      return;
+    }
+
     res.setHeader("Content-Type", file.mimeType || "application/octet-stream");
     res.setHeader("Content-Disposition", `inline; filename="${file.fileName}"`);
+
+    if (range) {
+      res.status(206);
+      res.setHeader("Content-Range", `bytes ${range.start}-${range.end}/${totalSize}`);
+      res.setHeader("Content-Length", String(range.end - range.start + 1));
+    } else {
+      res.status(200);
+      res.setHeader("Content-Length", String(totalSize));
+    }
+
     (stream as any).pipe(res);
   }
 

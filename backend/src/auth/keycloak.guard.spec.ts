@@ -1,6 +1,7 @@
 import { ExecutionContext, UnauthorizedException } from "@nestjs/common";
 import * as jwt from "jsonwebtoken";
-import { KeycloakGuard } from "./keycloak.guard";
+import { JwksClient } from "jwks-rsa";
+import { KeycloakGuard, resolveKeycloakJwtConfig } from "./keycloak.guard";
 
 // Real network calls (JWKS fetch, signature verification against Keycloak's
 // live keys) are exactly what this guard exists to do at runtime — for a
@@ -32,10 +33,57 @@ const context = (headers: Record<string, string> = {}) => {
 describe("KeycloakGuard", () => {
   const reflector = { getAllAndOverride: jest.fn() } as any;
   let guard: KeycloakGuard;
+  const originalIssuer = process.env.KEYCLOAK_ISSUER;
+  const originalAudience = process.env.KEYCLOAK_AUDIENCE;
+  const originalJwksUri = process.env.KEYCLOAK_JWKS_URI;
 
   beforeEach(() => {
     jest.clearAllMocks();
+    process.env.KEYCLOAK_ISSUER = "https://identity.example/realms/netka";
+    process.env.KEYCLOAK_AUDIENCE = "netka-lms-api";
+    process.env.KEYCLOAK_JWKS_URI = "http://keycloak:8080/realms/netka/protocol/openid-connect/certs";
     guard = new KeycloakGuard(reflector);
+  });
+
+  afterAll(() => {
+    if (originalIssuer === undefined) delete process.env.KEYCLOAK_ISSUER;
+    else process.env.KEYCLOAK_ISSUER = originalIssuer;
+    if (originalAudience === undefined) delete process.env.KEYCLOAK_AUDIENCE;
+    else process.env.KEYCLOAK_AUDIENCE = originalAudience;
+    if (originalJwksUri === undefined) delete process.env.KEYCLOAK_JWKS_URI;
+    else process.env.KEYCLOAK_JWKS_URI = originalJwksUri;
+  });
+
+  it("fails closed when issuer, audience, or JWKS configuration is absent", () => {
+    const issuer = "https://identity.example/realms/netka";
+    const audience = "netka-lms-api";
+    const jwks = "http://keycloak:8080/realms/netka/protocol/openid-connect/certs";
+    expect(() => resolveKeycloakJwtConfig({ KEYCLOAK_AUDIENCE: audience, KEYCLOAK_JWKS_URI: jwks })).toThrow(
+      "KEYCLOAK_ISSUER",
+    );
+    expect(() => resolveKeycloakJwtConfig({ KEYCLOAK_ISSUER: issuer, KEYCLOAK_JWKS_URI: jwks })).toThrow(
+      "KEYCLOAK_AUDIENCE",
+    );
+    expect(() => resolveKeycloakJwtConfig({ KEYCLOAK_ISSUER: issuer, KEYCLOAK_AUDIENCE: audience })).toThrow(
+      "KEYCLOAK_JWKS_URI",
+    );
+  });
+
+  it("keeps public issuer validation separate from the backend-reachable JWKS endpoint", () => {
+    expect(
+      resolveKeycloakJwtConfig({
+        KEYCLOAK_ISSUER: "https://identity.example/realms/netka/",
+        KEYCLOAK_AUDIENCE: " netka-lms-api ",
+        KEYCLOAK_JWKS_URI: " http://keycloak:8080/realms/netka/protocol/openid-connect/certs ",
+      }),
+    ).toEqual({
+      issuer: "https://identity.example/realms/netka",
+      audience: "netka-lms-api",
+      jwksUri: "http://keycloak:8080/realms/netka/protocol/openid-connect/certs",
+    });
+    expect(JwksClient).toHaveBeenCalledWith({
+      jwksUri: "http://keycloak:8080/realms/netka/protocol/openid-connect/certs",
+    });
   });
 
   it("allows a route marked @Public() without inspecting the Authorization header at all", async () => {
@@ -81,6 +129,16 @@ describe("KeycloakGuard", () => {
     );
     const { ctx, req } = context({ authorization: "Bearer good-token" });
     await expect(guard.canActivate(ctx)).resolves.toBe(true);
+    expect(jwt.verify).toHaveBeenCalledWith(
+      "good-token",
+      expect.any(Function),
+      {
+        algorithms: ["RS256"],
+        issuer: "https://identity.example/realms/netka",
+        audience: "netka-lms-api",
+      },
+      expect.any(Function),
+    );
     expect(req.user).toEqual({ sub: "user-1", email: "user1@example.com", roles: ["employee"] });
   });
 

@@ -5,6 +5,7 @@ import { IsArray, IsInt, IsNotEmpty, IsString, Max, Min, ValidateNested } from "
 import { Type } from "class-transformer";
 import { Roles } from "../auth/roles.guard";
 import { CourseSkillWeight } from "./course-skill-weight.entity";
+import { assertSkillSemantic, isKpiSemanticSkill } from "../competency/skill-semantics";
 
 class WeightEntryDto {
   @IsString() @IsNotEmpty() skillName: string;
@@ -22,8 +23,9 @@ class SetWeightsDto {
 export class SkillMappingService {
   constructor(@InjectRepository(CourseSkillWeight) private repo: Repository<CourseSkillWeight>) {}
 
-  getWeightsForCourse(courseId: string): Promise<CourseSkillWeight[]> {
-    return this.repo.find({ where: { courseId } });
+  async getWeightsForCourse(courseId: string): Promise<CourseSkillWeight[]> {
+    const rows = await this.repo.find({ where: { courseId } });
+    return rows.filter((row) => !isKpiSemanticSkill(row.skillName));
   }
 
   // Replaces every weight row for this course with the new set in one shot
@@ -31,6 +33,9 @@ export class SkillMappingService {
   // QuizService.upsertForCourse's questions array) — the admin UI always
   // submits the full per-course weight table, not incremental patches.
   async setWeightsForCourse(courseId: string, weights: { skillName: string; weight: number }[]): Promise<CourseSkillWeight[]> {
+    for (const { skillName } of weights) {
+      assertSkillSemantic(skillName);
+    }
     await this.repo.delete({ courseId });
     if (weights.length === 0) return [];
     const rows = weights.map((w) => this.repo.create({ courseId, skillName: w.skillName, weight: w.weight }));
@@ -42,6 +47,7 @@ export class SkillMappingService {
   // course weights add up (not a hard DB constraint, same reasoning as
   // PracticalAssessment.rubric's maxPoints total).
   async getTotalWeightForSkill(skillName: string): Promise<number> {
+    assertSkillSemantic(skillName);
     const rows = await this.repo.find({ where: { skillName } });
     return rows.reduce((sum, r) => sum + r.weight, 0);
   }
@@ -53,6 +59,7 @@ export class SkillMappingService {
     const rows = await this.repo.find();
     const map = new Map<string, CourseSkillWeight[]>();
     for (const r of rows) {
+      if (isKpiSemanticSkill(r.skillName)) continue;
       if (!map.has(r.skillName)) map.set(r.skillName, []);
       map.get(r.skillName)!.push(r);
     }

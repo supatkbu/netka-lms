@@ -77,7 +77,15 @@ export class QuizService {
     questions: QuizQuestion[],
     settings: QuizSettings = {}
   ): Promise<Quiz> {
+    await this.courses.assertCourseMutable(courseId);
     const existing = await this.quizRepo.findOneBy({ courseId });
+    const authoritativeOwner = existing ? existing.ownerUserId : settings.ownerUserId;
+    if (!authoritativeOwner?.trim()) {
+      throw new BadRequestException("MISSING_DEPENDENCY: authenticated quiz creator identity is required");
+    }
+    if (settings.reviewerUserId && settings.reviewerUserId === authoritativeOwner) {
+      throw new BadRequestException("Reviewer must be different from the quiz creator");
+    }
     return this.quizRepo.save({
       ...existing,
       courseId,
@@ -99,7 +107,7 @@ export class QuizService {
       level: settings.level,
       targetAudience: settings.targetAudience,
       version: settings.version || "v1.0",
-      ownerUserId: settings.ownerUserId,
+      ownerUserId: authoritativeOwner,
       reviewerUserId: settings.reviewerUserId,
       // Default true (not false) as of the anti-AI-lookup hardening pass —
       // a fresh question/choice shuffle on every attempt (see
@@ -131,6 +139,7 @@ export class QuizService {
   // to learners anyway — see isQuestionReady) and a title, same bar
   // PublishCourseStep's checklist holds courses to.
   async setPublishStatus(courseId: string, status: QuizPublishStatus): Promise<Quiz> {
+    await this.courses.assertCourseMutable(courseId);
     const quiz = await this.quizRepo.findOneBy({ courseId });
     if (!quiz) throw new NotFoundException("ยังไม่มีชุดข้อสอบสำหรับรายวิชานี้");
     if (status === "published") {

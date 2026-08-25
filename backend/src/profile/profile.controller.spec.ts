@@ -42,3 +42,52 @@ describe("ProfileController#listFeedback (IDOR)", () => {
     ]);
   });
 });
+
+describe("ProfileController career-goal permissions", () => {
+  const reqAs = (sub: string, roles: string[] = ["employee"], email = `${sub}@example.test`) => ({ user: { sub, roles, email } });
+  const makeController = (allowed: boolean) => {
+    const service = {
+      canManageCareerGoal: jest.fn().mockResolvedValue(allowed),
+      setCareerGoal: jest.fn().mockResolvedValue({ goalId: "goal-1" }),
+      approveCareerGoal: jest.fn().mockResolvedValue({ goalId: "goal-1", managerApproved: true }),
+    } as any;
+    return { controller: new ProfileController(service), service };
+  };
+
+  it("denies an employee setting their own career target", async () => {
+    const { controller, service } = makeController(false);
+    await expect(controller.setCareerGoal({ userId: "employee-1", targetPosition: "Lead", requiredCourseIds: [] }, reqAs("employee-1"))).rejects.toBeInstanceOf(ForbiddenException);
+    expect(service.setCareerGoal).not.toHaveBeenCalled();
+  });
+
+  it("uses the authenticated manager identity instead of actor fields from the body", async () => {
+    const { controller, service } = makeController(true);
+    await controller.setCareerGoal({ userId: "employee-1", targetPosition: "Lead", requiredCourseIds: ["course-1"], setByManagerId: "spoofed" }, reqAs("manager-1", ["manager"]));
+    expect(service.setCareerGoal).toHaveBeenCalledWith(expect.objectContaining({ actorId: "manager-1", actorDisplayName: "manager-1@example.test" }));
+    expect(service.setCareerGoal).not.toHaveBeenCalledWith(expect.objectContaining({ actorId: "spoofed" }));
+  });
+
+  it("denies approval without a real manager/admin relationship", async () => {
+    const { controller, service } = makeController(false);
+    await expect(controller.approveCareerGoal("employee-1", reqAs("employee-1"))).rejects.toBeInstanceOf(ForbiddenException);
+    expect(service.approveCareerGoal).not.toHaveBeenCalled();
+  });
+});
+
+describe("ProfileController development-plan permissions", () => {
+  const dto = { userId: "employee-1", title: "พัฒนาทักษะ", description: "ฝึกปฏิบัติรายสัปดาห์", responsibleDisplayName: "Employee One", deadline: "2026-12-31", status: "not_started" as const };
+
+  it("denies creation for an unrelated user", async () => {
+    const service = { canActOnBehalfOf: jest.fn().mockResolvedValue(false), createDevelopmentPlanItem: jest.fn() } as any;
+    const controller = new ProfileController(service);
+    await expect(controller.createDevelopmentPlanItem(dto, { user: { sub: "attacker", roles: ["employee"] } })).rejects.toBeInstanceOf(ForbiddenException);
+    expect(service.createDevelopmentPlanItem).not.toHaveBeenCalled();
+  });
+
+  it("persists the authenticated creator instead of a body-supplied identity", async () => {
+    const service = { canActOnBehalfOf: jest.fn().mockResolvedValue(true), createDevelopmentPlanItem: jest.fn().mockResolvedValue({ itemId: "item-1" }) } as any;
+    const controller = new ProfileController(service);
+    await controller.createDevelopmentPlanItem({ ...dto, createdBy: "spoofed" }, { user: { sub: "employee-1", roles: ["employee"] } });
+    expect(service.createDevelopmentPlanItem).toHaveBeenCalledWith(expect.objectContaining({ createdBy: "employee-1", description: dto.description, responsibleDisplayName: dto.responsibleDisplayName }));
+  });
+});

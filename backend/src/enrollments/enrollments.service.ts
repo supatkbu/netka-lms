@@ -330,8 +330,68 @@ export class EnrollmentsService {
     return this.repo.save(enrollment);
   }
 
-  async resetToInProgress(userId: string, courseId: string): Promise<void> {
-    await this.repo.update({ userId, courseId }, { status: "in-progress", progressPercent: 0 });
+  // extendDueDate is only ever passed true for a manual_admin reset (see
+  // ContentController.resetChapterProgress) — deliberately NOT applied to a
+  // self_service reset (an employee resetting their own progress) or the
+  // (currently unused) quiz_failed_3_attempts auto-reset, since either of
+  // those extending the learner's OWN deadline would be a real gaming
+  // vector (reset yourself, or keep failing the quiz, purely to buy more
+  // time). Only an admin actually deciding to send someone back to chapter
+  // 1 should also hand them a fresh deadline — see computeFreshDueDate for
+  // how that's derived.
+  async resetToInProgress(userId: string, courseId: string, extendDueDate = false): Promise<void> {
+    const update: Partial<Enrollment> = { status: "in-progress", progressPercent: 0 };
+    if (extendDueDate) {
+      const freshDueDate = await this.computeFreshDueDate(userId, courseId);
+      if (freshDueDate) update.dueDate = freshDueDate;
+    }
+    await this.repo.update({ userId, courseId }, update);
+  }
+
+  // Recomputes "today + however many days this learner's deadline was
+  // originally worth", rather than inventing a new number — reused from two
+  // real sources, in priority order:
+  //   1. The CURRENT department-mandatory rule's deadlineDays for this
+  //      course (same MandatoryLearningRule.deadlineDays + same formula
+  //      syncMandatoryEnrollments uses to set dueDate in the first place —
+  //      see getRuleCourseTargets), so if the policy's deadline window has
+  //      since changed, the reset gives the learner the CURRENT window, not
+  //      a stale one.
+  //   2. If no rule currently targets this course (e.g. an ad-hoc admin
+  //      "มอบหมายรายวิชา" assignment with a manually-picked dueDate, not a
+  //      rule-driven one — see courses.module.ts's assignCourse), there's
+  //      no "days" figure to reapply directly, so this falls back to the
+  //      SAME NUMBER OF DAYS the learner originally had (their existing
+  //      dueDate minus their enrollment's createdAt), just re-anchored to
+  //      start from today — same grace period, restarted clock, rather than
+  //      a made-up window.
+  // Returns undefined (leave dueDate untouched) for a self-enrolled
+  // enrollment or one with no dueDate at all — those have no real deadline
+  // concept to "extend" in the first place.
+  private async computeFreshDueDate(userId: string, courseId: string): Promise<string | undefined> {
+    const enrollment = await this.repo.findOneBy({ userId, courseId });
+    if (!enrollment || enrollment.type !== "assigned") return undefined;
+
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const userDept = await this.departments.getUserDepartment(userId);
+    if (userDept) {
+      const ruleTargets = await this.departments.getRuleCourseTargets(userDept.department);
+      const match = ruleTargets.find((t) => t.courseId === courseId);
+      if (match) {
+        return new Date(Date.now() + match.deadlineDays * DAY_MS).toISOString().slice(0, 10);
+      }
+    }
+
+    if (enrollment.dueDate) {
+      const originalSpanDays = Math.round((new Date(enrollment.dueDate).getTime() - enrollment.createdAt.getTime()) / DAY_MS);
+      // Guards against a degenerate 0/negative span (e.g. dueDate somehow
+      // predates createdAt) collapsing the fresh deadline to today itself —
+      // falls back to MandatoryLearningRule's own 30-day default in that case.
+      const spanDays = originalSpanDays > 0 ? originalSpanDays : 30;
+      return new Date(Date.now() + spanDays * DAY_MS).toISOString().slice(0, 10);
+    }
+
+    return undefined;
   }
 
   /**

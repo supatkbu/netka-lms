@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
-import { CalendarClock, Users2, MapPin, Plus, X, CheckCircle2, XCircle, Ban } from "lucide-react";
+import { CalendarClock, Users2, MapPin, Plus, X, CheckCircle2, XCircle, Ban, Pencil, UserRound } from "lucide-react";
 import { api, Course, Chapter, Lesson, TrainingSessionWithCounts, TrainingSessionBooking } from "@/lib/api";
 import { Combobox } from "@/components/ui/Combobox";
 import { Pill } from "@/components/ui/Pill";
@@ -60,11 +60,26 @@ export default function AdminTrainingSessionsPage() {
   const [formEndAt, setFormEndAt] = useState("");
   const [formLocation, setFormLocation] = useState("");
   const [formCapacity, setFormCapacity] = useState(20);
+  const [formInstructor, setFormInstructor] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
   const [cancellingSessionId, setCancellingSessionId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  // Inline edit — plain field edits only (title/startAt/endAt/location/
+  // capacity/instructor); cancelling the whole round stays the separate
+  // "ยกเลิกทั้งรอบ" action above (§8 design doc distinction — see
+  // TrainingSessionsService.update's comment).
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editStartAt, setEditStartAt] = useState("");
+  const [editEndAt, setEditEndAt] = useState("");
+  const [editLocation, setEditLocation] = useState("");
+  const [editCapacity, setEditCapacity] = useState(20);
+  const [editInstructor, setEditInstructor] = useState("");
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   const [rosterSessionId, setRosterSessionId] = useState<string | null>(null);
   const [roster, setRoster] = useState<TrainingSessionBooking[]>([]);
@@ -130,6 +145,7 @@ export default function AdminTrainingSessionsPage() {
     setFormEndAt("");
     setFormLocation("");
     setFormCapacity(20);
+    setFormInstructor("");
     setCreateError(null);
   };
 
@@ -146,6 +162,7 @@ export default function AdminTrainingSessionsPage() {
         endAt: formEndAt ? new Date(formEndAt).toISOString() : undefined,
         location: formLocation.trim(),
         capacity: formCapacity,
+        instructor: formInstructor.trim() || undefined,
         createdByDisplayName: session?.user?.name ?? undefined,
       });
       resetForm();
@@ -155,6 +172,40 @@ export default function AdminTrainingSessionsPage() {
       setCreateError(err.message);
     } finally {
       setCreating(false);
+    }
+  };
+
+  const openEdit = (s: TrainingSessionWithCounts) => {
+    setEditingSessionId(s.sessionId);
+    setEditTitle(s.title);
+    setEditStartAt(toDatetimeLocalValue(new Date(s.startAt)));
+    setEditEndAt(s.endAt ? toDatetimeLocalValue(new Date(s.endAt)) : "");
+    setEditLocation(s.location);
+    setEditCapacity(s.capacity);
+    setEditInstructor(s.instructor ?? "");
+    setEditError(null);
+  };
+  const closeEdit = () => setEditingSessionId(null);
+
+  const handleSaveEdit = async (sessionId: string) => {
+    if (!editTitle.trim() || !editStartAt || !editLocation.trim() || editCapacity < 1) return;
+    setEditSaving(true);
+    setEditError(null);
+    try {
+      await api.trainingSessions.update(sessionId, {
+        title: editTitle.trim(),
+        startAt: new Date(editStartAt).toISOString(),
+        endAt: editEndAt ? new Date(editEndAt).toISOString() : null,
+        location: editLocation.trim(),
+        capacity: editCapacity,
+        instructor: editInstructor.trim(),
+      });
+      setEditingSessionId(null);
+      loadSessions();
+    } catch (err: any) {
+      setEditError(err.message);
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -306,6 +357,15 @@ export default function AdminTrainingSessionsPage() {
                     className="w-full rounded-lg border border-gray-200 px-3 py-2 text-[13px]"
                   />
                 </div>
+                <div className="sm:col-span-2">
+                  <label className="text-xs font-semibold text-ink block mb-1">ผู้สอน (ถ้ามี)</label>
+                  <input
+                    value={formInstructor}
+                    onChange={(e) => setFormInstructor(e.target.value)}
+                    placeholder="เช่น อ.สมชาย ใจดี"
+                    className="w-full rounded-lg border border-gray-200 px-3 py-2 text-[13px]"
+                  />
+                </div>
               </div>
               {createError && <div className="text-[12px] text-red">{createError}</div>}
               <button
@@ -337,6 +397,12 @@ export default function AdminTrainingSessionsPage() {
                         {s.endAt && <> – {formatDateTime(s.endAt)}</>}
                         <span className="mx-1">·</span>
                         <MapPin size={12} /> {s.location}
+                        {s.instructor && (
+                          <>
+                            <span className="mx-1">·</span>
+                            <UserRound size={12} /> {s.instructor}
+                          </>
+                        )}
                       </div>
                       <div className="text-[11.5px] text-ink mt-1 font-semibold">
                         ยืนยันแล้ว {s.confirmedCount}/{s.capacity} ที่นั่ง
@@ -352,6 +418,14 @@ export default function AdminTrainingSessionsPage() {
                       </button>
                       {s.status === "scheduled" && (
                         <button
+                          onClick={() => (editingSessionId === s.sessionId ? closeEdit() : openEdit(s))}
+                          className="flex items-center gap-1 rounded-lg px-3 py-1.5 bg-white border border-gray-200 text-xs font-semibold"
+                        >
+                          <Pencil size={12} /> แก้ไข
+                        </button>
+                      )}
+                      {s.status === "scheduled" && (
+                        <button
                           onClick={() => handleCancelWholeSession(s.sessionId)}
                           disabled={cancellingSessionId === s.sessionId}
                           className="flex items-center gap-1 rounded-lg px-3 py-1.5 bg-white border border-red text-red text-xs font-semibold disabled:opacity-50"
@@ -361,6 +435,84 @@ export default function AdminTrainingSessionsPage() {
                       )}
                     </div>
                   </div>
+
+                  {editingSessionId === s.sessionId && (
+                    <div className="mt-3 pt-3 border-t border-gray-200">
+                      <div className="rounded-xl bg-white border border-gray-200 p-4 flex flex-col gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="text-xs font-semibold text-ink block mb-1">ชื่อรอบ</label>
+                            <input
+                              value={editTitle}
+                              onChange={(e) => setEditTitle(e.target.value)}
+                              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-[13px]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-xs font-semibold text-ink block mb-1">จำนวนที่นั่ง</label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={editCapacity}
+                              onChange={(e) => setEditCapacity(Number(e.target.value))}
+                              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-[13px]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-xs font-semibold text-ink block mb-1">วันเวลาเริ่ม</label>
+                            <input
+                              type="datetime-local"
+                              value={editStartAt}
+                              onChange={(e) => setEditStartAt(e.target.value)}
+                              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-[13px]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-xs font-semibold text-ink block mb-1">วันเวลาสิ้นสุด (ถ้ามี)</label>
+                            <input
+                              type="datetime-local"
+                              value={editEndAt}
+                              onChange={(e) => setEditEndAt(e.target.value)}
+                              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-[13px]"
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="text-xs font-semibold text-ink block mb-1">สถานที่</label>
+                            <input
+                              value={editLocation}
+                              onChange={(e) => setEditLocation(e.target.value)}
+                              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-[13px]"
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="text-xs font-semibold text-ink block mb-1">ผู้สอน (ถ้ามี)</label>
+                            <input
+                              value={editInstructor}
+                              onChange={(e) => setEditInstructor(e.target.value)}
+                              placeholder="เช่น อ.สมชาย ใจดี"
+                              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-[13px]"
+                            />
+                          </div>
+                        </div>
+                        {editError && <div className="text-[12px] text-red">{editError}</div>}
+                        <div className="flex gap-2">
+                          <button
+                            onClick={() => handleSaveEdit(s.sessionId)}
+                            disabled={editSaving || !editTitle.trim() || !editStartAt || !editLocation.trim() || editCapacity < 1}
+                            className="rounded-lg px-4 py-2 bg-teal text-white text-[13px] font-semibold disabled:opacity-50"
+                          >
+                            {editSaving ? "กำลังบันทึก..." : "บันทึกการแก้ไข"}
+                          </button>
+                          <button
+                            onClick={closeEdit}
+                            className="rounded-lg px-4 py-2 bg-white border border-gray-200 text-ink text-[13px] font-semibold"
+                          >
+                            ยกเลิก
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {rosterSessionId === s.sessionId && (
                     <div className="mt-3 pt-3 border-t border-gray-200">

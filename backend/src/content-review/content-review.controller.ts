@@ -9,7 +9,7 @@ const RESULT_STATUSES: ContentReviewStatus[] = ["passed", "needs_minor_fix", "ne
 class SubmitForReviewDto {
   @IsString() @IsNotEmpty() courseId: string;
   @IsOptional() @IsString() submittedByDisplayName?: string;
-  @IsOptional() @IsString() reviewerId?: string;
+  @IsString() @IsNotEmpty() reviewerId: string;
   @IsOptional() @IsString() reviewerDisplayName?: string;
 }
 
@@ -51,8 +51,8 @@ export class ContentReviewController {
 
   @Patch(":id/checklist")
   @Roles("admin")
-  updateChecklist(@Param("id") id: string, @Body() dto: UpdateChecklistDto) {
-    return this.service.updateChecklist(id, dto.checklist);
+  updateChecklist(@Param("id") id: string, @Body() dto: UpdateChecklistDto, @Req() req: any) {
+    return this.service.updateChecklist(id, dto.checklist, req.user?.sub);
   }
 
   @Patch(":id/result")
