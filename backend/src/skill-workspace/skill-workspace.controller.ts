@@ -44,6 +44,23 @@ class UpsertRuleDto {
 export class SkillWorkspaceController {
   constructor(private readonly service: SkillWorkspaceService, private readonly evaluations: SkillEvaluationService) {}
 
+  // "rules" routes must be declared before ":employeeId" — Nest/Express match in
+  // declaration order, so GET /skill-workspace/rules would otherwise be caught
+  // by getWorkspace("rules") and listRules would never run.
+  @Get("rules")
+  @Roles("admin")
+  @Permission(SKILL_PERM.MANAGE_RULES)
+  listRules() {
+    return this.service.listRules();
+  }
+
+  @Put("rules/:department")
+  @Roles("admin")
+  @Permission(SKILL_PERM.MANAGE_RULES)
+  upsertRule(@Param("department") department: string, @Body() dto: UpsertRuleDto, @Req() req: any) {
+    return this.service.upsertRule(department, dto, req.user?.sub);
+  }
+
   @Get(":employeeId")
   async getWorkspace(@Param("employeeId") employeeId: string, @Req() req: any) {
     if (!(await this.service.canView(req.user?.sub, req.user?.roles, employeeId))) {
@@ -69,21 +86,9 @@ export class SkillWorkspaceController {
       score: dto.score,
       comment: dto.comment,
     });
-    await this.service.recordHistory(employeeId, dto.skillName, dto.score, "manager_assessment");
+    // ไม่เขียน skill_history ซ้ำที่นี่ — listHistory ผสม manager_skill_evaluations
+    // เข้ามาตอนอ่านอยู่แล้ว เขียนสองที่จะทำให้ผลประเมินเดียวแสดงซ้ำ 2 แถว
     return evaluation;
   }
 
-  @Get("rules")
-  @Roles("admin")
-  @Permission(SKILL_PERM.MANAGE_RULES)
-  listRules() {
-    return this.service.listRules();
-  }
-
-  @Put("rules/:department")
-  @Roles("admin")
-  @Permission(SKILL_PERM.MANAGE_RULES)
-  upsertRule(@Param("department") department: string, @Body() dto: UpsertRuleDto, @Req() req: any) {
-    return this.service.upsertRule(department, dto, req.user?.sub);
-  }
 }
