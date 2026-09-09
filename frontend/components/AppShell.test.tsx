@@ -13,12 +13,16 @@ vi.mock("next/link", () => ({ default: ({ href, children, ...props }: any) => <a
 vi.mock("@/lib/useEffectiveUserId", () => ({
   useEffectiveUserId: () => ({
     userId: "employee-2", isPreviewing: true,
+    employees: [{ userId: "employee-2", userDisplayName: "สมชาย ใจดี" }],
+    selected: "employee-2",
+    setSelected: vi.fn(),
     selectedEmployee: { userId: "employee-2", userDisplayName: "สมชาย ใจดี" },
+    previewContext: { viewerName: "Admin Test", subjectName: "สมชาย ใจดี", subjectRoleLabel: "พนักงาน" },
   }),
 }));
 vi.mock("@/components/ui/NavItem", () => ({ NavItem: ({ label }: any) => <span>{label}</span> }));
 vi.mock("@/components/ui/NetkaLogo", () => ({ NetkaLogo: () => <span>Netka</span> }));
-vi.mock("@/components/ui/NotificationBell", () => ({ NotificationBell: () => null }));
+vi.mock("@/components/ui/NotificationBell", () => ({ NotificationBell: ({ userId, ownerName }: any) => <span>{`notifications:${userId}:${ownerName}`}</span> }));
 vi.mock("@/components/IdleSessionGuard", () => ({ IdleSessionGuard: () => null }));
 vi.mock("@/components/PrivacyNoticeGate", () => ({ PrivacyNoticeGate: () => null }));
 
@@ -29,7 +33,26 @@ describe("AppShell effective employee context", () => {
     render(<AppShell><main>Catalog</main></AppShell>);
     expect(screen.getByText("สมชาย ใจดี")).toBeInTheDocument();
     expect(screen.getByText("👤 พนักงาน")).toBeInTheDocument();
-    expect(screen.getByText("ดูแทนโดย admin Test")).toBeInTheDocument();
+    expect(screen.getByText("ผู้ถูกดูแทน")).toBeInTheDocument();
+    expect(screen.getByText("ผู้ดูแทน: Admin Test · บทบาทแอดมิน")).toBeInTheDocument();
+    expect(screen.getByText("notifications:admin-1:admin Test")).toBeInTheDocument();
     expect(screen.queryByText("🛠️ แอดมิน")).not.toBeInTheDocument();
+  });
+});
+
+describe("AppShell impersonation banner", () => {
+  // Regression coverage for moving <EmployeePreviewBanner> out of
+  // certificates/dashboard/catalog and into this single shared layout —
+  // it must now appear for ANY page rendered as `children` while
+  // previewing, not just the handful of pages that used to remember to
+  // render it themselves (settings/account never did, which was the bug).
+  it("renders the banner for arbitrary page content, since it's owned by the layout now, not the page", () => {
+    render(
+      <AppShell>
+        <main>Settings account page content</main>
+      </AppShell>
+    );
+    expect(screen.getByText("Admin Test กำลังดูแทน สมชาย ใจดี · บทบาทพนักงาน")).toBeInTheDocument();
+    expect(screen.getByText("Settings account page content")).toBeInTheDocument();
   });
 });

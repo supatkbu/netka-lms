@@ -6,11 +6,13 @@ export function EmployeePreviewBanner({
   employees,
   selected,
   onChange,
+  previewContext,
   onExit,
 }: {
   employees: EmployeeOption[];
   selected: string | null;
-  onChange: (userId: string) => void;
+  onChange: (userId: string | null) => void;
+  previewContext: { viewerName: string; subjectName: string; subjectRoleLabel: string };
   onExit?: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -30,8 +32,8 @@ export function EmployeePreviewBanner({
   return (
     <div className="relative rounded-xl px-4 py-2.5 mb-4 bg-amberbg flex items-center gap-2 flex-wrap" style={{ color: "#7A4A12" }}>
       <Eye size={15} aria-hidden="true" />
-      <span className="text-[12.5px] font-semibold">กำลังดูข้อมูลของ: {current?.userDisplayName ?? selected} ในฐานะแอดมิน</span>
-      <button type="button" aria-expanded={open} aria-haspopup="listbox" onClick={() => setOpen((value) => !value)}
+      <span className="text-[12.5px] font-semibold">{previewContext.viewerName} กำลังดูแทน {previewContext.subjectName} · บทบาท{previewContext.subjectRoleLabel}</span>
+      <button type="button" aria-label="เปลี่ยนพนักงานที่กำลังดูแทน" aria-expanded={open} aria-haspopup="listbox" onClick={() => setOpen((value) => !value)}
         className="rounded-lg border border-amber/30 bg-white px-2 py-1 text-[12.5px] font-semibold text-ink">
         เปลี่ยนพนักงาน
       </button>

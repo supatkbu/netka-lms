@@ -27,9 +27,10 @@ export function ManagerPreviewBanner({
       <Eye size={15} />
       <span className="text-[12.5px] font-semibold">กำลังดูมุมมองหัวหน้างานในฐานะแอดมิน — ทีมของ</span>
       <select
+        aria-label="เลือกหัวหน้างานที่ต้องการดูแทน"
         value={selected ?? ""}
         onChange={(e) => onChange(e.target.value)}
-        className="rounded-lg border border-amber/30 bg-white px-2 py-1 text-[12.5px] font-semibold text-ink"
+        className="max-w-full rounded-lg border border-amber/30 bg-white px-2 py-1 text-[12.5px] font-semibold text-ink"
       >
         {managers.map((m) => (
           <option key={m.managerId} value={m.managerId}>

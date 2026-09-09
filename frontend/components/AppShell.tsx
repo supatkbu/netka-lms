@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, usePathname } from "next/navigation";
-import { useSession, signIn } from "next-auth/react";
+import { useSession } from "next-auth/react";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -13,7 +13,9 @@ import {
 import { NavItem } from "@/components/ui/NavItem";
 import { NetkaLogo } from "@/components/ui/NetkaLogo";
 import { NotificationBell } from "@/components/ui/NotificationBell";
+import { EmployeePreviewBanner } from "@/components/ui/EmployeePreviewBanner";
 import { IdleSessionGuard } from "@/components/IdleSessionGuard";
+import { PresenceHeartbeat } from "@/components/PresenceHeartbeat";
 import { PrivacyNoticeGate } from "@/components/PrivacyNoticeGate";
 import { Role } from "@/lib/role";
 import { getAllowedViews, getAppRoles } from "@/lib/dashboard-model";
@@ -26,55 +28,100 @@ const ROLE_TABS: { role: Role; href: string; label: string }[] = [
   { role: "admin", href: "/admin", label: "แอดมิน" },
 ];
 
-const NAV_BY_ROLE: Record<Role, { href: string; label: string; icon: any }[]> = {
+type NavLeaf = { href: string; label: string; icon: any };
+// Admin's 21 items are grouped into sections with a small header per group
+// (see NETKA_IMPROVEMENTS.md §2.2); the other 3 roles stay a single
+// ungrouped list (fewer than 8 items each, grouping wouldn't help) — same
+// NavLeaf shape either way so the render loop below doesn't need two code
+// paths.
+type NavGroup = { group?: string; items: NavLeaf[] };
+
+const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
   employee: [
-    { href: "/dashboard", label: "หน้าหลัก", icon: LayoutGrid },
-    { href: "/catalog", label: "เลือกรายวิชา", icon: BookOpen },
-    { href: "/discussion", label: "กระดานสนทนา", icon: MessageCircle },
-    { href: "/certificates", label: "ใบประกาศนียบัตรของฉัน", icon: Award },
-    { href: "/settings/account", label: "โปรไฟล์ / ตั้งค่าบัญชี", icon: UserCog },
+    {
+      items: [
+        { href: "/dashboard", label: "หน้าหลัก", icon: LayoutGrid },
+        { href: "/catalog", label: "เลือกรายวิชา", icon: BookOpen },
+        { href: "/discussion", label: "กระดานสนทนา", icon: MessageCircle },
+        { href: "/certificates", label: "ใบประกาศนียบัตรของฉัน", icon: Award },
+        { href: "/settings/account", label: "โปรไฟล์ / ตั้งค่าบัญชี", icon: UserCog },
+      ],
+    },
   ],
   manager: [
-    { href: "/manager", label: "แดชบอร์ดทีม", icon: LayoutGrid },
-    { href: "/manager/members", label: "พนักงานในทีม", icon: Users },
-    { href: "/manager/idp", label: "แผนพัฒนา", icon: ClipboardList },
-    { href: "/manager/discussion", label: "กระดานสนทนา", icon: MessageCircle },
-    { href: "/manager/discussion-dashboard", label: "ข้อมูลเชิงลึกกระดานสนทนา", icon: Activity },
-    { href: "/manager/reports", label: "รายงานและการวิเคราะห์", icon: FileBarChart },
-    { href: "/manager/practical-review", label: "ตรวจงานปฏิบัติ (Lab/Assignment)", icon: FlaskConical },
+    {
+      items: [
+        { href: "/manager", label: "แดชบอร์ดทีม", icon: LayoutGrid },
+        { href: "/manager/members", label: "พนักงานในทีม", icon: Users },
+        { href: "/manager/idp", label: "แผนพัฒนา", icon: ClipboardList },
+        { href: "/manager/discussion", label: "กระดานสนทนา", icon: MessageCircle },
+        { href: "/manager/discussion-dashboard", label: "ข้อมูลเชิงลึกกระดานสนทนา", icon: Activity },
+        { href: "/manager/reports", label: "รายงานและการวิเคราะห์", icon: FileBarChart },
+        { href: "/manager/practical-review", label: "ตรวจงานปฏิบัติ (Lab/Assignment)", icon: FlaskConical },
+      ],
+    },
   ],
   executive: [
-    { href: "/executive", label: "แดชบอร์ดผู้บริหาร", icon: BarChart3 },
-    { href: "/executive/learning-overview", label: "ภาพรวมการเรียนรู้", icon: TrendingUp },
-    { href: "/executive/department-insights", label: "ข้อมูลเชิงลึกแผนก", icon: Building2 },
-    { href: "/executive/discussion", label: "กระดานสนทนา", icon: MessageCircle },
-    { href: "/executive/discussion-insights", label: "ข้อมูลเชิงลึกกระดานสนทนา", icon: Activity },
-    { href: "/executive/reports", label: "รายงาน", icon: FileBarChart },
+    {
+      items: [
+        { href: "/executive", label: "แดชบอร์ดผู้บริหาร", icon: BarChart3 },
+        { href: "/executive/learning-overview", label: "ภาพรวมการเรียนรู้", icon: TrendingUp },
+        { href: "/executive/department-insights", label: "ข้อมูลเชิงลึกแผนก", icon: Building2 },
+        { href: "/executive/discussion", label: "กระดานสนทนา", icon: MessageCircle },
+        { href: "/executive/discussion-insights", label: "ข้อมูลเชิงลึกกระดานสนทนา", icon: Activity },
+        { href: "/executive/reports", label: "รายงาน", icon: FileBarChart },
+      ],
+    },
   ],
   admin: [
-    { href: "/admin", label: "ภาพรวมระบบ", icon: LayoutGrid },
-    { href: "/admin/programs", label: "จัดการ Program", icon: Layers },
-    { href: "/admin/learning-tracks", label: "จัดการ Learning Track", icon: RouteIcon },
-    { href: "/admin/new-course", label: "สร้างรายวิชาใหม่", icon: Plus },
-    { href: "/admin/assign-course", label: "มอบหมายรายวิชา", icon: UserCog },
-    { href: "/admin/courses", label: "รายวิชาทั้งหมด", icon: ListChecks },
-    { href: "/admin/reset-progress", label: "รีเซ็ตรายวิชาที่เรียน", icon: RefreshCw },
-    { href: "/admin/enrollment-requests", label: "อนุมัติคำขอลงทะเบียน", icon: ClipboardList },
-    { href: "/admin/users", label: "จัดการผู้ใช้/องค์กร", icon: Users },
-    { href: "/admin/users/bulk-import", label: "นำเข้าพนักงานเป็นชุด", icon: UserPlus },
-    { href: "/admin/permissions", label: "จัดการสิทธิ์รายบุคคล", icon: ShieldCheck },
-    { href: "/admin/impersonation-log", label: "ประวัติการดูข้อมูลแทนผู้ใช้", icon: Eye },
-    { href: "/admin/training-sessions", label: "จัดการรอบอบรม (Onsite)", icon: CalendarClock },
-    { href: "/admin/practical-review", label: "ตรวจงานปฏิบัติ (Lab/Assignment)", icon: FlaskConical },
-    { href: "/admin/question-bank", label: "คลังคำถาม", icon: FileQuestion },
-    { href: "/admin/skill-targets", label: "ตั้ง Target Level ทักษะ", icon: Target },
-    { href: "/admin/skill-mapping", label: "Skill Mapping", icon: Sliders },
-    { href: "/admin/skill-workspace", label: "ทักษะและการพัฒนา", icon: Sparkles },
-    { href: "/admin/settings", label: "ตั้งค่าระบบ", icon: Settings },
-    { href: "/admin/reports", label: "รายงาน / Analytics", icon: FileBarChart },
-    { href: "/admin/discussion", label: "กระดานสนทนา", icon: MessageCircle },
-    { href: "/admin/discussion-insights", label: "ข้อมูลเชิงลึกกระดานสนทนา", icon: Activity },
-    { href: "/admin/discussion-moderation", label: "จัดการกระดานสนทนา", icon: ShieldAlert },
+    { items: [{ href: "/admin", label: "ภาพรวมระบบ", icon: LayoutGrid }] },
+    {
+      group: "จัดการรายวิชา",
+      items: [
+        { href: "/admin/programs", label: "จัดการ Program", icon: Layers },
+        { href: "/admin/learning-tracks", label: "จัดการ Learning Track", icon: RouteIcon },
+        { href: "/admin/new-course", label: "สร้างรายวิชาใหม่", icon: Plus },
+        { href: "/admin/assign-course", label: "มอบหมายรายวิชา", icon: UserCog },
+        { href: "/admin/courses", label: "รายวิชาทั้งหมด", icon: ListChecks },
+        { href: "/admin/reset-progress", label: "รีเซ็ตรายวิชาที่เรียน", icon: RefreshCw },
+        { href: "/admin/enrollment-requests", label: "อนุมัติคำขอลงทะเบียน", icon: ClipboardList },
+        { href: "/admin/training-sessions", label: "จัดการรอบอบรม (Onsite)", icon: CalendarClock },
+        { href: "/admin/practical-review", label: "ตรวจงานปฏิบัติ (Lab/Assignment)", icon: FlaskConical },
+        { href: "/admin/question-bank", label: "คลังคำถาม", icon: FileQuestion },
+      ],
+    },
+    {
+      group: "ทักษะและการพัฒนา",
+      items: [
+        { href: "/admin/skill-targets", label: "ตั้ง Target Level ทักษะ", icon: Target },
+        { href: "/admin/skill-mapping", label: "Skill Mapping", icon: Sliders },
+        { href: "/admin/skill-workspace", label: "ทักษะและการพัฒนา", icon: Sparkles },
+      ],
+    },
+    {
+      group: "ผู้ใช้และสิทธิ์",
+      items: [
+        { href: "/admin/users", label: "จัดการผู้ใช้/องค์กร", icon: Users },
+        { href: "/admin/users/bulk-import", label: "นำเข้าพนักงานเป็นชุด", icon: UserPlus },
+        { href: "/admin/permissions", label: "จัดการสิทธิ์รายบุคคล", icon: ShieldCheck },
+        { href: "/admin/impersonation-log", label: "ประวัติการดูข้อมูลแทนผู้ใช้", icon: Eye },
+      ],
+    },
+    {
+      group: "กระดานสนทนา",
+      items: [
+        { href: "/admin/discussion", label: "กระดานสนทนา", icon: MessageCircle },
+        { href: "/admin/discussion-insights", label: "ข้อมูลเชิงลึกกระดานสนทนา", icon: Activity },
+        { href: "/admin/discussion-moderation", label: "จัดการกระดานสนทนา", icon: ShieldAlert },
+      ],
+    },
+    {
+      group: "ระบบและรายงาน",
+      items: [
+        { href: "/admin/settings", label: "ตั้งค่าระบบ", icon: Settings },
+        { href: "/admin/reports", label: "รายงาน / Analytics", icon: FileBarChart },
+      ],
+    },
   ],
 };
 
@@ -96,9 +143,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [q, setQ] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  useEffect(() => {
-    if ((session as any)?.error === "RefreshAccessTokenError") signIn("keycloak");
-  }, [session]);
   useEffect(() => { setSidebarOpen(false); }, [pathname]);
 
   const activeTab: Role = pathname?.startsWith("/manager")
@@ -109,13 +153,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     ? "admin"
     : "employee";
   const effectiveUser = useEffectiveUserId(activeTab === "employee");
+  useEffect(() => {
+    // previewState.selected is a module-level singleton that only gets
+    // cleared by the explicit "exit view-as" button (see onExit below). If
+    // an admin instead navigates straight to the admin tab — e.g. clicking
+    // "แอดมิน" — without clicking exit first, `enabled` here goes false
+    // (derived from activeTab) but `selected` itself is untouched. Landing
+    // on /admin is an implicit exit signal: clear it here too so a later
+    // trip back to an employee-tab page doesn't silently resurrect
+    // impersonation for whichever employee was last selected.
+    if (activeTab === "admin" && effectiveUser.selected) {
+      effectiveUser.setSelected(null);
+    }
+  }, [activeTab, effectiveUser.selected, effectiveUser.setSelected]);
   const viewedUserName =
     activeTab === "employee"
-      ? effectiveUser.selectedEmployee?.userDisplayName ?? session?.user?.name ?? "-"
+      ? effectiveUser.previewContext?.subjectName ?? session?.user?.name ?? "-"
       : session?.user?.name ?? "-";
   const viewedRoleLabel = activeTab === "employee" ? ROLE_LABEL.employee : ROLE_LABEL[activeTab];
-  const nav = NAV_BY_ROLE[activeTab];
-  const activeHref = nav
+  const navGroups = NAV_BY_ROLE[activeTab];
+  const flatNav = navGroups.flatMap((g) => g.items);
+  const activeHref = flatNav
     .filter((n) => pathname === n.href || pathname?.startsWith(n.href + "/"))
     .sort((a, b) => b.href.length - a.href.length)[0]?.href;
 
@@ -136,6 +194,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex overflow-hidden" style={{ height: "100vh", background: "#f4f5f7" }}>
       <IdleSessionGuard />
+      <PresenceHeartbeat />
       <PrivacyNoticeGate />
       {sidebarOpen && <div className="fixed inset-0 z-30 bg-black/40 md:hidden" onClick={() => setSidebarOpen(false)} />}
       <div
@@ -144,20 +203,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       >
         <div className="flex-1 min-h-0 flex flex-col">
           <div className="flex items-center justify-between px-5 py-5 shrink-0">
-            <NetkaLogo height={28} />
+            <NetkaLogo height={44} />
             <button onClick={() => setSidebarOpen(false)} aria-label="ปิดเมนู" className="md:hidden text-muted"><X size={18} /></button>
           </div>
           <div className="px-3 flex flex-col gap-1 overflow-y-auto min-h-0">
-            {nav.map((n) => <NavItem key={n.href} icon={n.icon} label={n.label} href={n.href} active={n.href === activeHref} />)}
+            {navGroups.map((g, i) => (
+              <div key={g.group ?? `ungrouped-${i}`} className={i > 0 ? "mt-2" : undefined}>
+                {g.group && (
+                  <div className="px-2.5 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wide text-gray-400">
+                    {g.group}
+                  </div>
+                )}
+                <div className="flex flex-col gap-1">
+                  {g.items.map((n) => <NavItem key={n.href} icon={n.icon} label={n.label} href={n.href} active={n.href === activeHref} />)}
+                </div>
+              </div>
+            ))}
           </div>
         </div>
         <div className="p-4 m-3 rounded-xl shrink-0" style={{ background: "#f4f5f7" }}>
-          <div className="text-[11px] text-muted mb-1">กำลังดูข้อมูลของ</div>
+          <div className="text-[11px] text-muted mb-1">{effectiveUser.isPreviewing ? "ผู้ถูกดูแทน" : "กำลังดูข้อมูลของ"}</div>
           <div className="text-[12.5px] font-bold text-ink truncate" title={viewedUserName}>{viewedUserName}</div>
           <div className="text-[11.5px] font-semibold text-ink mt-0.5">{viewedRoleLabel}</div>
           <div className="text-[10.5px] text-muted mt-0.5" aria-label={isAdmin ? `ผู้ใช้เข้าถึงได้ ${allowedViews.length} มุมมอง` : `ผู้ใช้มี ${appRoles.length} บทบาทในระบบ LMS`}>
             {isAdmin && effectiveUser.isPreviewing
-              ? `ดูแทนโดย ${session?.user?.name ?? "แอดมิน"}`
+              ? `ผู้ดูแทน: ${effectiveUser.previewContext?.viewerName ?? "แอดมิน"} · บทบาทแอดมิน`
               : isAdmin
               ? `${allowedViews.length} มุมมองที่อนุญาต`
               : `${appRoles.length} บทบาทในระบบ LMS`}
@@ -177,16 +247,67 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             ) : <div />}
           </div>
           <div className="flex items-center gap-2 md:gap-4 shrink-0">
+            {isAdmin && activeTab === "employee" && !effectiveUser.isPreviewing && (
+              <button
+                type="button"
+                onClick={() => {
+                  const firstEmployee = effectiveUser.employees[0];
+                  if (firstEmployee) {
+                    effectiveUser.setSelected(firstEmployee.userId);
+                    return;
+                  }
+                  effectiveUser.retryEmployeeList();
+                }}
+                disabled={effectiveUser.employeeListLoading}
+                title={effectiveUser.employeeListError ?? "ดูข้อมูลในมุมมองพนักงาน"}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink hover:bg-gray-50 disabled:cursor-wait disabled:opacity-60"
+              >
+                <Eye size={14} aria-hidden="true" />
+                {effectiveUser.employeeListLoading
+                  ? "กำลังโหลดรายชื่อ..."
+                  : effectiveUser.employeeListError
+                    ? "ลองโหลดพนักงานอีกครั้ง"
+                    : "ดูแทนพนักงาน"}
+              </button>
+            )}
             {isAdmin && (
               <div className="hidden lg:flex rounded-lg p-1 gap-1" style={{ background: "#f4f5f7" }}>
                 {ROLE_TABS.filter((t) => allowedViews.includes(t.role)).map((t) => <Link key={t.role} href={t.href} className="px-3 py-1 rounded-md text-xs font-semibold" style={{ background: activeTab === t.role ? "#fff" : "transparent", color: activeTab === t.role ? "#14213D" : "#6B7280", boxShadow: activeTab === t.role ? "0 1px 3px rgba(0,0,0,0.08)" : "none" }}>{t.label}</Link>)}
               </div>
             )}
-            <NotificationBell />
+            <NotificationBell userId={session?.userId} ownerName={session?.user?.name ?? undefined} />
             <button onClick={() => { window.location.href = "/api/auth/federated-logout"; }} className="rounded-full flex items-center justify-center text-white" style={{ width: 32, height: 32, background: "#14213D" }} title="ออกจากระบบ" aria-label="ออกจากระบบ"><LogOut size={14} /></button>
           </div>
         </div>
-        <div className="flex-1 overflow-y-auto min-w-0">{children}</div>
+        <div className="flex-1 overflow-y-auto min-w-0">
+          {/* Rendered once here (not per-page) so every current and future
+              page under the employee nav gets it automatically — moved out
+              of certificates/dashboard/catalog, which each used to import
+              and render this independently and could silently forget it. */}
+          {effectiveUser.isPreviewing && effectiveUser.previewContext && (
+            <div className="px-4 md:px-8 pt-6 max-w-6xl mx-auto">
+              <EmployeePreviewBanner
+                employees={effectiveUser.employees}
+                selected={effectiveUser.selected}
+                onChange={effectiveUser.setSelected}
+                previewContext={effectiveUser.previewContext}
+                onExit={() => {
+                  // Clearing the selection alone leaves the admin sitting on
+                  // whatever employee-tab page (e.g. /dashboard, /catalog)
+                  // they were previewing from — activeTab is derived purely
+                  // from pathname, so without navigating back to /admin the
+                  // "exit view-as" click looked like it did nothing (admin
+                  // stayed stuck in the employee section). Route them back
+                  // to the admin section explicitly, same as clicking the
+                  // "แอดมิน" role tab.
+                  effectiveUser.setSelected(null);
+                  router.push("/admin");
+                }}
+              />
+            </div>
+          )}
+          {children}
+        </div>
       </div>
     </div>
   );

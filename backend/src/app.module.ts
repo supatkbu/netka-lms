@@ -42,6 +42,7 @@ import { TeamScoringSettingsModule } from "./team-scoring/team-scoring-settings.
 import { TrainingSessionsModule } from "./training-sessions/training-sessions.module";
 import { SkillWorkspaceModule } from "./skill-workspace/skill-workspace.module";
 import { PdpaModule } from "./pdpa/pdpa.module";
+import { PresenceModule } from "./presence/presence.module";
 import {
   getReportingDatabaseConfig,
   isTypeOrmSynchronizeEnabled,
@@ -106,6 +107,7 @@ import {
     TrainingSessionsModule,
     SkillWorkspaceModule,
     PdpaModule,
+    PresenceModule,
   ],
 })
 export class AppModule implements NestModule {

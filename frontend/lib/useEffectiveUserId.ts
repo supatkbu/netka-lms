@@ -11,6 +11,12 @@ export interface EmployeeOption {
   position?: string;
 }
 
+export interface PreviewContext {
+  viewerName: string;
+  subjectName: string;
+  subjectRoleLabel: string;
+}
+
 type PreviewState = {
   employees: EmployeeOption[];
   selected: string | null;
@@ -45,7 +51,7 @@ function loadPreviewEmployees() {
     .then((list) => {
       const selected = list.some((item) => item.userId === previewState.selected)
         ? previewState.selected
-        : list[0]?.userId ?? null;
+        : null;
       publishPreviewState({ employees: list, selected, loading: false, error: null });
       return list;
     })
@@ -72,9 +78,9 @@ function retryPreviewEmployees() {
 
 /**
  * Returns the one effective learner context shared by AppShell and every
- * employee-facing page. Admin preview selection lives outside individual
- * page components so navigation and rapid switches cannot fall back to the
- * admin account or to a different page-local default.
+ * employee-facing page. Admins use their own learner identity by default;
+ * selecting an employee explicitly enters the shared read-only preview
+ * context used across employee-facing pages.
  */
 export function useEffectiveUserId(enabled = true) {
   const { data: session } = useSession();
@@ -86,6 +92,29 @@ export function useEffectiveUserId(enabled = true) {
     if (!enabled || !isAdmin) return;
     void loadPreviewEmployees();
   }, [enabled, isAdmin]);
+
+  useEffect(() => {
+    // previewState.selected is a module-level singleton with no ties to auth
+    // session state (see comment on the module-level declaration above). A
+    // normal logout is a hard `window.location.href` navigation to Keycloak
+    // and back, which tears down this JS module entirely and would reset
+    // `previewState` on the next real page load — no bug there. But if the
+    // browser restores the PREVIOUS page from the back/forward cache
+    // (bfcache) instead of loading a fresh document — e.g. an admin hits the
+    // browser Back button right after logging out — the whole JS heap,
+    // including this singleton, is resumed exactly as it was before
+    // navigating away: still showing whichever employee was last
+    // impersonated, with no session left to validate it against. `pageshow`
+    // with `event.persisted === true` is the standard signal for exactly
+    // this restore path, so clear the stale selection there.
+    function handlePageShow(event: PageTransitionEvent) {
+      if (event.persisted && previewState.selected !== null) {
+        selectPreviewUser(null);
+      }
+    }
+    window.addEventListener("pageshow", handlePageShow);
+    return () => window.removeEventListener("pageshow", handlePageShow);
+  }, []);
 
   useEffect(() => {
     if (!enabled || !isAdmin || !snapshot.selected || snapshot.selected === lastLoggedTargetUserId) return;
@@ -102,9 +131,16 @@ export function useEffectiveUserId(enabled = true) {
   }, [enabled, isAdmin, snapshot.selected, snapshot.employees, pathname, session]);
 
   const previewEnabled = enabled && isAdmin;
-  const userId = previewEnabled ? snapshot.selected ?? undefined : session?.userId;
+  const userId = previewEnabled ? snapshot.selected ?? session?.userId : session?.userId;
   const selectedEmployee = previewEnabled
     ? snapshot.employees.find((employee) => employee.userId === snapshot.selected) ?? null
+    : null;
+  const previewContext: PreviewContext | null = previewEnabled && selectedEmployee
+    ? {
+        viewerName: session?.user?.name ?? "แอดมิน",
+        subjectName: selectedEmployee.userDisplayName ?? selectedEmployee.userId,
+        subjectRoleLabel: "พนักงาน",
+      }
     : null;
 
   return {
@@ -114,6 +150,7 @@ export function useEffectiveUserId(enabled = true) {
     employees: snapshot.employees,
     selected: snapshot.selected,
     selectedEmployee,
+    previewContext,
     setSelected: selectPreviewUser,
     retryEmployeeList: retryPreviewEmployees,
     employeeListLoading: previewEnabled && snapshot.loading,

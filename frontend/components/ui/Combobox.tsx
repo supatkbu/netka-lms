@@ -28,6 +28,7 @@ export function Combobox({
   placeholder = "ค้นหา...",
   emptyLabel = "— ไม่พบผลลัพธ์ —",
   clearLabel = "— ไม่เลือก —",
+  ariaLabel,
   width,
 }: {
   items: ComboboxItem[];
@@ -36,6 +37,7 @@ export function Combobox({
   placeholder?: string;
   emptyLabel?: string;
   clearLabel?: string;
+  ariaLabel?: string;
   width?: number;
 }) {
   const selected = items.find((i) => i.key === value);
@@ -106,6 +108,7 @@ export function Combobox({
           role="combobox"
           aria-expanded={open}
           aria-autocomplete="list"
+          aria-label={ariaLabel}
           className="w-full rounded-lg border border-gray-200 px-3 py-2 pr-16 text-[13px]"
         />
         <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">

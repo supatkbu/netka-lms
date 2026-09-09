@@ -55,10 +55,11 @@ const ICON_BY_TYPE = {
   training_session_cancelled: XCircle,
 } as const;
 
-export function NotificationBell() {
+export function NotificationBell({ userId: suppliedUserId, ownerName }: { userId?: string; ownerName?: string }) {
   const { data: session } = useSession();
   const router = useRouter();
-  const userId = session?.userId;
+  const userId = suppliedUserId ?? session?.userId;
+  const notificationOwner = ownerName ?? session?.user?.name ?? "ผู้ใช้ปัจจุบัน";
   const [items, setItems] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [open, setOpen] = useState(false);
@@ -132,10 +133,11 @@ export function NotificationBell() {
 
   return (
     <div ref={boxRef} className="relative">
-      <button onClick={handleOpen} className="relative" aria-label="การแจ้งเตือน">
+      <button onClick={handleOpen} className="relative" aria-expanded={open} aria-label={`การแจ้งเตือนของ ${notificationOwner}${unreadCount > 0 ? ` ${unreadCount} รายการที่ยังไม่ได้อ่าน` : " ไม่มีรายการที่ยังไม่ได้อ่าน"}`}>
         <Bell size={19} className="text-gray-700" />
         {unreadCount > 0 && (
           <span
+            aria-hidden="true"
             className="absolute -top-1.5 -right-1.5 rounded-full bg-red text-white text-[10px] font-bold flex items-center justify-center"
             style={{ minWidth: 16, height: 16, padding: "0 3px" }}
           >
@@ -146,7 +148,7 @@ export function NotificationBell() {
 
       {open && (
         <div className="absolute right-0 top-8 w-80 rounded-xl border border-gray-200 bg-white shadow-lg z-50 max-h-96 overflow-y-auto">
-          <div className="px-4 py-3 border-b border-gray-100 text-[13px] font-bold text-ink">การแจ้งเตือน</div>
+          <div className="px-4 py-3 border-b border-gray-100 text-[13px] font-bold text-ink">การแจ้งเตือนของ {notificationOwner}</div>
           {items.length === 0 ? (
             <div className="px-4 py-6 text-[12px] text-muted text-center">ไม่มีการแจ้งเตือน</div>
           ) : (
