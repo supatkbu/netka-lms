@@ -4,3 +4,21 @@ node_modules
 npm-debug.log
 *.log
 .git
+# Never send credentials, keys, or session artifacts to the Docker daemon.
+.env
+.env.*
+.secrets
+.secrets/**
+**/.secrets
+**/.secrets/**
+*.key
+*.pem
+*.p12
+*.pfx
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+*.session
+cookies*.json
+auth*.json
