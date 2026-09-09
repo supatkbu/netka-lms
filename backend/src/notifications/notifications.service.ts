@@ -163,13 +163,19 @@ export class NotificationsService {
     } as any);
   }
 
-  // Workflow 29 ("การออก Certificate") ขั้นตอน "แจ้งผู้เรียน" — เรียกจาก
-  // QuizService.submit() และ PracticalService.maybeIssueCertificate ทันทีที่
-  // certificates.issue() คืนแถวใหม่จริง (ไม่ใช่ตอน dedupe คืนใบเดิมที่มีอยู่
-  // แล้ว) dedupeKey ผูกกับ courseId เท่านั้น (ไม่มี bucket) เพราะออก
-  // certificate ต่อ user+course ได้ครั้งเดียวจริงอยู่แล้ว (ดู
-  // CertificatesService.issue's ไม่มี dedupe ของตัวเอง — ผู้เรียก
-  // (QuizService/PracticalService) เป็นคนกันซ้ำแทน)
+  // Workflow 29 ("การออก Certificate") ขั้นตอน "แจ้งผู้เรียน". อัปเดต
+  // 2026-08-26: certificate issuance กลายเป็น admin-approval-gated —
+  // QuizService.submit()/correctAttempt() และ PracticalService.
+  // maybeIssueCertificate ไม่เรียก certificates.issue() ตรงๆ อีกต่อไป (แค่
+  // บันทึกรออนุมัติผ่าน CertificatesService.recordPendingApproval) ส่วน
+  // issue() จริงเกิดเฉพาะตอน CertificatesService.approve() (แอดมินกดอนุมัติ)
+  // เท่านั้น — จุดนั้นตั้งใจไม่เรียก notifyCertificateIssued นี้ (ดู
+  // certificates.module.ts's หัวไฟล์: เพิ่ม NotificationsModule เข้าไปที่นั่น
+  // ทำให้เกิด module load cycle จริงผ่าน content/team module ซึ่งอยู่นอก
+  // scope ของงานนี้) ฟังก์ชันนี้จึงไม่มีผู้เรียกที่ยัง active อยู่ตอนนี้ คงไว้
+  // เผื่อมีจุดเรียกใหม่ในอนาคต (เช่น event-emitter หรือแก้ cycle นั้นจริงๆ)
+  // dedupeKey ผูกกับ courseId เท่านั้น (ไม่มี bucket) เพราะออก certificate ต่อ
+  // user+course ได้ครั้งเดียวจริงอยู่แล้ว
   async notifyCertificateIssued(userId: string, courseId: string, courseTitle: string): Promise<void> {
     await this.upsert({
       userId,

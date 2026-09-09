@@ -1,8 +1,14 @@
 import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn } from "typeorm";
 
-// The CERTIFICATE entity from the ER Diagram (see CLAUDE.md) — issued
-// automatically when a learner passes a course's quiz (see
-// quiz/quiz.service.ts's submit()).
+// The CERTIFICATE entity from the ER Diagram (see CLAUDE.md). A row here
+// only ever exists once CertificatesService.issue() has actually run — as
+// of 2026-08-26, that's ONLY from CertificatesService.approve() (an
+// admin-only action). A learner passing a course's quiz (quiz/quiz.
+// service.ts's submit()/correctAttempt()) or clearing their last required
+// practical (practical/practical.module.ts's maybeIssueCertificate) no
+// longer issues a row here directly — it records a pending
+// CertificateApproval instead (see certificate-approval.entity.ts) and
+// waits for an admin to approve it.
 @Entity("certificates")
 export class Certificate {
   @PrimaryGeneratedColumn("uuid")

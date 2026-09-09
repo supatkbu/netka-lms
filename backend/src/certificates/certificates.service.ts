@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { join } from "path";
@@ -10,10 +10,12 @@ import { randomInt } from "crypto";
 // export under those settings.
 import PDFDocument = require("pdfkit");
 import { Certificate } from "./certificate.entity";
+import { CertificateApproval } from "./certificate-approval.entity";
 import { CoursesService } from "../courses/courses.module";
 
-const INK = "#14213D";
-const AMBER = "#C88A00";
+const RED = "#C8102E";
+const RED_DARK = "#8F0B22";
+const INK = "#252525";
 const MUTED = "#6B7280";
 
 // NDPP's 5-tier certification ladder (see course-meta.entity.ts's level
@@ -38,6 +40,7 @@ const NDPP_CERT_TITLE_BY_LEVEL: Record<string, string> = {
 const FONT_DIR = join(__dirname, "..", "assets", "fonts");
 const THAI_REGULAR = join(FONT_DIR, "IBMPlexSansThai-Regular.ttf");
 const THAI_BOLD = join(FONT_DIR, "IBMPlexSansThai-Bold.ttf");
+const BRAND_LOGO = join(__dirname, "..", "assets", "branding", "netka-academy.png");
 
 export type CertificateStatus = "active" | "expiring" | "expired";
 export type CertificateWithStatus = Certificate & { courseCode?: string; status: CertificateStatus };
@@ -50,6 +53,7 @@ const EXPIRING_SOON_DAYS = 30;
 export class CertificatesService {
   constructor(
     @InjectRepository(Certificate) private repo: Repository<Certificate>,
+    @InjectRepository(CertificateApproval) private approvalRepo: Repository<CertificateApproval>,
     private courses: CoursesService
   ) {}
 
@@ -99,6 +103,76 @@ export class CertificatesService {
     );
   }
 
+  // True when this (userId, courseId) already has either a real, non-revoked
+  // Certificate OR an open ("pending") CertificateApproval row. Callers
+  // (QuizService.submit()/correctAttempt(), PracticalService's
+  // maybeIssueCertificate) use this in place of the old "does
+  // findForUser() already contain this course" check, so a learner who
+  // re-passes/gets re-corrected after already having a pending-or-issued
+  // item doesn't get a second duplicate pending row queued up. issue()
+  // itself still has no dedupe of its own (see its own comment) — this is
+  // the caller-side guard, same division of responsibility as before.
+  async hasPendingOrIssued(userId: string, courseId: string): Promise<boolean> {
+    const [existingCert, existingApproval] = await Promise.all([
+      this.repo.findOneBy({ userId, courseId, revoked: false }),
+      this.approvalRepo.findOneBy({ userId, courseId, status: "pending" }),
+    ]);
+    return Boolean(existingCert || existingApproval);
+  }
+
+  // Confirmed engineering decision (2026-08-26): a learner passing no longer
+  // issues a real certificate on the spot — it records that they're
+  // eligible and waiting on admin approval instead (see
+  // certificate-approval.entity.ts's header comment for why this is a
+  // separate table). Safe to call repeatedly/racily: hasPendingOrIssued
+  // should normally be checked by the caller first, but this re-checks
+  // right before insert too so a duplicate pending row is never created
+  // even under a rare double-submit.
+  async recordPendingApproval(
+    userId: string,
+    userDisplayName: string,
+    courseId: string,
+    courseTitle: string
+  ): Promise<CertificateApproval> {
+    if (await this.hasPendingOrIssued(userId, courseId)) {
+      const existingPending = await this.approvalRepo.findOneBy({ userId, courseId, status: "pending" });
+      if (existingPending) return existingPending;
+    }
+    return this.approvalRepo.save(
+      this.approvalRepo.create({ userId, userDisplayName, courseId, courseTitle, status: "pending" })
+    );
+  }
+
+  // Admin-only queue for one employee's profile page (Roles("admin") is
+  // enforced at the controller) — oldest-eligible-first so nobody's
+  // certificate sits waiting longer than necessary unnoticed.
+  listPendingApprovalsForUser(userId: string): Promise<CertificateApproval[]> {
+    return this.approvalRepo.find({ where: { userId, status: "pending" }, order: { eligibleAt: "ASC" } });
+  }
+
+  // The actual approval action — the ONLY place issue() is called from now.
+  // Reuses issue() exactly as-is (cert numbering/verification code/PDF
+  // generation are all untouched), then marks this approval row as
+  // consumed. Does NOT fire a "certificate issued" notification (see this
+  // module's own header comment for why — a real module-load cycle through
+  // content/team, out of this change's scope to fully unwind). The learner
+  // sees it show up for real on their own "My Certificates" list
+  // (GET /certificates/mine) the next time they check.
+  async approve(approvalId: string, adminUserId: string): Promise<Certificate> {
+    const approval = await this.approvalRepo.findOneBy({ approvalId });
+    if (!approval) throw new NotFoundException("ไม่พบรายการรออนุมัติใบประกาศนียบัตรนี้");
+    if (approval.status !== "pending") {
+      throw new BadRequestException("รายการนี้ไม่ได้อยู่ในสถานะรออนุมัติแล้ว");
+    }
+    const cert = await this.issue(approval.userId, approval.userDisplayName, approval.courseId, approval.courseTitle);
+    approval.status = "approved";
+    approval.approvedBy = adminUserId;
+    approval.approvedAt = new Date();
+    approval.certificateId = cert.certificateId;
+    await this.approvalRepo.save(approval);
+    return cert;
+  }
+
   // Enriches each row with the real course code and a server-computed
   // status (see statusOf) instead of leaving that guesswork to the
   // frontend — courseCode comes from a single listAll() rather than one
@@ -138,6 +212,16 @@ export class CertificatesService {
   // certificate was ever issued, e.g. a quiz-fail reset before passing).
   async revokeForCourseReset(userId: string, courseId: string): Promise<void> {
     await this.repo.update({ userId, courseId, revoked: false }, { revoked: true, revokedAt: new Date() });
+    // A pending-but-not-yet-approved item is just as stale as an
+    // already-issued certificate once progress for this course gets reset —
+    // the learner no longer shows as having passed, so there's nothing left
+    // for an admin to legitimately approve. Same soft-clear philosophy as
+    // the Certificate row above (status flips to "revoked", row stays for
+    // the audit trail) rather than a hard delete.
+    await this.approvalRepo.update(
+      { userId, courseId, status: "pending" },
+      { status: "revoked" }
+    );
   }
 
   // Public verification (Workflow 29) — deliberately returns only what's
@@ -191,38 +275,25 @@ export class CertificatesService {
     const { width, height } = doc.page;
     const expiresAt = cert.expiresAt;
 
-    doc.rect(0, 0, width, height).fill(INK);
+    doc.rect(0, 0, width, height).fill("#FFFFFF");
+    doc.polygon([0, 0], [150, 0], [0, 150]).fill(RED);
+    doc.polygon([width, height], [width - 150, height], [width, height - 150]).fill(RED_DARK);
 
     // Double-rule frame — a plain single stroke read as a placeholder box;
     // an outer thin line + inset thicker line is what makes it read as an
     // actual certificate border.
     const outerMargin = 24;
-    doc.rect(outerMargin, outerMargin, width - outerMargin * 2, height - outerMargin * 2).lineWidth(1).stroke(AMBER);
+    doc.rect(outerMargin, outerMargin, width - outerMargin * 2, height - outerMargin * 2).lineWidth(1).stroke(RED);
     const innerMargin = 32;
-    doc.rect(innerMargin, innerMargin, width - innerMargin * 2, height - innerMargin * 2).lineWidth(2).stroke(AMBER);
+    doc.rect(innerMargin, innerMargin, width - innerMargin * 2, height - innerMargin * 2).lineWidth(2).stroke(RED);
 
-    // Brand mark: the same faceted-triangle + circle icon used in the app's
-    // topbar (frontend/components/ui/NetkaLogo.tsx), redrawn here in
-    // PDFKit's vector primitives since that component is React/SVG-only.
-    // The circle is filled with the page's own ink color rather than white
-    // to "cut" the hole against this dark background. Stacked above the
-    // "NETKA ACADEMY" wordmark (rather than beside it) so the two never
-    // overlap regardless of text width.
-    const markCx = width / 2;
-    const markTop = 46;
-    doc
-      .polygon([markCx, markTop], [markCx - 13, markTop + 22], [markCx + 13, markTop + 22])
-      .fill(AMBER);
-    doc.circle(markCx - 4.5, markTop + 15, 4.5).fill(INK);
+    // Official Netka Academy lockup; the white source field blends into
+    // the certificate background and keeps the supplied logo proportions.
+    const logoWidth = 126;
+    doc.image(BRAND_LOGO, (width - logoWidth) / 2, 44, { width: logoWidth });
 
     doc
-      .fillColor(AMBER)
-      .fontSize(13)
-      .font("ThaiBold")
-      .text("NETKA ACADEMY", 0, markTop + 32, { align: "center", characterSpacing: 1.5 });
-
-    doc
-      .fillColor("#fff")
+      .fillColor(INK)
       .fontSize(certTitleFontSize)
       .font("ThaiBold")
       .text(certTitle, 0, 118, { align: "center" });
@@ -233,43 +304,43 @@ export class CertificatesService {
       .moveTo(width / 2 - 60, 160)
       .lineTo(width / 2 + 60, 160)
       .lineWidth(1)
-      .stroke(AMBER);
+      .stroke(RED);
 
     doc
-      .fillColor("#B8C0D4")
+      .fillColor(MUTED)
       .fontSize(12)
       .font("Thai")
       .text("This certifies that", 0, 178, { align: "center" });
 
     doc
-      .fillColor(AMBER)
+      .fillColor(RED)
       .fontSize(26)
       .font("ThaiBold")
       .text(cert.userDisplayName, 0, 206, { align: "center" });
 
     doc
-      .fillColor("#B8C0D4")
+      .fillColor(MUTED)
       .fontSize(12)
       .font("Thai")
       .text("has successfully passed the assessment for", 0, 256, { align: "center" });
 
     if (displayCode) {
       doc
-        .fillColor(AMBER)
+        .fillColor(RED)
         .fontSize(11)
         .font("ThaiBold")
         .text(displayCode, 0, 282, { align: "center", characterSpacing: 1 });
     }
 
     doc
-      .fillColor("#fff")
+      .fillColor(INK)
       .fontSize(18)
       .font("ThaiBold")
       .text(displayTitle, 60, 304, { align: "center", width: width - 120 });
 
     if (displayTitleTh) {
       doc
-        .fillColor("#B8C0D4")
+        .fillColor(MUTED)
         .fontSize(13)
         .font("Thai")
         .text(displayTitleTh, 60, 334, { align: "center", width: width - 120 });
@@ -283,32 +354,32 @@ export class CertificatesService {
     const rightColX = width / 2 + 20;
     const dateY = height - 130;
 
-    doc.moveTo(width / 2, dateY - 6).lineTo(width / 2, dateY + 46).lineWidth(1).stroke("#3A4668");
+    doc.moveTo(width / 2, dateY - 6).lineTo(width / 2, dateY + 46).lineWidth(1).stroke("#E5A7B4");
 
     doc
-      .fillColor("#8792AC")
+      .fillColor(MUTED)
       .fontSize(9.5)
       .font("ThaiBold")
       .text("วันที่ผ่านการทดสอบ / DATE PASSED", leftColX, dateY, { width: colWidth, align: "center" });
     doc
-      .fillColor("#fff")
+      .fillColor(INK)
       .fontSize(14)
       .font("ThaiBold")
       .text(this.formatDate(cert.issuedAt), leftColX, dateY + 16, { width: colWidth, align: "center" });
 
     doc
-      .fillColor("#8792AC")
+      .fillColor(MUTED)
       .fontSize(9.5)
       .font("ThaiBold")
       .text("ใช้ได้ถึง / VALID UNTIL", rightColX, dateY, { width: colWidth, align: "center" });
     doc
-      .fillColor(AMBER)
+      .fillColor(RED)
       .fontSize(14)
       .font("ThaiBold")
       .text(this.formatDate(expiresAt), rightColX, dateY + 16, { width: colWidth, align: "center" });
 
     doc
-      .fillColor("#B8C0D4")
+      .fillColor(MUTED)
       .fontSize(10)
       .font("Thai")
       .text(`Certificate No. ${cert.certificateNumber}`, 0, height - 62, { align: "center" });
@@ -319,7 +390,7 @@ export class CertificatesService {
     // without already knowing this deployment's address.
     const verifyUrl = `${process.env.FRONTEND_URL || "http://localhost:3000"}/verify/${cert.verificationCode}`;
     doc
-      .fillColor("#8792AC")
+      .fillColor(MUTED)
       .fontSize(9)
       .font("Thai")
       .text(`Verify at ${verifyUrl}`, 0, height - 44, { align: "center" });

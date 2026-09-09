@@ -39,49 +39,37 @@ export default function CertificateCard({ cert, downloading, onDownload }: Certi
 
   return (
     <div className="group rounded-2xl border border-gray-200 bg-white overflow-hidden shadow-sm transition-all duration-200 hover:shadow-lg hover:-translate-y-0.5 hover:border-gray-300">
-      {/* Mini certificate face — mirrors the real PDF's ink/amber look and
+      {/* Mini certificate face — mirrors the real PDF's white/red look and
           double-rule frame (backend/src/certificates/certificates.service.ts's
           generatePdf) so the card reads as an actual certificate rather than
           a plain list row. */}
       <div
         className="relative px-5 pt-5 pb-6 overflow-hidden"
-        style={{ background: "linear-gradient(135deg, #182a52 0%, #14213D 55%, #101a30 100%)" }}
+        style={{ background: "linear-gradient(145deg, #ffffff 0%, #ffffff 70%, #fff4f6 100%)" }}
       >
-        {/* Faint corner glow, same amber the real PDF's border/brand mark
-            uses — purely decorative, echoes the physical certificate's
-            gold foil without competing with the text on top of it. */}
-        <div
-          className="absolute -top-10 -right-10 w-32 h-32 rounded-full opacity-20 pointer-events-none"
-          style={{ background: "radial-gradient(circle, #C88A00 0%, transparent 70%)" }}
-        />
+        {/* Red corner fields mirror the downloadable PDF. */}
+        <div className="absolute top-0 left-0 w-20 h-20 pointer-events-none" style={{ clipPath: "polygon(0 0, 100% 0, 0 100%)", background: "#C8102E" }} />
+        <div className="absolute bottom-0 right-0 w-20 h-20 pointer-events-none" style={{ clipPath: "polygon(100% 0, 100% 100%, 0 100%)", background: "#8F0B22" }} />
         {/* Double-rule inset frame, same "outer thin + inner thick" pairing
             generatePdf uses to make a flat rectangle read as an actual
             certificate border. */}
-        <div className="absolute inset-2 rounded-lg border border-amber/25 pointer-events-none" />
-        <div className="absolute inset-[10px] rounded-md border border-amber/40 pointer-events-none" />
+        <div className="absolute inset-2 rounded-lg border border-red/35 pointer-events-none" />
+        <div className="absolute inset-[10px] rounded-md border border-red/60 pointer-events-none" />
 
         <div className="relative flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <div className="relative shrink-0" style={{ width: 16, height: 14 }}>
-              <div className="absolute inset-0" style={{ clipPath: "polygon(50% 0%, 0% 100%, 100% 100%)", background: "#C88A00" }} />
-              <div className="absolute rounded-full bg-ink" style={{ width: 5, height: 5, left: 2.5, bottom: 2.5 }} />
-            </div>
-            <span className="text-amber text-[9.5px] font-bold" style={{ letterSpacing: 1.5 }}>
-              NETKA ACADEMY
-            </span>
-          </div>
+          <img src="/netka-academy-certificate.png" alt="Netka Academy" className="h-8 w-auto object-contain" />
           <span className={`flex items-center gap-1 text-[10.5px] font-bold px-2.5 py-1 rounded-full ${statusCfg.className}`}>
             <span className={`w-1.5 h-1.5 rounded-full ${statusCfg.dot}`} />
             {statusCfg.label}
           </span>
         </div>
 
-        <div className="relative w-8 border-t border-amber/40 my-2.5" />
+        <div className="relative w-8 border-t border-red/50 my-2.5" />
 
-        <div className="relative text-white text-[16px] font-bold leading-snug" style={{ minHeight: 42 }}>
+        <div className="relative text-ink text-[16px] font-bold leading-snug" style={{ minHeight: 42 }}>
           {cert.courseTitle}
         </div>
-        <div className="relative text-[10.5px] mt-2" style={{ color: "#8792AC" }}>
+        <div className="relative text-[10.5px] mt-2 text-muted">
           {cert.courseCode ? `${cert.courseCode} · ` : ""}
           {cert.certificateNumber}
         </div>

@@ -209,15 +209,25 @@ export class QuizService {
       // alone can't mint a certificate while required hands-on work is
       // still unreviewed/unpassed.
       const practicalPending = await this.practicals.hasUnpassedRequiredPractical(attempt.userId, attempt.courseId);
-      if (quiz.issuesCertificate && !practicalPending) {
-        const existingCerts = await this.certificates.findForUser(attempt.userId);
-        const alreadyIssued = existingCerts.some((c) => c.courseId === attempt.courseId);
-        if (!alreadyIssued) {
+      // Same relocated-Workshop gate as submit() — see
+      // PracticalService.hasIncompleteRelocatedWorkshop's own comment (only
+      // course 72 currently has an entry; every other course always gets
+      // false back, unaffected).
+      const relocatedWorkshopPending = await this.practicals.hasIncompleteRelocatedWorkshop(attempt.userId, attempt.courseId);
+      if (quiz.issuesCertificate && !practicalPending && !relocatedWorkshopPending) {
+        // 2026-08-26: no longer issues a real certificate directly — records
+        // eligibility for admin approval instead (see
+        // CertificatesService.recordPendingApproval). hasPendingOrIssued
+        // covers both "already has a real cert" and "already has a pending
+        // approval queued", same dedupe intent the old alreadyIssued check
+        // had.
+        const alreadyPendingOrIssued = await this.certificates.hasPendingOrIssued(attempt.userId, attempt.courseId);
+        if (!alreadyPendingOrIssued) {
           const [course, kcUser] = await Promise.all([
             this.courses.get(attempt.courseId),
             this.keycloakAdmin.listAllUsers().then((users) => users.find((u) => u.id === attempt.userId)),
           ]);
-          await this.certificates.issue(attempt.userId, displayName(kcUser), attempt.courseId, course.title);
+          await this.certificates.recordPendingApproval(attempt.userId, displayName(kcUser), attempt.courseId, course.title);
         }
       }
     } else {
@@ -737,38 +747,56 @@ export class QuizService {
       // PracticalService.review() ตรวจงานชิ้นสุดท้ายผ่านแทน (วิชาที่ไม่ได้
       // ตั้งงานปฏิบัติไว้ ไม่กระทบ: ออกทันทีเหมือนเดิมทุกอย่าง)
       const practicalPending = await this.practicals.hasUnpassedRequiredPractical(params.userId, params.courseId);
+      // 2026-09 NDPP2000 Workshop relocation regression fix: course 72's
+      // certificate ALSO requires the relocated Workshop Lesson (now a real
+      // seat-booked session under courseId 115) be completed — see
+      // PracticalService.hasIncompleteRelocatedWorkshop's own comment. Every
+      // course other than 72 always gets false back here, unaffected.
+      const relocatedWorkshopPending = await this.practicals.hasIncompleteRelocatedWorkshop(params.userId, params.courseId);
       // Workflow 29 ขั้นตอน "ตรวจ Manager Approval ถ้ากำหนด" — เมื่อ quiz
       // ตั้ง requireManagerApproval ไว้ ต้องมีแถว ManagerCourseEvaluation
       // (Workflow 27/28) ของ user+course นี้อยู่จริงก่อน ถ้าไม่ตั้งไว้ ถือว่า
       // ผ่านเงื่อนไขนี้เสมอ (ไม่มีการอนุมัติให้ตรวจ)
       const managerApprovalPending =
         quiz.requireManagerApproval && !(await this.managerEvalRepo.findOneBy({ userId: params.userId, courseId: params.courseId }));
-      if (quiz.issuesCertificate && !practicalPending && !managerApprovalPending) {
+      if (quiz.issuesCertificate && !practicalPending && !relocatedWorkshopPending && !managerApprovalPending) {
         // With keepBestScore, `passed` here reflects the best-EVER attempt,
         // not necessarily this one — so a course already passed once keeps
         // calling submit() "passed" on every later retake, including failing
-        // ones. Without this check, every one of those retakes issued a
-        // brand new duplicate certificate (certificates.issue() itself has
-        // no dedupe of its own). Same guard correctAttempt() already uses.
+        // ones. Without this check, every one of those retakes would queue
+        // up a duplicate pending-approval row (recordPendingApproval's own
+        // dedupe would actually catch that too, but checking for an
+        // already-ISSUED cert here first lets a repeat-pass return the real
+        // certificateId immediately instead of re-reporting "pending" for a
+        // course the learner already has an approved certificate for).
         const existingCerts = await this.certificates.findForUser(params.userId);
         const existing = existingCerts.find((c) => c.courseId === params.courseId);
         if (existing) {
           return { score, passed, certificateId: existing.certificateId, correctAnswers, explanations, skillBreakdown: skillBreakdownOrUndefined, quizAttemptId: savedAttempt.quizAttemptId };
         }
-        const cert = await this.certificates.issue(
-          params.userId,
-          params.userDisplayName,
-          params.courseId,
-          params.courseTitle
-        );
-        // Best-effort, same reasoning as notifyManagerCourseCompleted above —
-        // a failed notification insert shouldn't undo an already-issued cert.
-        this.notifications.notifyCertificateIssued(params.userId, params.courseId, params.courseTitle).catch(() => undefined);
-        return { score, passed, certificateId: cert.certificateId, correctAnswers, explanations, skillBreakdown: skillBreakdownOrUndefined, quizAttemptId: savedAttempt.quizAttemptId };
+        // 2026-08-26: passing no longer issues a real certificate on the
+        // spot — it records eligibility for admin approval instead (see
+        // CertificatesService.recordPendingApproval / .approve()). Reuses
+        // the existing certificatePending/certificateBlockedReasons
+        // response contract (originally built for the practical/manager-
+        // approval gates above) so the frontend's already-existing "ยังไม่
+        // ได้รับใบประกาศนียบัตร — ..." messaging needs no changes at all.
+        await this.certificates.recordPendingApproval(params.userId, params.userDisplayName, params.courseId, params.courseTitle);
+        return {
+          score,
+          passed,
+          certificatePending: true,
+          certificateBlockedReasons: ["รอแอดมินอนุมัติใบประกาศนียบัตร"],
+          correctAnswers,
+          explanations,
+          skillBreakdown: skillBreakdownOrUndefined,
+          quizAttemptId: savedAttempt.quizAttemptId,
+        };
       }
-      if (quiz.issuesCertificate && (practicalPending || managerApprovalPending)) {
+      if (quiz.issuesCertificate && (practicalPending || relocatedWorkshopPending || managerApprovalPending)) {
         const certificateBlockedReasons: string[] = [];
         if (practicalPending) certificateBlockedReasons.push("ต้องทำงานปฏิบัติภาคบังคับให้ผ่านก่อนจึงจะได้รับใบประกาศนียบัตร");
+        if (relocatedWorkshopPending) certificateBlockedReasons.push("ต้องเข้าร่วม Workshop (NDPP2000) ให้ครบก่อนจึงจะได้รับใบประกาศนียบัตร");
         if (managerApprovalPending) certificateBlockedReasons.push("รอหัวหน้างานประเมินผล (Manager Assessment) ก่อนจึงจะได้รับใบประกาศนียบัตร");
         return {
           score,

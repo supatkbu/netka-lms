@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { Award, AlertTriangle, ArrowRight } from "lucide-react";
 import { api, Certificate } from "@/lib/api";
 import { CertificateGapReasons, computeCertificateGap } from "@/lib/certificateGap";
 import CertificateCard from "@/components/CertificateCard";
-import { EmployeePreviewBanner } from "@/components/ui/EmployeePreviewBanner";
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
 
 type ViewMode = "grid" | "list";
@@ -23,48 +23,70 @@ interface PassedNoCertCourse {
 }
 
 export default function CertificatesPage() {
-  const { userId, isPreviewing, employees, selected, setSelected } = useEffectiveUserId();
+  const { userId, isPreviewing, previewContext } = useEffectiveUserId();
+  const subjectName = previewContext?.subjectName;
   const [certificates, setCertificates] = useState<Certificate[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [passedNoCert, setPassedNoCert] = useState<PassedNoCertCourse[]>([]);
 
-  useEffect(() => {
+  // Wrapped in its own try/catch (rather than the previous bare
+  // Promise.all(...).then().finally() with no .catch at all) for two
+  // reasons: (1) a rejected api.certificates.mine()/forPreview() call used
+  // to silently fall through to the empty-state UI below — indistinguishable
+  // from "this learner genuinely has zero certificates" — and (2) with no
+  // .catch anywhere in the chain, that rejection surfaced as an unhandled
+  // promise rejection in the console instead of a real error being shown.
+  // Exposed as `load` (not just inline in useEffect) so the retry button
+  // below can call the exact same path instead of duplicating it.
+  const load = useCallback(async () => {
     if (!userId) return;
-    Promise.all([
-      api.certificates.forUser(userId),
-      api.enrollments.mine(userId).catch(() => []),
-      api.courses.list().catch(() => []),
-    ])
-      .then(async ([certs, enrollments, courses]) => {
-        setCertificates(certs);
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [certs, enrollments, courses] = await Promise.all([
+        isPreviewing ? api.certificates.forPreview(userId) : api.certificates.mine(),
+        api.enrollments.mine(userId).catch(() => []),
+        api.courses.list().catch(() => []),
+      ]);
+      setCertificates(certs);
 
-        // "รายวิชาที่เรียนจบแล้วแต่ยังไม่ได้ใบประกาศนียบัตร" — same real gate
-        // order as backend's maybeIssueCertificate()/submit() (see
-        // lib/certificateGap.ts). Fetched per missing course rather than
-        // guessed, so this section only ever lists a course + reasons it can
-        // actually back up from real data.
-        const passedCourseIds = enrollments.filter((e) => e.status === "passed").map((e) => e.courseId);
-        const missingIds = passedCourseIds.filter((id) => !certs.some((c) => c.courseId === id));
-        const details = await Promise.all(
-          missingIds.map(async (courseId) => {
-            const course = courses.find((c) => c.courseId === courseId);
-            const [assessments, attempts, evals] = await Promise.all([
-              api.practical.listForCourse(courseId).catch(() => []),
-              api.practical.myAttempts(courseId).catch(() => []),
-              api.progress.courseEvaluations(userId, courseId).catch(() => []),
-            ]);
-            const gap = computeCertificateGap(assessments.filter((a) => a.isRequired), attempts, evals.length > 0);
-            return { courseId, courseTitle: course?.titleTh || course?.title || courseId, courseCode: course?.code, gap };
-          })
-        );
-        setPassedNoCert(details);
-      })
-      .finally(() => setLoading(false));
-  }, [userId]);
+      // "รายวิชาที่เรียนจบแล้วแต่ยังไม่ได้ใบประกาศนียบัตร" — same real gate
+      // order as backend's maybeIssueCertificate()/submit() (see
+      // lib/certificateGap.ts). Fetched per missing course rather than
+      // guessed, so this section only ever lists a course + reasons it can
+      // actually back up from real data.
+      const passedCourseIds = enrollments.filter((e) => e.status === "passed").map((e) => e.courseId);
+      const missingIds = passedCourseIds.filter((id) => !certs.some((c) => c.courseId === id));
+      const details = await Promise.all(
+        missingIds.map(async (courseId) => {
+          const course = courses.find((c) => c.courseId === courseId);
+          const [assessments, attempts, evals] = await Promise.all([
+            api.practical.listForCourse(courseId).catch(() => []),
+            api.practical.myAttempts(courseId).catch(() => []),
+            api.progress.courseEvaluations(userId, courseId).catch(() => []),
+          ]);
+          const gap = computeCertificateGap(assessments.filter((a) => a.isRequired), attempts, evals.length > 0);
+          return { courseId, courseTitle: course?.titleTh || course?.title || courseId, courseCode: course?.code, gap };
+        })
+      );
+      setPassedNoCert(details);
+    } catch (err: any) {
+      setCertificates([]);
+      setPassedNoCert([]);
+      setLoadError(err?.message || "ไม่สามารถโหลดข้อมูลใบประกาศนียบัตรได้ กรุณาลองใหม่");
+    } finally {
+      setLoading(false);
+    }
+  }, [userId, isPreviewing]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -101,8 +123,6 @@ export default function CertificatesPage() {
 
   return (
     <div className="p-8 max-w-6xl mx-auto">
-      {isPreviewing && <EmployeePreviewBanner employees={employees} selected={selected} onChange={setSelected} />}
-
       {/* Hero header — same ink/amber palette as the certificate face below
           and the real PDF, so the page reads as one cohesive "certificates"
           system instead of a plain list under a plain heading. */}
@@ -120,7 +140,7 @@ export default function CertificatesPage() {
               <div className="flex items-center justify-center rounded-full bg-amber/15" style={{ width: 30, height: 30 }}>
                 <Award size={16} className="text-amber" />
               </div>
-              <h1 className="font-bold text-2xl text-white">ใบประกาศนียบัตรของฉัน</h1>
+              <h1 className="font-bold text-2xl text-white">{subjectName ? `ใบประกาศนียบัตรของ ${subjectName}` : "ใบประกาศนียบัตรของฉัน"}</h1>
             </div>
             <p className="text-[13px]" style={{ color: "#B8C0D4" }}>
               ใบประกาศนียบัตรที่ได้รับจากการผ่านรายวิชาต่างๆ
@@ -199,7 +219,7 @@ export default function CertificatesPage() {
                 )}
                 {c.gap.managerApprovalUnknown && (
                   <p className="text-[12.5px] text-muted mt-1.5">
-                    หากรายวิชานี้กำหนดให้ต้องมีการประเมินจากหัวหน้างานก่อนออกใบประกาศนียบัตร ยังไม่พบผลการประเมินของคุณในระบบ
+                    หากรายวิชานี้กำหนดให้ต้องมีการประเมินจากหัวหน้างานก่อนออกใบประกาศนียบัตร ยังไม่พบผลการประเมินของผู้เรียนในระบบ
                   </p>
                 )}
                 {c.gap.outstandingPracticalTitles.length === 0 && !c.gap.managerApprovalUnknown && (
@@ -238,13 +258,34 @@ export default function CertificatesPage() {
         </div>
       )}
 
-      {filtered.length === 0 ? (
+      {loadError ? (
+        // Distinct from the real empty state below on purpose — an API
+        // error (4xx/5xx/network) must never read as "this learner has zero
+        // certificates" (see `load`'s catch block above).
+        <div className="rounded-2xl border border-dashed border-red-300 bg-redbg text-center text-red text-[13px] py-16 px-6">
+          <AlertTriangle size={28} className="mx-auto mb-3" />
+          ไม่สามารถโหลดข้อมูลใบประกาศนียบัตรได้ กรุณาลองใหม่
+          <div className="mt-3">
+            <button
+              onClick={() => load()}
+              className="rounded-lg bg-ink text-white text-[13px] font-semibold px-4 py-2 transition-colors hover:bg-[#1c2d54]"
+            >
+              ลองใหม่
+            </button>
+          </div>
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-gray-300 bg-white text-center text-muted text-[13px] py-16">
           <Award size={28} className="mx-auto mb-3 text-gray-300" />
           {certificates.length === 0 ? (
             <>
-              ยังไม่มีใบประกาศนียบัตร — เรียนและผ่านรายวิชาใดรายวิชาหนึ่งให้ครบทุกเงื่อนไขของรายวิชานั้น (แบบทดสอบท้ายบท
-              งานปฏิบัติภาคบังคับถ้ามี และการประเมินจากหัวหน้างานถ้ากำหนด) เพื่อรับใบประกาศนียบัตรใบแรก — การผ่านแบบทดสอบเพียงอย่างเดียวอาจยังไม่พอสำหรับบางรายวิชา
+              {subjectName ? `${subjectName} ยังไม่มีใบประกาศนียบัตร` : "ยังไม่มีใบประกาศนียบัตร"} — ผู้เรียนต้องผ่านเงื่อนไขของรายวิชาให้ครบ (แบบทดสอบท้ายบท
+              งานปฏิบัติภาคบังคับถ้ามี และการประเมินจากหัวหน้างานถ้ากำหนด) จึงจะได้รับใบประกาศนียบัตร
+              <div className="mt-3">
+                <Link href="/catalog" className="inline-flex items-center gap-1 text-[13px] font-semibold text-teal hover:underline">
+                  เลือกรายวิชาที่จะเรียน <ArrowRight size={13} />
+                </Link>
+              </div>
             </>
           ) : (
             <>ไม่พบใบประกาศนียบัตรที่ตรงกับคำค้นหา</>
@@ -264,10 +305,10 @@ export default function CertificatesPage() {
       )}
 
       <div className="rounded-2xl border border-dashed border-gray-300 text-center p-4 mt-4.5">
-        <div className="text-[13px] text-muted mb-2">อยากได้ใบประกาศนียบัตรเพิ่ม? เลือกเรียนรายวิชาใหม่ได้เลย</div>
-        <a href="/catalog" className="inline-block rounded-xl bg-ink text-white text-[14.5px] font-semibold px-7 py-3 transition-colors hover:bg-[#1c2d54]">
-          ไปเลือกรายวิชา →
-        </a>
+        <div className="text-[13px] text-muted mb-2">{subjectName ? `ดูรายวิชาของ ${subjectName} เพื่อวางแผนการเรียนต่อ` : "อยากได้ใบประกาศนียบัตรเพิ่ม? เลือกเรียนรายวิชาใหม่ได้เลย"}</div>
+        <Link href="/catalog" className="inline-block rounded-xl bg-ink text-white text-[14.5px] font-semibold px-7 py-3 transition-colors hover:bg-[#1c2d54]">
+          {subjectName ? "ดูรายวิชาของผู้ใช้นี้" : "ไปเลือกรายวิชา →"}
+        </Link>
       </div>
     </div>
   );

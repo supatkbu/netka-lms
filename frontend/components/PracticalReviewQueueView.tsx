@@ -123,7 +123,7 @@ function PendingAttemptCard({
         <b>{assessment?.title ?? "งานปฏิบัติ"}</b> — รายวิชา {attempt.courseId}
       </div>
       <div className="text-[12px] text-muted mt-1">
-        ผู้ส่ง: {attempt.userId} · ส่งเมื่อ {new Date(attempt.submittedAt).toLocaleString("th-TH")}
+        ผู้ส่ง: {attempt.userDisplayName || attempt.userId} · ส่งเมื่อ {new Date(attempt.submittedAt).toLocaleString("th-TH")}
       </div>
       {attempt.submissionText && <div className="text-[12.5px] text-ink mt-2 whitespace-pre-line">{attempt.submissionText}</div>}
       {attempt.submissionLink && (

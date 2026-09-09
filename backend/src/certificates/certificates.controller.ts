@@ -1,9 +1,10 @@
-import { Controller, ForbiddenException, Get, Param, Query, Req, Res } from "@nestjs/common";
+import { Controller, ForbiddenException, Get, Param, Post, Req, Res } from "@nestjs/common";
 import { Response } from "express";
 import { CertificatesService } from "./certificates.service";
 import { Public } from "../auth/public.decorator";
+import { Roles } from "../auth/roles.guard";
 
-// GET /certificates?userId=       — a learner's earned certificates
+// GET /certificates/mine           — caller's earned certificates`r`n// GET /certificates/for-user/:userId — admin-authorized preview
 // GET /certificates/:id/pdf       — the actual downloadable PDF
 // GET /certificates/verify/:code  — public verification (Workflow 29), no
 //                                    login required (see frontend/verify page)
@@ -11,18 +12,45 @@ import { Public } from "../auth/public.decorator";
 export class CertificatesController {
   constructor(private readonly service: CertificatesService) {}
 
-  // Previously no ownership check — any logged-in user could pass ANY
-  // userId and list that user's earned certificates.
-  @Get()
-  findForUser(@Query("userId") userId: string, @Req() req: any) {
-    const isAdmin = req.user?.roles?.includes("admin");
-    if (!isAdmin && req.user?.sub !== userId) {
-      throw new ForbiddenException("ดูใบประกาศนียบัตรของผู้อื่นไม่ได้");
-    }
+  // The normal learner route derives its target solely from the verified
+  // server-side token. It deliberately has no userId query parameter.
+  @Get("mine")
+  findMine(@Req() req: any) {
+    const userId = req.user?.sub;
+    if (!userId) throw new ForbiddenException("ไม่พบตัวตนผู้ใช้งาน");
     return this.service.findForUser(userId);
   }
 
-  // Must be registered before ":id/pdf"-style dynamic routes below so
+  // Preview is a distinct, admin-only server-authorized operation. Keeping
+  // it separate from /mine prevents a non-admin from changing a user id in a
+  // URL to read another employee's certificates.
+  @Get("for-user/:userId")
+  @Roles("admin")
+  findForPreview(@Param("userId") userId: string) {
+    return this.service.findForUser(userId);
+  }
+
+  // Admin-only queue backing the "อนุมัติใบประกาศนียบัตร" section on
+  // frontend/app/(app)/admin/users/[userId]/page.tsx — every course this
+  // employee has passed/completed but doesn't have a real (issued)
+  // certificate for yet.
+  @Get("pending-approvals/:userId")
+  @Roles("admin")
+  findPendingApprovalsForUser(@Param("userId") userId: string) {
+    return this.service.listPendingApprovalsForUser(userId);
+  }
+
+  // Admin-only: turns one pending-approval row into a real, issued
+  // Certificate via CertificatesService.approve() (which reuses issue() as-
+  // is). req.user.sub is who actually gets recorded as the approver — never
+  // trusted from the request body.
+  @Post("approvals/:approvalId/approve")
+  @Roles("admin")
+  approve(@Param("approvalId") approvalId: string, @Req() req: any) {
+    return this.service.approve(approvalId, req.user?.sub);
+  }
+
+// Must be registered before ":id/pdf"-style dynamic routes below so
   // "verify" as a literal segment isn't swallowed by a `:id` param matcher —
   // not an issue here since this is its own top-level segment, but kept
   // first for readability alongside the other routes.

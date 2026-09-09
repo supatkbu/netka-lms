@@ -55,8 +55,37 @@ import { NotificationsService } from "../notifications/notifications.service";
 // imports already above). Only needs a read for Workflow 29's "ตรวจ Manager
 // Approval ถ้ากำหนด" gate.
 import { ManagerCourseEvaluation } from "../progress/manager-course-evaluation.entity";
+// Entity-only import (not ContentModule) — same reasoning as the entries
+// above: only needs a read for hasIncompleteRelocatedWorkshop's one-off
+// "certificate depends on a Lesson living in a DIFFERENT course" gate (see
+// that method's own comment). ContentModule doesn't import PracticalModule
+// back (checked), so this alone wouldn't be circular either way, but staying
+// entity-only keeps this consistent with every other cross-module read in
+// this file rather than pulling in all of ContentService for one query.
+import { LessonProgress } from "../content/lesson-progress.entity";
 
 const MAX_ATTACHMENT_SIZE = 25 * 1024 * 1024; // 25MB — screenshots/logs/PDFs, same ceiling as discussion attachments
+
+// 2026-09 NDPP2000 Workshop relocation regression fix: courseId "72"'s
+// original in-chapter Workshop Lesson (order 14, "01-15 Workshop", lessonId
+// 34819893-7124-427f-8c48-53bbd24acae4) was moved OUT of course 72 into
+// courseId "115" ("NDPP2000 Workshop") and turned into a real seat-booked
+// session (Lesson.completionRule "session_attendance" — see
+// training-sessions.service.ts, which writes the lesson_progress row via
+// ContentService.updateLessonProgress once a booking is checked in).
+// Course 72's certificate must still require that Lesson be completed —
+// just at its new home instead of inside course 72's own chapter — so this
+// maps course 72 to the relocated lesson's real, current lessonId.
+// lesson_progress is keyed by (userId, lessonId) alone (no courseId
+// involved in the actual lookup below); courseId 115 is documented here
+// only for context. This is intentionally a one-off mapping, not a new
+// generic "requiredLessonId" column — add another entry here only if a
+// future course needs this exact same "certificate depends on a Lesson that
+// now lives in a different course" wiring; don't generalize further until
+// there's a second real caller.
+const RELOCATED_WORKSHOP_LESSON_BY_COURSE: Record<string, string> = {
+  "72": "34819893-7124-427f-8c48-53bbd24acae4", // now lives under courseId "115"
+};
 
 class RubricItemDto {
   @IsString() @IsNotEmpty() criterion: string;
@@ -128,6 +157,7 @@ export class PracticalService {
     @InjectRepository(Quiz) private quizRepo: Repository<Quiz>,
     @InjectRepository(QuizAttempt) private quizAttemptRepo: Repository<QuizAttempt>,
     @InjectRepository(ManagerCourseEvaluation) private managerEvalRepo: Repository<ManagerCourseEvaluation>,
+    @InjectRepository(LessonProgress) private lessonProgressRepo: Repository<LessonProgress>,
     private certificates: CertificatesService,
     private courses: CoursesService,
     private keycloakAdmin: KeycloakAdminClient,
@@ -211,9 +241,16 @@ export class PracticalService {
   }
 
   // Reviewer queue — every submitted-and-waiting attempt, oldest first so
-  // nobody's submission rots at the bottom.
-  listPendingAttempts(): Promise<PracticalAttempt[]> {
-    return this.attemptRepo.find({ where: { status: "submitted" }, order: { submittedAt: "ASC" } });
+  // nobody's submission rots at the bottom. PracticalAttempt.userId is a
+  // Keycloak id only (no local users table — see AGENTS.md); the reviewer
+  // UI needs an actual name to show next to "ผู้ส่ง" instead of a raw uuid,
+  // so resolve it here the same way maybeIssueCertificate() already does.
+  async listPendingAttempts(): Promise<(PracticalAttempt & { userDisplayName?: string })[]> {
+    const attempts = await this.attemptRepo.find({ where: { status: "submitted" }, order: { submittedAt: "ASC" } });
+    if (attempts.length === 0) return attempts;
+    const users = await this.keycloakAdmin.listAllUsers();
+    const nameById = new Map(users.map((u) => [u.id, displayName(u)]));
+    return attempts.map((a) => ({ ...a, userDisplayName: nameById.get(a.userId) }));
   }
 
   async review(attemptId: string, dto: ReviewAttemptDto, reviewerId?: string): Promise<PracticalAttempt> {
@@ -319,30 +356,52 @@ export class PracticalService {
     return required.some((r) => !passedIds.has(r.assessmentId));
   }
 
+  /**
+   * True when courseId has a relocated-workshop certificate prerequisite
+   * (see RELOCATED_WORKSHOP_LESSON_BY_COURSE) AND this user hasn't
+   * completed it yet. Courses with no entry in that map always return
+   * false — this never blocks a course that never had this dependency.
+   */
+  async hasIncompleteRelocatedWorkshop(userId: string, courseId: string): Promise<boolean> {
+    const requiredLessonId = RELOCATED_WORKSHOP_LESSON_BY_COURSE[courseId];
+    if (!requiredLessonId) return false;
+    const done = await this.lessonProgressRepo.findOneBy({ userId, lessonId: requiredLessonId });
+    return !done;
+  }
+
   // Issues the certificate iff (1) the course's quiz is passed (best-ever
   // attempt, same rule as QuizService), (2) no required practical is still
-  // unpassed, (3) manager approval isn't required or already given (Workflow
-  // 29 "ตรวจ Manager Approval ถ้ากำหนด" — same gate QuizService.submit()
-  // uses), (4) no certificate already exists. Safe to call repeatedly.
+  // unpassed, (2b) no relocated-workshop prerequisite is still incomplete
+  // (course 72 only — see hasIncompleteRelocatedWorkshop), (3) manager
+  // approval isn't required or already given (Workflow 29 "ตรวจ Manager
+  // Approval ถ้ากำหนด" — same gate QuizService.submit() uses), (4) no
+  // certificate already exists. Safe to call repeatedly.
   private async maybeIssueCertificate(userId: string, courseId: string): Promise<void> {
     const quiz = await this.quizRepo.findOneBy({ courseId });
     if (!quiz || !(quiz.issuesCertificate ?? true)) return;
     const attempts = await this.quizAttemptRepo.find({ where: { userId, courseId } });
     if (!attempts.some((a) => a.passed)) return;
     if (await this.hasUnpassedRequiredPractical(userId, courseId)) return;
+    if (await this.hasIncompleteRelocatedWorkshop(userId, courseId)) return;
     if (quiz.requireManagerApproval && !(await this.managerEvalRepo.findOneBy({ userId, courseId }))) return;
-    const existing = (await this.certificates.findForUser(userId)).find((c) => c.courseId === courseId);
-    if (existing) return;
+    // 2026-08-26: no longer issues a real certificate directly — records
+    // eligibility for admin approval instead (see
+    // CertificatesService.recordPendingApproval/.approve()). hasPendingOrIssued
+    // covers both "already has a real cert" and "already has a pending
+    // approval queued", same dedupe intent the old `existing` check had.
+    if (await this.certificates.hasPendingOrIssued(userId, courseId)) return;
     const [course, kcUser] = await Promise.all([
       this.courses.get(courseId),
       this.keycloakAdmin.listAllUsers().then((users) => users.find((u) => u.id === userId)),
     ]);
-    await this.certificates.issue(userId, displayName(kcUser), courseId, course.title);
     // Workflow 29 ขั้นตอน "แจ้งผู้เรียน" — this is the SECOND place a
-    // certificate can be issued (see QuizService.submit()'s own identical
-    // call for the first), since the practical/lab may be the last gate to
-    // clear after the quiz was already passed earlier.
-    this.notifications.notifyCertificateIssued(userId, courseId, course.title).catch(() => undefined);
+    // certificate can become eligible for approval (see QuizService.submit()'s
+    // own identical call for the first), since the practical/lab may be the
+    // last gate to clear after the quiz was already passed earlier. The
+    // actual "แจ้งผู้เรียน" notification now fires from
+    // CertificatesService.approve() instead, once an admin actually approves
+    // — there's nothing real to notify the learner about yet at this point.
+    await this.certificates.recordPendingApproval(userId, displayName(kcUser), courseId, course.title);
   }
 }
 
@@ -466,6 +525,7 @@ export class PracticalController {
       QuizAttempt,
       Certificate,
       ManagerCourseEvaluation,
+      LessonProgress,
     ]),
     CertificatesModule,
     CoursesModule,
