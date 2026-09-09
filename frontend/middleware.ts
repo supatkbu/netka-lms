@@ -39,5 +39,5 @@ export default withAuth(
 );
 
 export const config = {
-  matcher: ["/((?!login|verify|privacy|api/auth|api/certificates/verify|_next/static|_next/image|favicon.ico|icon.svg|robots.txt|manifest.webmanifest).*)"],
+  matcher: ["/((?!login|verify|privacy|api/auth|api/certificates/verify|_next/static|_next/image|favicon.ico|icon.png|netka-logo.png|robots.txt|manifest.webmanifest).*)"],
 };
