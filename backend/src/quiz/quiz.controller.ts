@@ -222,7 +222,7 @@ export class QuizController {
   @Post()
   @Roles("admin")
   upsert(@Param("id") courseId: string, @Body() dto: UpsertQuizDto, @Req() req: any) {
-    return this.service.upsertForCourse(courseId, dto.passScore ?? 70, dto.questions as any, {
+    return this.service.upsertForCourse(courseId, dto.passScore ?? 80, dto.questions as any, {
       chapterId: dto.chapterId,
       lessonId: dto.lessonId,
       examType: dto.examType as any,

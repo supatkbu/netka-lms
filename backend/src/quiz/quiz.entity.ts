@@ -91,7 +91,10 @@ export class Quiz {
   @Column({ nullable: true })
   reviewerUserId?: string;
 
-  @Column({ default: 70 })
+  // Raised from 70 to 80 on 2026-08-26 (confirmed engineering decision) —
+  // see migrations/2026082601-quiz-pass-score-80-floor.migration.ts for the
+  // one-time bump of every existing Quiz row already below the new floor.
+  @Column({ default: 80 })
   passScore: number;
 
   @Column({ type: "jsonb" })
