@@ -132,6 +132,27 @@
 
 ---
 
+## 🔒 หมวด 9: พบระหว่างแก้บั๊ก "ชื่อพนักงานแสดงเป็น UUID ดิบ" ในแดชบอร์ดหัวหน้างาน (25 ส.ค. 2569)
+
+### 9.1 `TeamMembership.userDisplayName` เป็น denormalized snapshot ที่ไม่เคย sync กับ Keycloak — ว่างได้จริง แล้วทุกหน้าที่อ่านค่านี้ fallback ไปแสดง raw UUID (แก้แล้ว)
+**ความรุนแรง:** 🟡 กลาง — ไม่กระทบข้อมูล แต่ทำให้แดชบอร์ดหัวหน้างานดูเหมือนระบบพัง (เห็น UUID แทนชื่อคน)
+**สาเหตุจริง (ยืนยันจาก DB จริง + Keycloak จริง ไม่ใช่แค่อ่านโค้ด):** `team_membership` row ของ `userId = 14ca8ec8-ec4a-4f72-8af2-8691794368c2` (ทีมของ manager `61a1dad8-...`) มี `userDisplayName IS NULL` จริงในฐานข้อมูล — เกิดจาก `SupervisorAssignmentPanel.tsx`'s "กำหนดหัวหน้างาน" ฟอร์ม ที่ให้แอดมินพิมพ์ userId ตรงๆ ("พิมพ์ user id เอง") โดยไม่บังคับกรอกชื่อคู่กัน ค่าที่ save จึงว่างและไม่เคยถูกเติมย้อนหลัง — Keycloak เองมีชื่อจริงของ user คนนี้อยู่ (`สุพัฒน์ แตงอ่อน`, ยืนยันด้วยการเรียก Keycloak Admin API จริงจากใน container) แต่ `TeamService.listTeam()`/`withDeptPosition()` เดิมไม่เคย fallback ไปดึงจาก Keycloak เลย (ต่างจาก `listEmployees()` ที่ทำ live lookup อยู่แล้ว) ทุกหน้าฝั่ง frontend ที่อ่าน field นี้เขียน pattern `member.userDisplayName ?? member.userId` ซึ่ง `userId` คือ UUID ดิบ จึงโชว์ UUID แทนชื่อ
+**แก้แล้ว:**
+- Backend: `backend/src/team/team.service.ts`'s `withDeptPosition()` (ใช้ใน `listTeam()` → เป็นฐานให้ `getTeamDashboard()`'s `members`/`individualProgress`/`atRiskMembers`/alerts ทั้งหมด) เติมชื่อจริงจาก Keycloak เมื่อ `userDisplayName` ว่าง (เรียก `listAllUsers()` เฉพาะตอนมีแถวที่ต้องการจริงๆ เหมือน `listEmployees()`)
+- Frontend: เพิ่ม `frontend/lib/displayName.ts`'s `safeDisplayName()`/`isUuidLike()` เป็น single source ของ "ห้ามโชว์ UUID เป็นชื่อ" ใช้แทน `?? someId` ทุกจุดใน `manager/page.tsx` (ช่องค้นหาทีม, ตารางความคืบหน้ารายบุคคล, dropdown เลือกพนักงานในฟอร์ม Feedback/Development Plan), `manager/members/page.tsx` ("พนักงานในทีม"), `manager/idp/page.tsx` ("แผนพัฒนา"), `components/manager/CreateGoalWizard.tsx`
+- Regression guard: `backend/src/team/team.service.spec.ts` (3 เคสใหม่) + `frontend/lib/displayName.test.ts` (7 เคส) — ยืนยัน UUID ไม่มีทางหลุดออกมาเป็นชื่อ
+**ยืนยันแล้ว:** unit test ผ่านทั้ง 2 ฝั่ง, `tsc --noEmit` สะอาดทั้ง frontend/backend, rebuild+restart backend/frontend container สำเร็จ กลับมา healthy, log ไม่มี error ใหม่, เช็ค DB จริงหลัง deploy ว่าแถวเดิมยังเป็น NULL เหมือนเดิม (แก้เป็น read-time enrichment ไม่ใช่ data migration) และ Keycloak Admin API คืนชื่อ `สุพัฒน์ แตงอ่อน` ตรงกับ userId นี้จริง — **ยังไม่ได้ยืนยันด้วยการเปิดเบราว์เซอร์จริง login เป็น manager คนนี้แล้วดูหน้าจอ** (ไม่มี browser tool ในเซสชันนี้) ต้องให้คนช่วย login ที่ `/manager`, `/manager/members`, `/manager/idp` แล้วเช็คว่าชื่อ "สุพัฒน์ แตงอ่อน" ขึ้นแทน UUID ในทั้ง 3+2 จุดจริง
+
+### 9.2 จุดเดียวกันที่ "ไม่ได้แก้" เพราะอยู่นอกขอบเขตบั๊กที่รายงาน (พบระหว่างไล่ grep แต่ไม่ได้อยู่ใน scope ที่ขอ)
+**ความรุนแรง:** 🟢 ต่ำ-กลาง (pattern เดียวกันเป๊ะ แค่คนละหน้า)
+**ยืนยันจากโค้ด:**
+- `app/(app)/manager/reports/page.tsx:77,84,85,218` — ใช้ `m.userDisplayName ?? m.userId` เหมือนกันทุกจุด
+- `app/(app)/manager/coaching/page.tsx:55,81` — เช่นกัน
+- `TeamService.listManagers()` (`team.service.ts`) — ต่างจาก `listTeam()`/`listEmployees()` ตรงที่**ไม่ได้ผ่าน `withDeptPosition()` เลย** จึงยังไม่มี Keycloak fallback สำหรับ `managerDisplayName` — ถ้า manager คนไหนถูกสร้างแบบพิมพ์ userId ตรงๆ เหมือนกัน ก็จะเจอบั๊กเดียวกันฝั่ง "ชื่อหัวหน้างาน" (ใช้ใน `SupervisorAssignmentPanel`'s manager picker, `ManagerPreviewBanner`, `useEffectiveManagerId`)
+**วิธีแก้ (เมื่อมีเวลา):** ใช้ `safeDisplayName()` ที่สร้างไว้แล้วใน `reports/page.tsx`/`coaching/page.tsx` แบบเดียวกับที่แก้ไปแล้ว และพิจารณาเติม Keycloak fallback ให้ `listManagers()` เหมือนที่เพิ่งเติมให้ `listTeam()`
+
+---
+
 ## 📊 สรุปลำดับความสำคัญ (เฉพาะข้อที่ยืนยันจริงแล้ว)
 
 | ลำดับ | ความรุนแรง | ปัญหา | ไฟล์ | Effort |
@@ -146,6 +167,35 @@
 | 8 | 🟢 ต่ำ | Loading Skeleton component | ทั่วโปรเจกต์ | กลาง |
 
 ---
+
+### 9.3 Certificate approval-gate (2026-08-26) — "แจ้งผู้เรียนเมื่อได้รับใบประกาศนียบัตร" ไม่ได้เชื่อมกับ flow อนุมัติใหม่
+**ความรุนแรง:** 🟢 ต่ำ (ไม่กระทบความถูกต้อง/ความปลอดภัยของฟีเจอร์หลัก แค่ไม่มี notification)
+**บริบท:** งานเปลี่ยน certificate issuance ให้เป็น admin-approval-gated (`backend/src/certificates/certificate-approval.entity.ts`, `CertificatesService.recordPendingApproval`/`.approve()`) ตั้งใจจะให้ `CertificatesService.approve()` เรียก `NotificationsService.notifyCertificateIssued()` ทันทีหลัง `issue()` จริง (จุดเดียวที่ยังเหลือที่เคย issue ทันที) แต่ลองเพิ่ม `NotificationsModule` เข้า `CertificatesModule`'s imports แล้ว **backend boot crash จริง** (`UndefinedModuleException` แล้วตามด้วย `UndefinedDependencyException` แม้ใส่ `forwardRef()` ที่ทั้งสองฝั่งแล้ว) เพราะเกิด module-load cycle 4 โมดูล: `TeamModule -> ContentModule -> CertificatesModule -> NotificationsModule -> TeamModule` (`TeamModule`/`ContentModule` import กันแบบ plain อยู่แล้วก่อนหน้านี้ — ดูคอมเมนต์เดิมใน `content.module.ts` ที่เคยเช็ค circularity ไว้ตอน import `CertificatesModule` เข้ามา) การจะแก้ให้ครบต้องใส่ `forwardRef()` เพิ่มในไฟล์ `content.module.ts`/`team.module.ts` ด้วย ซึ่งอยู่นอกขอบเขตงานนี้ (งานนี้ scope แค่ quiz/certificates/practical/admin-users-profile) จึงถอย - ตัดการเรียก notification ออกจาก `approve()` ทั้งหมด (ดูคอมเมนต์หัวไฟล์ `certificates.module.ts`)
+**ผลกระทบจริง:** ผู้เรียนจะไม่เห็น notification bell แจ้ง "ได้รับใบประกาศนียบัตรแล้ว" ตอนแอดมินกดอนุมัติ — ต้องเข้าไปเช็คหน้า "ใบประกาศนียบัตรของฉัน" เอง ฟีเจอร์หลัก (การอนุมัติ/มองเห็น/ดาวน์โหลด/revoke) ทำงานถูกต้องครบทุกกรณีที่ทดสอบแล้ว (unit test 41 suites/204 test ผ่านหมด)
+**วิธีแก้ (เมื่อมีเวลา/คนที่ดูแล content+team module อยู่ว่าง):**
+1. เพิ่ม `forwardRef(() => TeamModule)` ใน `content.module.ts` (หรือ `forwardRef(() => ContentModule)` ใน `team.module.ts`) ให้ครบทุก edge ของ cycle แล้วลอง import `NotificationsModule` เข้า `CertificatesModule` อีกครั้ง, หรือ
+2. เปลี่ยนมาใช้ `@nestjs/event-emitter` (decouple การแจ้งเตือนออกจาก module graph ไปเลย ไม่ต้อง forwardRef อะไรเพิ่ม) — เป็นแนวทางที่ทนกับ module graph ที่ซับซ้อนขึ้นเรื่อยๆ ของโปรเจกต์นี้ได้ดีกว่าในระยะยาว
+
+## 🔒 หมวด 10: พบระหว่าง Proactive Sweep หลัง Keycloak/SSO overhaul + video-progress fix + NDPP1400 launch (2 ก.ย. 2569)
+
+### 10.1 `LegacyLearningView.tsx` — 1 ใน 3 จุดที่เรียก `flushWatchProgress` ยังไม่ได้ใช้ guard ใหม่ (แก้แล้ว)
+**ความรุนแรง:** 🟢 ต่ำ (backend's `Number.isFinite` guard ใน `ContentService.recordWatchProgress` กันไม่ให้ค่าเสียถูกบันทึกอยู่แล้ว จึงไม่ทำให้ watchPercent พังจริง แต่ขัดกับคอมเมนต์ที่บอกว่า "ปิดรูรั่วจากทั้งสองฝั่ง")
+**บริบท:** งาน fix `video.duration` เป็น `Infinity` (courseId 76, "02-1 PDPA", 2026-09-02) เพิ่ม helper `safeDuration()` และเรียกใช้ที่จุด `flushWatchProgress` 2 ใน 3 จุด (บรรทัด ~872 และ ~928 เดิม) แต่จุดที่ 3 — cleanup function ตอนสลับ Lesson/unmount (บรรทัด ~674 เดิม ในกรอบ `useEffect` ที่แยกกันคนละที่ในไฟล์) — ยังใช้ pattern เดิม `video.duration || undefined` ซึ่งไม่ดัก `Infinity` (เป็น pattern เดียวกับที่คอมเมนต์บอกว่าเป็นต้นเหตุบั๊ก)
+**แก้แล้ว:** เปลี่ยนจุดที่ 3 ให้เรียก `safeDuration(video.duration)` เหมือน 2 จุดที่เหลือ — ตรวจแล้วด้วย `npx tsc --noEmit` (ทั้งโปรเจกต์ผ่าน ไม่มี error) และ `grep` ยืนยันไม่เหลือ `video.duration || undefined` ใน active route ไหนอีก (ไฟล์ backup `.CURRENTPROD`/`.PRODCOPY` ใน `learning/[id]/` ที่ยังมี pattern เดิมอยู่ไม่ใช่ route จริง — `page.tsx` ตัวจริงเรียก `LegacyLearningView` เท่านั้น)
+**ยังไม่ได้ทำ:** rebuild+restart local frontend (`docker compose up -d --build frontend`) เพื่อให้เห็นผลจริงในเครื่อง dev นี้, และ rebuild+redeploy image บน production Swarm (`nks-lms-app`) ถ้าต้องการให้ fix นี้ไปอยู่ใน production ด้วย (ไม่ได้ทำในเซสชันนี้ — ไม่มีสิทธิ์ SSH/build เข้าถึง Swarm nodes)
+
+### 10.2 `ContentService.recordWatchProgress` ไม่มี unit test เลย (พบระหว่างหา test ให้ item ข้างบน)
+**ความรุนแรง:** 🟡 กลาง (ฟีเจอร์หลักของ video lesson progress ทั้งหมดพึ่งฟังก์ชันนี้ แต่ `content.service.spec.ts` มีแค่ `describe("ContentService#listLessons", ...)` เท่านั้น — ไม่มี test ครอบคลุม `recordWatchProgress` เลยแม้แต่เคสเดียว รวมถึง `Infinity`/non-finite duration guard ที่เพิ่งแก้ไปเมื่อ 2026-09-02 ก็ไม่มี regression test กันไว้)
+**แนะนำ:** เพิ่ม `describe("ContentService#recordWatchProgress", ...)` อย่างน้อย 3 เคส: (1) durationSeconds ปกติคำนวณ watchPercent ถูกต้อง, (2) durationSeconds เป็น `Infinity`/0/negative ถูกปฏิเสธและ fallback ไปใช้ `existing?.durationSeconds` หรือ ContentFile's `videoDurationSeconds`, (3) `completionRule === "watch_percent"` แล้วถึง threshold เรียก `updateLessonProgress` จริง
+
+### 10.3 `.secrets/sso-smoke.env` — เครดิต test account หมดอายุ/ถูกหมุนแล้ว (ของเดิม ไม่ใช่บั๊กใหม่)
+**ความรุนแรง:** 🟢 ต่ำ (เป็น test tooling ไม่กระทบผู้ใช้จริง)
+**บริบท:** รัน `scripts/test-sso-smoke.ps1` (full Authorization-Code-flow smoke test ของเดิมในโปรเจกต์ ใช้ยืนยัน username/password login แบบ end-to-end) กับ local stack แล้วเจอ Keycloak ตอบ "Invalid username or password." — ตรวจ mechanics ทั้งหมด (CSRF, redirect, form action, POST) ทำงานถูกต้องปกติทุกจุด ปัญหาอยู่ที่ตัวเครดิตเองเท่านั้น ตรงกับพฤติกรรมที่ตั้งใจของ `keycloak-expire-test-accounts.sh`/`keycloak-test-account-scheduler.sh` (หมุน/หมดอายุ test account เป็นระยะเพื่อความปลอดภัย) — ไม่เกี่ยวกับ SSO overhaul วันนี้
+**แนะนำ:** ถ้าต้องการใช้ `test-sso-smoke.ps1`/`RUN_SSO_SMOKE=true` ต่อเนื่อง ให้รีเฟรชเครดิตใน `.secrets/sso-smoke.env` ให้ตรงกับรอบหมุนล่าสุดของ scheduler
+
+### 10.4 NDPP1400 "14. Monitoring" (courseId 87) — ตรวจแบบ end-to-end ในเบราว์เซอร์จริงไม่ได้ในเซสชันนี้
+**ความรุนแรง:** ไม่ทราบ (นี่คือ gap ของการตรวจ ไม่ใช่บั๊กที่ยืนยันแล้ว)
+**บริบท:** เซสชันนี้ไม่มี browser tool (`mcp__Claude_Browser__*`) ให้ใช้จริง และ SSH เข้า production Swarm nodes (`nks-lms-*`) ถูก auto-mode classifier บล็อกไว้ ทำให้ตรวจได้แค่ (ก) source data ที่ใช้ตอนสร้างคอร์ส (`scripts/moodle-create-args.txt`, `scripts/ndpp-curriculum.json`) มีชื่อ/โครงสร้างตรงกับ "NDPP: 14. Monitoring" จริง และ (ข) production frontend/keycloak ยัง healthy ทั่วไปหลัง publish (ไม่มี error ใน login/discovery endpoint) — **ไม่ได้** คลิกเข้าไปดูเนื้อหา 14 บทเรียน/quiz/ข้อสอบจริงว่าเรนเดอร์ถูกต้องหรือไม่ ต้องมีคนที่มี browser tool หรือสิทธิ์ SSH เข้า production มา verify จุดนี้ต่อ
 
 ## ❌ ข้อที่เอกสารฉบับก่อนหน้ากล่าว "ผิด" (ของจริงมีอยู่แล้ว — อย่าทำซ้ำ)
 

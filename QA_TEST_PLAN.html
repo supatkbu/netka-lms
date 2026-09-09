@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<title>Netka Academy LMS — QA Test Plan</title>
+<style>
+  body { font-family: "Segoe UI", "Tahoma", sans-serif; margin: 40px; color: #1a1a1a; line-height: 1.5; }
+  h1 { font-size: 22px; border-bottom: 2px solid #333; padding-bottom: 8px; }
+  h2 { font-size: 16px; margin-top: 28px; background: #f0f0f0; padding: 6px 10px; }
+  table { border-collapse: collapse; width: 100%; margin-bottom: 16px; font-size: 12px; }
+  th, td { border: 1px solid #999; padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: #333; color: #fff; }
+  tr:nth-child(even) { background: #f7f7f7; }
+  .meta { font-size: 13px; color: #444; margin-bottom: 20px; }
+  .priority { background: #fff3cd !important; }
+  code { background: #eee; padding: 1px 4px; border-radius: 3px; font-family: Consolas, monospace; }
+</style>
+</head>
+<body>
+
+<h1>Netka Academy LMS — QA Test Plan (Dev/Staging)</h1>
+<div class="meta">
+  <p><strong>Target environment:</strong> nks-lms-staging (10.1.1.184) — isolated from production Swarm</p>
+  <p><strong>Prepared:</strong> 2026-08-28</p>
+  <p><strong>Scope:</strong> Functional QA across authentication, course/content, assessment, enrollment, admin, reporting, storage/compliance, and non-functional checks.</p>
+  <p><strong>Note:</strong> Current staging frontend/backend image tag is <code>user-delete-20260828-045309-user-delete</code> — a user-delete feature/fix deployed same day this plan was written. Prioritize ADM-04 and AUTH-01/03 first.</p>
+</div>
+
+<h2>1. Authentication / SSO (Keycloak)</h2>
+<table>
+<tr><th>ID</th><th>Test case</th><th>Preconditions</th><th>Steps</th><th>Expected result</th></tr>
+<tr><td>AUTH-01</td><td>Login success, each role</td><td>Test accounts exist for student/employee/manager/executive/admin</td><td>Log in as each role</td><td>Redirects through Keycloak, returns to frontend with valid session and correct role</td></tr>
+<tr><td>AUTH-02</td><td>Login with wrong password</td><td>Valid username, wrong password</td><td>Attempt login</td><td>Generic error shown; does not reveal whether the account exists</td></tr>
+<tr><td>AUTH-03</td><td>Session expiry</td><td>Logged in, session near expiry</td><td>Wait for expiry, then act</td><td>Redirects to login cleanly, no crash</td></tr>
+<tr><td>AUTH-04</td><td>Logout</td><td>Logged in</td><td>Log out</td><td>Session/Keycloak token cleared; protected pages unreachable afterward</td></tr>
+<tr><td>AUTH-05</td><td>Role-based route access</td><td>Logged in as low-privilege role</td><td>Navigate directly to a higher-privilege route/URL</td><td>Blocked server-side (403), not just hidden in the UI</td></tr>
+</table>
+
+<h2>2. Course & Content (Moodle + frontend)</h2>
+<table>
+<tr><th>ID</th><th>Test case</th><th>Steps</th><th>Expected result</th></tr>
+<tr><td>CRS-01</td><td>Course list by role/department</td><td>View course catalog as different roles</td><td>Only entitled courses shown</td></tr>
+<tr><td>CRS-02</td><td>Course detail page</td><td>Open a course</td><td>Description, chapter count, duration, "ในคอร์สนี้ประกอบด้วย", learning outcomes all populated</td></tr>
+<tr><td>CRS-03</td><td>Lesson content load</td><td>Open a lesson</td><td>Content loads fully; attached files (MinIO) open correctly</td></tr>
+<tr><td>CRS-04</td><td>Progress tracking</td><td>Study partway, leave, return</td><td>Progress saved and resumes at the correct point</td></tr>
+</table>
+
+<h2>3. Quiz / Assessment</h2>
+<table>
+<tr><th>ID</th><th>Test case</th><th>Steps</th><th>Expected result</th></tr>
+<tr><td>QUIZ-01</td><td>Chapter quiz submission</td><td>Answer and submit a quiz</td><td>Score calculated correctly, recorded in <code>lms_reporting</code></td></tr>
+<tr><td>QUIZ-02</td><td>End-of-category exam (20 questions)</td><td>Complete the exam</td><td>Pass/fail determined correctly against threshold</td></tr>
+<tr><td>QUIZ-03</td><td>Quiz retry</td><td>Retry a quiz where allowed</td><td>Attempt count / latest score follows policy</td></tr>
+<tr><td>QUIZ-04</td><td>Network interruption during submission</td><td>Drop connection mid-submit</td><td>No silent loss of already-answered items; clear error surfaced</td></tr>
+</table>
+
+<h2>4. Enrollment & Mandatory Learning</h2>
+<table>
+<tr><th>ID</th><th>Test case</th><th>Steps</th><th>Expected result</th></tr>
+<tr><td>ENR-01</td><td>Self-enrollment</td><td>Enroll in an open course</td><td>Immediate access granted</td></tr>
+<tr><td>ENR-02</td><td>Mandatory learning assignment</td><td>Check org_unit/department rule</td><td>Course auto-assigned per rule</td></tr>
+<tr><td>ENR-03</td><td>Deadline notification</td><td>Approach/miss a mandatory deadline</td><td>LINE notification fires as configured</td></tr>
+</table>
+
+<h2>5. Admin / Content Management</h2>
+<table>
+<tr><th>ID</th><th>Test case</th><th>Steps</th><th>Expected result</th></tr>
+<tr><td>ADM-01</td><td>Create/edit Program → Course → Chapter → Lesson</td><td>Build structure via admin</td><td>Saved correctly, order preserved</td></tr>
+<tr><td>ADM-02</td><td>Publish a draft course</td><td>Publish</td><td>Appears in catalog immediately as intended</td></tr>
+<tr><td>ADM-03</td><td>Delete/close a course</td><td>Remove or close a course with active enrollments</td><td>Effect on enrolled learners matches intended behavior — no unintended data loss</td></tr>
+<tr class="priority"><td>ADM-04</td><td><strong>User delete (priority — today's deploy)</strong></td><td>Delete a user via admin/Keycloak</td><td>Correct cascade: sessions revoked, org/role data consistent, no orphaned enrollment/reporting records, no ability to re-login with old session</td></tr>
+</table>
+
+<h2>6. Reporting / Analytics</h2>
+<table>
+<tr><th>ID</th><th>Test case</th><th>Steps</th><th>Expected result</th></tr>
+<tr><td>RPT-01</td><td>Individual/department progress report</td><td>Pull a report</td><td>Numbers match <code>lms_reporting</code> DB directly, not mocked</td></tr>
+<tr><td>RPT-02</td><td>Weekly KPI summary</td><td>Generate summary</td><td>Completion/enrollment figures correct</td></tr>
+</table>
+
+<h2>7. Storage & Compliance</h2>
+<table>
+<tr><th>ID</th><th>Test case</th><th>Steps</th><th>Expected result</th></tr>
+<tr><td>STG-01</td><td>File upload via MinIO</td><td>Upload a course asset</td><td>Stored and retrievable</td></tr>
+<tr><td>PDPA-01</td><td>Data retention job (<code>pdpa-retention</code>)</td><td>Review retention behavior</td><td>Data retained/purged per actual policy, not early or late</td></tr>
+</table>
+
+<h2>8. Non-functional</h2>
+<table>
+<tr><th>ID</th><th>Test case</th><th>Steps</th><th>Expected result</th></tr>
+<tr><td>NF-01</td><td>Service health</td><td>Check all deployed containers</td><td>All report <code>healthy</code></td></tr>
+<tr><td>NF-02</td><td>Concurrent login load</td><td>Simulate multiple simultaneous sessions</td><td>No crash; acceptable response time</td></tr>
+<tr><td>NF-03</td><td>Observability</td><td>Trigger a simulated error</td><td>Error rate visible on the "Netka Staging Overview" Grafana dashboard</td></tr>
+</table>
+
+<h2>Sign-off</h2>
+<table>
+<tr><th>Role</th><th>Name</th><th>Date</th><th>Result</th></tr>
+<tr><td>Tester</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+<tr><td>Reviewer</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+</table>
+
+</body>
+</html>

@@ -13,7 +13,8 @@ lms-project/
 │                      (enrol_deptassign ปลั๊กอินเดิมถูกลบแล้ว — เป็น dead code ที่ไม่มี
 │                      services.php ให้เรียกใช้ และฟีเจอร์เดียวกันถูกสร้างจริงใน backend
 │                      ผ่าน Postgres แทนแล้ว ดู department/ + enrollments/ + notifications/)
-└── docker-compose.yml รวมทุก service: Moodle, MariaDB, PostgreSQL, Backend, Frontend, Keycloak, MinIO, Redis
+└── docker-compose.yml รวม core services: Moodle, MariaDB, PostgreSQL, Backend, Frontend, Keycloak, MinIO
+                         และ optional profiles: vector index, QA expiry, PDPA retention
 ```
 
 ## วิธีรันครั้งแรก (Local Development)

@@ -10,7 +10,9 @@ docker compose up -d
 ```
 
 รอจนทุก container พร้อม (เช็คด้วย `docker compose ps` — ตัวที่มี healthcheck ต้องขึ้น `healthy`):
-`moodle-db`, `reporting-db`, `redis` ต้อง healthy ก่อน `moodle`/`backend`/`frontend` จะเริ่มได้
+`moodle-db`, `reporting-db`, `moodle`, `keycloak` และ `minio` ต้องพร้อมก่อน frontend/backend ใช้งานได้
+
+เปิด service เสริมเฉพาะเมื่อจำเป็น: docker compose --profile optional up -d (vector), --profile qa (บัญชีทดสอบ) หรือ --profile compliance (PDPA retention).
 
 ## 2. เข้าใช้งานหน้าเว็บหลัก (Netka Academy)
 
@@ -35,7 +37,7 @@ docker compose up -d
 |---|---|---|---|
 | `test.executive` | ผู้บริหาร (`executive`) | ใช้ทดสอบ Executive Dashboard | `.secrets/test-executive.env` (local-only, ห้าม commit) |
 | `test.manager` | หัวหน้างาน (`manager`) | ใช้ทดสอบ Team Dashboard | `.secrets/test-manager.env` (local-only, ห้าม commit) |
-| `test.admin` | ผู้ดูแลระบบ (`admin`) | ต้องตั้งรหัสผ่านใหม่ + TOTP ก่อนใช้ (requiredActions: CONFIGURE_TOTP, UPDATE_PASSWORD) | ไม่มีไฟล์ .secrets เฉพาะ — รีเซ็ตผ่าน Keycloak Admin Console |
+| `test.admin` | ผู้ดูแลระบบ (`admin`) | อัปเดต 2026-09-09: บัญชีนี้ใช้ไม่ได้จริงมาตลอด (requiredActions: CONFIGURE_TOTP, UPDATE_PASSWORD ค้างอยู่ ไม่มีใครตั้งให้) — รีเซ็ต password ผ่าน Keycloak Admin API แล้วและเคลียร์ requiredActions ทิ้งบน **local Docker Desktop** เท่านั้น (ยังไม่ได้ทำบน production Swarm) ตอนนี้ login ด้วย username/password ตรงๆ ได้แล้ว | `.secrets/test-admin.env` (local-only, ห้าม commit) |
 | `supat` | พนักงาน (`employee`) | บัญชีพนักงานจริง | Secret ภายในเครื่อง |
 
 บัญชี `sso-smoke-test` (ถ้าถูกสร้างขึ้นใหม่ในอนาคต) มีไว้ใช้ทดสอบ authorization-code flow, NextAuth session, Dashboard และ protected Backend API แบบ end-to-end โดยไม่บันทึกรหัสผ่านลงในเอกสาร รันซ้ำได้ด้วย:
