@@ -23,7 +23,7 @@
 #      avoid ECONNREFUSED races on first boot.
 #   6. All services sit on one explicit custom network (netka-network) so
 #      every container can resolve every other container by service name
-#      (moodle, backend, frontend, reporting-db, minio, redis,
+#      (moodle, backend, frontend, reporting-db, minio,
 #      keycloak, moodle-db), and depends_on reflects every real relationship
 #      between them, not just the minimum needed to avoid crashes.
 #   7. Keycloak's `start-dev` command uses a local H2 database with no
@@ -124,8 +124,9 @@ services:
 
   # ---------- Custom Service Layer ----------
   # backend talks to: reporting-db (its own data), moodle (course/enrollment
-  # data via Web Service API), redis (notification/escalation queue),
-  # keycloak (verifying login tokens)
+  # data via Web Service API), keycloak (verifying login tokens), and MinIO.
+  # The vector index is an optional enhancement; the backend falls back to
+  # lexical discussion-title matching when the optional profile is not started.
   backend:
     container_name: netka-backend
     image: netka-lms-backend:local
@@ -190,11 +191,7 @@ services:
         condition: service_completed_successfully
       reporting-db:
         condition: service_healthy
-      vector-db:
-        condition: service_healthy
       moodle:
-        condition: service_healthy
-      redis:
         condition: service_healthy
       keycloak:
         condition: service_healthy
@@ -305,10 +302,8 @@ services:
       timeout: 5s
       retries: 10
 
-  # Read-only reporting-schema gate. It must complete before any service in
-  # this Compose model is allowed to mutate the reporting database. Today it
-  # intentionally fails BASELINE_REQUIRED because a complete reviewed TypeORM
-  # baseline does not yet exist; targeted PDPA SQL is not a baseline.
+  # Deployment gate (one-shot): completes before any service in this Compose
+  # model mutates reporting-db. It is intentionally not a long-running daemon.
   schema-baseline-preflight:
     container_name: netka-schema-baseline-preflight
     image: netka-lms-backend:local
@@ -331,8 +326,9 @@ services:
       reporting-db:
         condition: service_healthy
 
-  # One-shot, idempotent targeted migration. It cannot run until the read-only
-  # full-schema baseline gate succeeds; no synchronize fallback is available.
+  # Deployment gate (one-shot): idempotent targeted migration. It cannot run
+  # until the read-only full-schema baseline gate succeeds; no synchronize
+  # fallback is available.
   pdpa-migrate:
     container_name: netka-pdpa-migrate
     image: postgres@sha256:fe03a7605299a34ddf5e4f285dff78c3d7190a576b3c6b46f2fcff69f4bffd54
@@ -357,10 +353,10 @@ services:
       reporting-db:
         condition: service_healthy
 
-  # Dedicated PostgreSQL instance with pgvector for vector/RAG workloads.
-  # Keep this definition in Compose so the existing persistent volume and
-  # container are managed with the rest of the LMS stack.
+  # Optional semantic index for discussion-title matching. The backend has a
+  # lexical fallback, so the core LMS works without this profile.
   vector-db:
+    profiles: ["optional"]
     container_name: netka-vector-db
     image: pgvector/pgvector@sha256:ad2e18408bf447f62092a8a5259e7df10505c5a0360bd1a1853ac8b8b0763da2
     restart: unless-stopped
@@ -406,31 +402,6 @@ services:
       retries: 10
       start_period: 10s
 
-  redis:
-    container_name: netka-redis
-    image: redis@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
-    restart: unless-stopped
-    networks:
-      - netka-network
-    # 2026-08-17: verified (grep of backend/src + package.json) that NO code
-    # actually uses Redis today — no ioredis/redis client dependency, no
-    # REDIS_URL anywhere, DBSIZE was 0 after 3 days of uptime. The
-    # "notification/escalation queue" comment on backend's depends_on below
-    # describes an intended future use that was never implemented; that
-    # logic currently reads/writes reporting-db (Postgres) directly instead.
-    # Persistence is added anyway because it's free/zero-risk (nothing
-    # depends on Redis being wiped on restart, since nothing reads it) and
-    # means nobody has to remember to add it later once a real queue/session
-    # feature actually starts writing to this instance.
-    command: redis-server --appendonly yes --appendfsync everysec
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
   # ---------- Identity ----------
   keycloak-db:
     container_name: netka-keycloak-db
@@ -454,7 +425,14 @@ services:
     restart: unless-stopped
     networks:
       - netka-network
-    command: start
+    # --import-realm: without it, a fresh deployment (new keycloak-db, no
+    # existing realm) boots with only the default `master` realm and nothing
+    # else -- found 2026-08-27 on the staging node, which was missing this
+    # flag entirely. Safe on an already-provisioned instance like this one:
+    # Keycloak's import uses IGNORE_EXISTING for realms that already exist
+    # (confirmed in production logs: "Realm 'netka-academy' already exists.
+    # Import skipped"), so it's a no-op here, not a re-import/overwrite.
+    command: ["start", "--import-realm"]
     ports:
       - "127.0.0.1:8081:8080"
     env_file:
@@ -544,6 +522,7 @@ services:
   # QA-01: daily enforcement for test-account expiry. Only users carrying the
   # explicit lms_test_expires_at=YYYY-MM-DD attribute are ever changed.
   keycloak-test-account-expiry:
+    profiles: ["qa"]
     container_name: netka-keycloak-test-account-expiry
     image: quay.io/keycloak/keycloak@sha256:82c5b7a110456dbd42b86ea572e728878549954cc8bd03cd65410d75328095d2
     restart: unless-stopped
@@ -580,6 +559,7 @@ services:
   # PDPA-07: daily retention assessment. Safe default is dry-run; switching
   # to apply requires approved policy/change ticket and a verified backup.
   pdpa-retention:
+    profiles: ["compliance"]
     container_name: netka-pdpa-retention
     image: postgres@sha256:fe03a7605299a34ddf5e4f285dff78c3d7190a576b3c6b46f2fcff69f4bffd54
     restart: unless-stopped
@@ -624,6 +604,8 @@ volumes:
   reporting_db_data:
   vector_db_data:
   minio_data:
+  # Retained after Redis was removed from the active stack. Do not delete this
+  # volume without verified backup and explicit approval.
   redis_data:
   keycloak_db_data:
   # Retained for rollback to the pre-migration H2-backed Keycloak container.

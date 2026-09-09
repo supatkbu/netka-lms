@@ -110,9 +110,18 @@ try {
         @('exec', 'netka-reporting-db', 'pg_dump', '-U', 'lms', 'lms_reporting') `
         "$Dest\reporting.sql"
 
-    Invoke-DumpToFile "Dumping Vector DB (Postgres)..." `
-        @('exec', 'netka-vector-db', 'pg_dump', '-U', 'lms', 'lms_vectors') `
-        "$Dest\vector.sql"
+    try {
+        $vectorState = docker inspect --format '{{.State.Running}}' netka-vector-db 2>$null
+    } catch {
+        $vectorState = $null
+    }
+    if ($vectorState -eq 'true') {
+        Invoke-DumpToFile "Dumping Vector DB (Postgres)..." `
+            @('exec', 'netka-vector-db', 'pg_dump', '-U', 'lms', 'lms_vectors') `
+            "$Dest\vector.sql"
+    } else {
+        Log "Skipping optional Vector DB dump because netka-vector-db is not running."
+    }
 
     Invoke-DumpToFile "Dumping Keycloak DB (Postgres)..." `
         @('exec', 'netka-keycloak-db', 'pg_dump', '-U', 'keycloak', 'keycloak') `
@@ -121,7 +130,7 @@ try {
     Invoke-VolumeArchive "Archiving MinIO data volume..." "lms-project_minio_data" "minio-data.tar.gz"
     Invoke-VolumeArchive "Archiving Moodle application volume..." "lms-project_moodle_data" "moodle-html.tar.gz"
     Invoke-VolumeArchive "Archiving Moodle file-data volume..." "lms-project_moodledata_data" "moodledata.tar.gz"
-    Invoke-VolumeArchive "Archiving Redis persistence volume..." "lms-project_redis_data" "redis-data.tar.gz"
+    Invoke-VolumeArchive "Archiving retained Redis data volume..." "lms-project_redis_data" "redis-data.tar.gz"
     Invoke-VolumeArchive "Archiving retained Keycloak rollback volume..." "lms-project_keycloak_data" "keycloak-data.tar.gz"
 
     Get-ChildItem $Dest | ForEach-Object {

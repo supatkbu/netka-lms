@@ -42,8 +42,8 @@ if ($monitoringVolumes) {
 
 $containers = @(
     "netka-frontend", "netka-backend", "netka-keycloak", "netka-keycloak-db",
-    "netka-moodle", "netka-moodle-db", "netka-minio", "netka-redis",
-    "netka-reporting-db", "netka-vector-db"
+    "netka-moodle", "netka-moodle-db", "netka-minio",
+    "netka-reporting-db"
 )
 
 foreach ($container in $containers) {
@@ -75,11 +75,11 @@ foreach ($url in $endpoints) {
 
 # Port 9000 is intentionally published on loopback for browser-native video
 # Range requests to short-lived MinIO presigned URLs. It must be reachable on
-# localhost, while backend and Redis remain Docker-network-only.
+# localhost, while the backend remains Docker-network-only.
 foreach ($port in @(3000, 8080, 8081, 9000, 9001)) {
     Assert-Equal (Test-TcpPort $port) $true "Required localhost port $port is closed"
 }
-foreach ($port in @(4000, 6379)) {
+foreach ($port in @(4000)) {
     Assert-Equal (Test-TcpPort $port) $false "Internal-only port $port is exposed on the host"
 }
 $minioBinding = docker port netka-minio 9000/tcp
@@ -93,7 +93,6 @@ if ($LASTEXITCODE -ne 0 -or $backendHealth -notmatch '"status":"ok"') {
 }
 docker exec netka-backend wget -qO- http://minio:9000/minio/health/live | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Backend cannot reach MinIO" }
-Assert-Equal (docker exec netka-redis redis-cli ping) "PONG" "Redis ping failed"
 
 if ($env:RUN_SSO_SMOKE -eq "true") {
     & (Join-Path $PSScriptRoot "test-sso-smoke.ps1")
