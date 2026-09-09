@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Sparkles } from "lucide-react";
-import { api, RoleTier } from "@/lib/api";
+import { Sparkles, FileText, History as HistoryIcon } from "lucide-react";
+import { api, RoleTier, SkillEvidence, SkillGap, SkillHistoryPoint } from "@/lib/api";
 import { Combobox } from "@/components/ui/Combobox";
-import "@/styles/skill-workspace.css";
 import "@/styles/skill-workspace.css";
 
 const TIER_LABEL: Record<RoleTier, string> = {
@@ -14,17 +13,38 @@ const TIER_LABEL: Record<RoleTier, string> = {
   admin: "แอดมิน",
 };
 
-// Skill Workspace intentionally renders no employee score until the backend
-// has AG25-certified evidence and an approved aggregation/target policy.
-// Employee identity and organization labels do not imply skill verification.
+function formatDate(iso: string) {
+  try {
+    return new Date(iso).toLocaleDateString("th-TH", { year: "numeric", month: "short", day: "numeric" });
+  } catch {
+    return iso;
+  }
+}
+
+// Skill Workspace shows the real, sourced evidence/history rows the backend
+// already returns (getWorkspace never fabricated those — only the aggregate
+// score was withheld). It still renders NO computed/aggregate skill score:
+// that requires AG25-certified evidence and an approved aggregation/target
+// policy, neither of which exists yet (see verificationStatus/unavailableReason
+// below, always "UNVERIFIED" until that pipeline is real). Employee identity
+// and organization labels do not imply skill verification either.
 export default function SkillWorkspacePage() {
   const [users, setUsers] = useState<{ userId: string; userDisplayName: string; roleTier: RoleTier }[]>([]);
   const [deptByUser, setDeptByUser] = useState<Record<string, { department?: string; position?: string }>>({});
   const [selectedId, setSelectedId] = useState("");
+  const [evidence, setEvidence] = useState<SkillEvidence[]>([]);
+  const [history, setHistory] = useState<SkillHistoryPoint[]>([]);
+  const [unavailableReason, setUnavailableReason] = useState<string | null>(null);
   const [profileUnavailable, setProfileUnavailable] = useState(false);
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [skillOptions, setSkillOptions] = useState<SkillGap[]>([]);
+  const [assessSkill, setAssessSkill] = useState("");
+  const [assessScore, setAssessScore] = useState(70);
+  const [assessComment, setAssessComment] = useState("");
+  const [assessSaving, setAssessSaving] = useState(false);
+  const [assessError, setAssessError] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([api.permissions.listUsers(), api.admin.listAllUserDepartments()])
@@ -45,22 +65,64 @@ export default function SkillWorkspacePage() {
     return { key: u.userId, label: u.userDisplayName, subLabel: subParts.join(" · ") };
   });
 
-  useEffect(() => {
-    if (!selectedUser) {
-      setProfileUnavailable(false);
-      return;
-    }
+  const loadWorkspace = (userId: string) => {
     setLoadingProfile(true);
     setProfileUnavailable(false);
-    api.skillWorkspace
-      .getWorkspace(selectedUser.userId)
-      .then(() => setProfileUnavailable(true))
+    return api.skillWorkspace
+      .getWorkspace(userId)
+      .then((data) => {
+        setEvidence(data.evidence ?? []);
+        setHistory(data.history ?? []);
+        setUnavailableReason(data.unavailableReason ?? null);
+        setProfileUnavailable(true);
+      })
       .catch(() => {
+        setEvidence([]);
+        setHistory([]);
         setProfileUnavailable(true);
         setError("Skill evidence is currently unavailable.");
       })
       .finally(() => setLoadingProfile(false));
+  };
+
+  useEffect(() => {
+    if (!selectedUser) {
+      setProfileUnavailable(false);
+      setEvidence([]);
+      setHistory([]);
+      setUnavailableReason(null);
+      setSkillOptions([]);
+      return;
+    }
+    loadWorkspace(selectedUser.userId);
+    // ตัวเลือกทักษะสำหรับฟอร์มประเมิน — ใช้ชุดเดียวกับที่หัวหน้าใช้ที่
+    // /manager/members (Workflow 21, api.skillGap.forUser) เพื่อให้ชื่อทักษะตรงกัน
+    // ทั้งระบบ ไม่ต้องพิมพ์ชื่อทักษะเป็น free text เอง
+    api.skillGap.forUser(selectedUser.userId).then(setSkillOptions).catch(() => setSkillOptions([]));
+    setAssessSkill("");
+    setAssessScore(70);
+    setAssessComment("");
+    setAssessError(null);
   }, [selectedUser]);
+
+  const handleAssess = async () => {
+    if (!selectedUser || !assessSkill) return;
+    setAssessSaving(true);
+    setAssessError(null);
+    try {
+      await api.skillWorkspace.recordAssessment(selectedUser.userId, {
+        skillName: assessSkill,
+        score: assessScore,
+        comment: assessComment || undefined,
+      });
+      await loadWorkspace(selectedUser.userId);
+      setAssessComment("");
+    } catch (err: any) {
+      setAssessError(err.message);
+    } finally {
+      setAssessSaving(false);
+    }
+  };
 
   return (
     <div className="sw-root p-8 max-w-5xl mx-auto">
@@ -101,8 +163,107 @@ export default function SkillWorkspacePage() {
           <div className="text-[11.5px] text-muted mb-4">
             {[deptByUser[selectedUser.userId]?.position, deptByUser[selectedUser.userId]?.department].filter(Boolean).join(" · ") || "—"}
           </div>
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-[12.5px] text-amber-900" role="status">
-            Skill scores unavailable — no certified evidence aggregation and target policy is configured. No mock or inferred HR score is shown.
+
+          {/* No aggregate/overall skill score is ever computed or shown here
+              — that still requires AG25-certified evidence plus an approved
+              aggregation/target policy, neither of which exists yet. This
+              banner explains that gap; everything below it is real,
+              individually-sourced evidence, not a fabricated substitute. */}
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[12px] text-amber-900 mb-4" role="status">
+            ยังไม่มีคะแนนทักษะโดยรวม — ต้องมีนโยบายรวมคะแนน (aggregation policy) ที่อนุมัติแล้วก่อน ไม่มีการประมาณ/สร้างคะแนนขึ้นเองที่นี่ ด้านล่างคือหลักฐานดิบจริงที่มีอยู่ในระบบเท่านั้น
+          </div>
+
+          <div className="grid gap-4" style={{ gridTemplateColumns: "1fr 1fr" }}>
+            <div>
+              <div className="flex items-center gap-1.5 text-[12.5px] font-bold text-ink mb-2">
+                <FileText size={14} /> หลักฐาน ({evidence.length})
+              </div>
+              {evidence.length === 0 ? (
+                <div className="text-[12px] text-muted rounded-lg border border-gray-200 p-3">ยังไม่มีหลักฐานบันทึกไว้สำหรับพนักงานคนนี้</div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {evidence.map((e) => (
+                    <div key={e.evidenceId} className="rounded-lg border border-gray-200 p-2.5 text-[12px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-ink">{e.skillName}</span>
+                        <span className="text-muted">{formatDate(e.occurredAt)}</span>
+                      </div>
+                      <div className="text-muted">{e.label} · {e.source}</div>
+                      <div className="text-muted">คะแนน {e.score} · น้ำหนัก {e.weight}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <div className="flex items-center gap-1.5 text-[12.5px] font-bold text-ink mb-2">
+                <HistoryIcon size={14} /> ประวัติการเปลี่ยนแปลง ({history.length})
+              </div>
+              {history.length === 0 ? (
+                <div className="text-[12px] text-muted rounded-lg border border-gray-200 p-3">ยังไม่มีประวัติบันทึกไว้สำหรับพนักงานคนนี้</div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {history.map((h) => (
+                    <div key={h.historyId} className="rounded-lg border border-gray-200 p-2.5 text-[12px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-ink">{h.skillName}</span>
+                        <span className="text-muted">{formatDate(h.changedAt)}</span>
+                      </div>
+                      <div className="text-muted">คะแนน {h.score}{h.reason ? ` · ${h.reason}` : ""}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {unavailableReason && <div className="text-[11px] text-muted mt-3">{unavailableReason}</div>}
+
+          <div className="rounded-xl bg-[#F5F6F8] p-3 mt-4">
+            <div className="text-[11px] font-bold text-ink mb-2">บันทึกผลประเมินทักษะ (Skill Workspace)</div>
+            {skillOptions.length === 0 ? (
+              <div className="text-[11px] text-muted">พนักงานคนนี้ยังไม่มีทักษะในกรอบ Competency Framework ให้ประเมิน</div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <select
+                  value={assessSkill}
+                  onChange={(e) => setAssessSkill(e.target.value)}
+                  className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-[11.5px]"
+                >
+                  <option value="">— เลือกทักษะที่จะประเมิน —</option>
+                  {skillOptions.map((s) => (
+                    <option key={s.competencyId} value={s.competencyName}>{s.competencyName}</option>
+                  ))}
+                </select>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={assessScore}
+                    onChange={(e) => setAssessScore(Number(e.target.value))}
+                    className="flex-1"
+                  />
+                  <span className="text-[11.5px] font-bold text-ink w-9 text-right">{assessScore}</span>
+                </div>
+                <textarea
+                  value={assessComment}
+                  onChange={(e) => setAssessComment(e.target.value)}
+                  placeholder="ความเห็นประกอบ (ไม่บังคับ)"
+                  rows={2}
+                  className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-[11.5px]"
+                />
+                <button
+                  onClick={handleAssess}
+                  disabled={!assessSkill || assessSaving}
+                  className="rounded-lg px-3 py-1.5 bg-teal text-white text-[11.5px] font-bold disabled:opacity-50 self-start"
+                >
+                  {assessSaving ? "กำลังบันทึก..." : "บันทึกผลประเมิน"}
+                </button>
+                {assessError && <div className="text-[10.5px] text-red">บันทึกไม่สำเร็จ: {assessError}</div>}
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -2,8 +2,11 @@ import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 
 
 // Skill Workspace — จุดบันทึกคะแนนทักษะ ณ เวลาหนึ่ง (append-only log) สำหรับวาด
 // เส้นแนวโน้มในอนาคต แยกจาก skill_evidence (หลักฐานดิบทีละแหล่ง) — แถวนี้คือ
-// "คะแนนรวม ณ เวลานั้น" หลัง blend แล้ว ยังไม่มีจุดใดในระบบเขียนแถวเข้าตารางนี้จริง
-// (ว่างเปล่าตอนสร้างเช่นเดียวกับ skill_evidence — ดูคอมเมนต์ที่นั่น)
+// "คะแนนรวม ณ เวลานั้น" หลัง blend แล้ว เขียนผ่าน SkillWorkspaceService.
+// recordHistory (เรียกจาก POST /skill-workspace/:id/assessments เท่านั้น) —
+// ผลประเมินที่บันทึกผ่าน /manager/members (POST /skill-evaluations เดิม) ไม่เขียน
+// เข้าตารางนี้ตรง แต่ SkillWorkspaceService.listHistory จะผสม
+// manager_skill_evaluations เข้ามาให้ตอนอ่านแทน (ดูคอมเมนต์ที่ listHistory)
 @Entity("skill_history")
 @Index(["employeeId", "skillName"])
 export class SkillHistory {

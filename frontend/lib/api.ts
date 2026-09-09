@@ -2903,9 +2903,11 @@ export const api = {
   },
   // Skill Workspace (/admin/skill-workspace) — real endpoints backed by
   // skill_evidence/skill_history/department_skill_rules (backend/src/skill-workspace).
-  // Tables are empty in practice today (no real evidence source writes to them
-  // yet) — getWorkspace's isMock flag tells the page to fall back to
-  // lib/skills/mock.ts, see that file for why.
+  // skill_evidence stays empty until a real evidence source is wired up, but
+  // getWorkspace's history now also folds in manager_skill_evaluations
+  // (SkillWorkspaceService.listHistory) so admin sees evaluations recorded
+  // either here or from /manager/members. recordAssessment is called from
+  // the admin page's own "บันทึกผลประเมินทักษะ" form.
   skillWorkspace: {
     getWorkspace: (employeeId: string) => request<SkillWorkspaceData>(`/skill-workspace/${employeeId}`),
     recordAssessment: (employeeId: string, data: { skillName: string; score: number; comment?: string }) =>
