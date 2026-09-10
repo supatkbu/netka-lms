@@ -56,6 +56,13 @@ export type DashboardEnrollment = Enrollment & {
   due: ReturnType<typeof getDueStatus>;
 };
 
+export function isMandatoryEnrollment(
+  enrollment: Pick<Enrollment, "type" | "assignmentType" | "assignedBy">,
+): boolean {
+  return enrollment.type === "assigned"
+    && (enrollment.assignmentType === "mandatory" || enrollment.assignedBy === "department-policy");
+}
+
 export function buildDashboardEnrollments(enrollments: Enrollment[], courses: Course[], now = new Date()) {
   const courseById = new Map(courses.map((course) => [course.courseId, course]));
   const unresolved: Enrollment[] = [];
@@ -66,7 +73,7 @@ export function buildDashboardEnrollments(enrollments: Enrollment[], courses: Co
       return [];
     }
     const category = enrollment.type === "assigned"
-      ? enrollment.assignmentType === "mandatory" ? "mandatory" : "recommended"
+      ? isMandatoryEnrollment(enrollment) ? "mandatory" : "recommended"
       : "self";
     return [{ ...enrollment, course,
       identityKey: `${enrollment.courseId}:${enrollment.assignmentId ?? enrollment.enrollmentId}`,

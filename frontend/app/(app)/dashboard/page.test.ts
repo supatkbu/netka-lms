@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDueDateLabel, formatScoreDisplay } from "./page";
+import { formatDueDateLabel, formatScoreDisplay, resolveEnrollmentProgress } from "@/lib/dashboard-format";
 import { getCourseCardCtaLabel, getOverviewDueLabel, LEVEL_LABEL } from "@/components/CourseCard";
 
 describe("dashboard formatting", () => {
@@ -18,5 +18,13 @@ describe("dashboard formatting", () => {
     expect(getCourseCardCtaLabel({ status: "in-progress" })).toBe("เรียนต่อ");
     expect(LEVEL_LABEL["101"]).toBe("ระดับเริ่มต้น");
     expect(LEVEL_LABEL["201"]).toBe("ระดับกลาง");
+  });
+
+  it("uses computed course activity progress instead of a stale enrollment zero", () => {
+    const enrollment = { status: "in-progress", progressPercent: 0 } as const;
+
+    expect(resolveEnrollmentProgress(enrollment, 63, 37)).toBe(63);
+    expect(resolveEnrollmentProgress(enrollment, undefined, 37)).toBe(37);
+    expect(resolveEnrollmentProgress(enrollment, undefined, undefined)).toBe(0);
   });
 });

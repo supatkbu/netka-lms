@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   AlertCircle, AlertTriangle, Award, Bell, Calendar, CheckCircle2, ChevronDown, ChevronRight, Clock,
-  ClipboardCheck, Lock, MessageSquare, Pencil, Play, Plus, Rocket, Route, Sparkles, Star, Target, Video,
+  ClipboardCheck, LayoutGrid, Lock, MessageSquare, Pencil, Play, Plus, Rocket, Route, Sparkles, Star, Target, Video,
 } from "lucide-react";
 import { PolarAngleAxis, PolarGrid, Radar, RadarChart, ResponsiveContainer } from "recharts";
 import {
@@ -15,12 +15,17 @@ import {
 } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
 import { LoopBanner } from "@/components/ui/LoopBanner";
-import { EmployeePreviewBanner } from "@/components/ui/EmployeePreviewBanner";
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
-import { formatDueStatusLabel, getDueStatus } from "@/lib/dueStatus";
+import { getDueStatus } from "@/lib/dueStatus";
 import { averagePathProgress, bangkokDateKey, buildDashboardEnrollments, dashboardCourseHref, deriveDashboardDeadlines, finiteNumber, getAppRoles, POINTS_POLICY_TEXT, profileInitials, safePercent } from "@/lib/dashboard-model";
+import { formatDueDateLabel, formatScoreDisplay, resolveEnrollmentProgress } from "@/lib/dashboard-format";
 
 const MONTH_NAMES_TH = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
+// Same pagination pattern already used by catalog/page.tsx's "รายวิชาทั้งหมด"
+// (PAGE_SIZE + slice + prev/next) — reused here rather than reinvented, for
+// the two tables that used to render the full array with .map() no matter
+// how many rows a learner accumulated (see NETKA_IMPROVEMENTS.md §1.1).
+const DASHBOARD_TABLE_PAGE_SIZE = 10;
 const WEEKDAY_TH = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
 
 const STATUS_LABEL: Record<DevelopmentPlanItemView["status"], string> = {
@@ -31,15 +36,6 @@ const STATUS_LABEL: Record<DevelopmentPlanItemView["status"], string> = {
 
 function daysBetween(a: Date, b: Date): number {
   return Math.round((a.getTime() - b.getTime()) / (24 * 60 * 60 * 1000));
-}
-
-export function formatDueDateLabel(daysLeft: number, dueDate: string): string {
-  return formatDueStatusLabel(daysLeft, dueDate);
-}
-
-export function formatScoreDisplay(avgScore: number, attemptCount: number): string {
-  if (attemptCount === 0) return "ยังไม่มีคะแนนสอบ";
-  return `${Math.round(avgScore)}%`;
 }
 
 function getDueDateMeta(dueDate: string | null, today = new Date()): { daysLeft: number; overdue: boolean; dueSoon: boolean } | null {
@@ -60,7 +56,7 @@ type Tab = "overview" | "growth";
 export default function DashboardPage() {
   const { data: session } = useSession();
   const router = useRouter();
-  const { userId, isPreviewing, isAdmin, employees, selected, setSelected, employeeListLoading, employeeListError } = useEffectiveUserId();
+  const { userId, isPreviewing, isAdmin, employees, selected, employeeListLoading, employeeListError } = useEffectiveUserId();
 
   const [tab, setTab] = useState<Tab>("overview");
   // Supports /dashboard?tab=growth (the old /path redirect lands here)
@@ -80,6 +76,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [partialWarnings, setPartialWarnings] = useState<string[]>([]);
+  const [widgetErrors, setWidgetErrors] = useState<string[]>([]);
   const loadGeneration = useRef(0);
 
   const [editingGoal, setEditingGoal] = useState(false);
@@ -101,6 +98,16 @@ export default function DashboardPage() {
   // progress แบบเดิมด้านบน ไม่ได้แทนที่
   const [overallProgressByCourse, setOverallProgressByCourse] = useState<Record<string, number>>({});
   const [skillDetailExpanded, setSkillDetailExpanded] = useState(true);
+  const [enrolledPage, setEnrolledPage] = useState(1);
+  const [assignedPage, setAssignedPage] = useState(1);
+  // Reset back to page 1 whenever a fresh load() repopulates enrollments
+  // (new user in admin preview, retry, etc.) — enrollments.length is a real
+  // state value available before the early-return guards below, unlike the
+  // derived activeEnrollments/assigned lists computed further down.
+  useEffect(() => {
+    setEnrolledPage(1);
+    setAssignedPage(1);
+  }, [enrollments.length]);
 
   const [newPlanGoalTitle, setNewPlanGoalTitle] = useState("");
   const [newPlanGoalDescription, setNewPlanGoalDescription] = useState("");
@@ -114,6 +121,7 @@ export default function DashboardPage() {
     setLoading(true);
     setError(null);
     setPartialWarnings([]);
+    setWidgetErrors([]);
     setEnrollments([]);
     setCourses([]);
     setProfile(null);
@@ -137,10 +145,16 @@ export default function DashboardPage() {
       api.enrollments.mine(userId),
       api.courses.list(),
       api.profile.getSummary(userId),
-      api.certificates.forUser(userId),
-      api.skillGap.recommendations(userId).catch(() => []),
+      // NOTE: api.certificates has no `forUser` method (only `mine`/`forPreview`,
+      // see lib/api.ts and app/(app)/certificates/page.tsx) — calling a nonexistent
+      // method here threw synchronously before this array was even built, killing
+      // the whole dashboard load (not just the certificates widget) with an
+      // unhandled TypeError. Same isPreviewing-gated pattern as certificates/page.tsx
+      // and course/[id]/page.tsx, so all three now agree on how to fetch this.
+      isPreviewing ? api.certificates.forPreview(userId) : api.certificates.mine(),
+      api.skillGap.recommendations(userId),
       api.skillGap.status(userId),
-      api.skillGap.learningPath(userId).catch(() => []),
+      api.skillGap.learningPath(userId),
       api.profile.listDevelopmentPlan(userId),
       api.profile.listFeedback(userId),
       api.profile.getReadiness(userId),
@@ -162,7 +176,14 @@ export default function DashboardPage() {
       IndividualSkillStatus | null, LearningPath[] | null, DevelopmentPlanItemView[] | null,
       FeedbackNote[] | null, ReadinessSummary | null, SkillSummary | null
     ];
-    if (rejected.length > 0) setPartialWarnings(rejected.map((index) => `ข้อมูลบางส่วนไม่พร้อมใช้งาน (API ${index + 1})`));
+    const widgetByResultIndex = ["enrollments", "courses", "profile", "certificates", "recommendations", "skills", "learning-path", "development-plan", "feedback", "readiness", "quiz-skills"];
+    const widgetLabel: Record<string, string> = {
+      certificates: "ใบประกาศนียบัตรและ Badge", recommendations: "คำแนะนำรายวิชา", skills: "ข้อมูลทักษะ",
+      "learning-path": "เส้นทางการเรียนรู้", "development-plan": "Development Plan", feedback: "Feedback", readiness: "ความพร้อมในสายอาชีพ", "quiz-skills": "สรุปทักษะจากแบบทดสอบ",
+    };
+    const failedWidgets = rejected.map((index) => widgetByResultIndex[index]);
+    setWidgetErrors(failedWidgets);
+    if (failedWidgets.length > 0) setPartialWarnings(failedWidgets.map((widget) => `ไม่สามารถโหลดข้อมูลส่วนนี้ได้: ${widgetLabel[widget] ?? "ข้อมูล Dashboard"}`));
         setEnrollments(e);
         setCourses(c);
         setProfile(p);
@@ -212,7 +233,7 @@ export default function DashboardPage() {
           );
         });
     setLoading(false);
-  }, [userId]);
+  }, [userId, isPreviewing]);
   useEffect(() => {
     load();
     return () => { loadGeneration.current += 1; };
@@ -247,6 +268,18 @@ export default function DashboardPage() {
       setContinueChapterProgress(totalLessons > 0 ? Math.round((completedLessons.length / totalLessons) * 100) : 0);
     });
   }, [userId, enrollments]);
+
+  const retryDevelopmentPlan = async () => {
+    if (!userId) return;
+    try {
+      const plan = await api.profile.listDevelopmentPlan(userId);
+      setPlanItems(plan);
+      setWidgetErrors((current) => current.filter((widget) => widget !== "development-plan"));
+      setPartialWarnings((current) => current.filter((warning) => !warning.includes("Development Plan")));
+    } catch {
+      setWidgetErrors((current) => current.includes("development-plan") ? current : [...current, "development-plan"]);
+    }
+  };
 
   const saveGoal = async () => {
     if (!userId) return;
@@ -316,10 +349,11 @@ export default function DashboardPage() {
   // Lesson was completed post-reset.
   const courseProgress = (c: Course) => {
     const e = enrollmentByCourse[c.courseId];
-    if (!e) return 0;
-    if (e.status === "passed") return e.progressPercent ?? 100;
-    if (e.status === "in-progress") return overallProgressByCourse[c.courseId] ?? inProgressPercents[c.courseId] ?? 0;
-    return e.progressPercent ?? 0;
+    return resolveEnrollmentProgress(
+      e,
+      overallProgressByCourse[c.courseId],
+      inProgressPercents[c.courseId],
+    );
   };
 
   // Real "path" grouping: courses sharing the same product tag, ordered by
@@ -436,7 +470,7 @@ export default function DashboardPage() {
     },
     {
       icon: CheckCircle2,
-      label: "ปฏิบัติตามบังคับ",
+      label: "รายวิชาบังคับ",
       v: complianceRate === null ? "ไม่มีรายวิชาบังคับ" : `${complianceRate}%`,
       sub: mandatoryAssignments.length > 0 && mandatoryAssignments.length - mandatoryPassed.length > 0 ? `ยังไม่ผ่าน ${mandatoryAssignments.length - mandatoryPassed.length} รายวิชา` : mandatoryAssignments.length === 0 ? "ยังไม่มีรายวิชาบังคับที่ได้รับมอบหมาย" : undefined,
     },
@@ -509,7 +543,6 @@ export default function DashboardPage() {
 
   return (
     <div className="p-8 max-w-6xl mx-auto">
-      {isPreviewing && <EmployeePreviewBanner employees={employees} selected={selected} onChange={setSelected} onExit={() => router.push("/admin")} />}
       {partialWarnings.length > 0 && (
         <div role="status" className="mb-4 rounded-xl border border-amber/30 bg-amberbg px-4 py-3 text-[12px]" style={{ color: "#7A4A12" }}>
           ข้อมูลบางส่วนไม่สมบูรณ์: {partialWarnings.join(" · ")}
@@ -569,15 +602,15 @@ export default function DashboardPage() {
       <div className="flex gap-2 my-5" style={{ maxWidth: 420 }}>
         <button
           onClick={() => setTab("overview")}
-          className={`flex-1 rounded-[10px] px-4 py-2.5 text-[12.5px] font-bold border transition-all ${tab === "overview" ? "bg-brand-primary text-white border-brand-primary shadow-[0_4px_14px_rgba(238,41,30,0.35)]" : "bg-white text-gray-600 border-gray-200"}`}
+          className={`flex-1 flex items-center justify-center gap-1.5 rounded-[10px] px-4 py-2.5 text-[12.5px] font-bold border transition-all ${tab === "overview" ? "bg-brand-primary text-white border-brand-primary shadow-[0_4px_14px_rgba(238,41,30,0.35)]" : "bg-white text-gray-600 border-gray-200"}`}
         >
-          ภาพรวมของฉัน
+          <LayoutGrid size={14} aria-hidden="true" /> ภาพรวมของฉัน
         </button>
         <button
           onClick={() => setTab("growth")}
-          className={`flex-1 rounded-[10px] px-4 py-2.5 text-[12.5px] font-bold border transition-all ${tab === "growth" ? "bg-brand-primary text-white border-brand-primary shadow-[0_4px_14px_rgba(238,41,30,0.35)]" : "bg-white text-gray-600 border-gray-200"}`}
+          className={`flex-1 flex items-center justify-center gap-1.5 rounded-[10px] px-4 py-2.5 text-[12.5px] font-bold border transition-all ${tab === "growth" ? "bg-brand-primary text-white border-brand-primary shadow-[0_4px_14px_rgba(238,41,30,0.35)]" : "bg-white text-gray-600 border-gray-200"}`}
         >
-          เส้นทาง &amp; ทักษะ
+          <Route size={14} aria-hidden="true" /> เส้นทาง &amp; ทักษะ
         </button>
       </div>
 
@@ -699,7 +732,7 @@ export default function DashboardPage() {
                 <span className="text-[13.5px] font-bold text-ink">รายวิชาที่ลงทะเบียนเรียนทั้งหมด ({activeEnrollments.length})</span>
               </div>
               <div className="flex flex-col">
-                {activeEnrollments.map(({ enrollment: e, course: c }) => {
+                {activeEnrollments.slice((enrolledPage - 1) * DASHBOARD_TABLE_PAGE_SIZE, enrolledPage * DASHBOARD_TABLE_PAGE_SIZE).map(({ enrollment: e, course: c }) => {
                   const progress = courseProgress(c);
                   // เรียนครบทุก Lesson แล้วแต่ยังไม่ "passed" (ต้องทำแบบทดสอบผ่านก่อน)
                   // ต้องแยกจากทั้ง "ผ่านแล้วจริง" และ "กำลังเรียนอยู่" ให้ชัดเจน — ไม่งั้น
@@ -735,6 +768,9 @@ export default function DashboardPage() {
                   );
                 })}
               </div>
+              {activeEnrollments.length > DASHBOARD_TABLE_PAGE_SIZE && (
+                <TablePager page={enrolledPage} setPage={setEnrolledPage} total={activeEnrollments.length} pageSize={DASHBOARD_TABLE_PAGE_SIZE} />
+              )}
             </div>
           )}
 
@@ -754,7 +790,7 @@ export default function DashboardPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {assigned.map((e) => {
+                  {assigned.slice((assignedPage - 1) * DASHBOARD_TABLE_PAGE_SIZE, assignedPage * DASHBOARD_TABLE_PAGE_SIZE).map((e) => {
                     const c = courseById[e.courseId];
                     const isOverdue = overdueIds.has(e.enrollmentId);
                     // Real name when captured at assignment time (Workflow
@@ -762,18 +798,20 @@ export default function DashboardPage() {
                     // generic literal only for rows created before this
                     // field existed, or the silent department-policy sync.
                     const source = e.assignedByDisplayName ?? (e.assignedBy === "department-policy" ? "นโยบายแผนก" : "หัวหน้างาน");
-                    const progress = e.progressPercent ?? (e.status === "passed" ? 100 : 0);
+                    const progress = resolveEnrollmentProgress(
+                      e,
+                      overallProgressByCourse[e.courseId],
+                      inProgressPercents[e.courseId],
+                    );
                     return (
                       <tr key={e.enrollmentId} className="border-b border-gray-50 last:border-0">
                         <td className="px-5 py-2.5 font-semibold text-ink">
                           <div className="flex items-center gap-1.5">
                             {c?.title ?? COURSE_UNRESOLVED}
                             {/* "เลือกบังคับหรือแนะนำ" (Workflow 22) */}
-                            {e.assignmentType && (
-                              <Pill tone={e.assignmentType === "mandatory" ? "amber" : "teal"}>
-                                {e.assignmentType === "mandatory" ? "บังคับ" : "แนะนำ"}
-                              </Pill>
-                            )}
+                            <Pill tone={e.category === "mandatory" ? "amber" : "teal"}>
+                              {e.category === "mandatory" ? "บังคับ" : "แนะนำ"}
+                            </Pill>
                           </div>
                           {/* "ระบุเหตุผลการมอบหมาย" (Workflow 22) — only set for
                               a real one-off manager/admin assignment, not
@@ -808,6 +846,9 @@ export default function DashboardPage() {
                   })}
                 </tbody>
               </table>
+              {assigned.length > DASHBOARD_TABLE_PAGE_SIZE && (
+                <TablePager page={assignedPage} setPage={setAssignedPage} total={assigned.length} pageSize={DASHBOARD_TABLE_PAGE_SIZE} />
+              )}
             </div>
           )}
 
@@ -1209,7 +1250,9 @@ export default function DashboardPage() {
                 <span className="text-[13.5px] font-bold text-ink">Development Plan</span>
               </div>
               <div className="flex flex-col gap-2.5 mb-3 overflow-y-auto" style={{ maxHeight: 180 }}>
-                {planItems.length === 0 ? (
+                {widgetErrors.includes("development-plan") ? (
+                  <WidgetLoadError onRetry={retryDevelopmentPlan} />
+                ) : planItems.length === 0 ? (
                   <div className="text-[11.5px] text-muted">ยังไม่มีเป้าหมายพัฒนา — เพิ่มด้านล่างได้เลย</div>
                 ) : (
                   planItems.map((item) => (
@@ -1342,6 +1385,47 @@ export default function DashboardPage() {
       )}
     </div>
   );
+}
+
+// Same prev/page-numbers/next pattern as catalog/page.tsx's "รายวิชาทั้งหมด"
+// pager — copied rather than reinvented (see NETKA_IMPROVEMENTS.md §1.1).
+function TablePager({ page, setPage, total, pageSize }: { page: number; setPage: (p: number) => void; total: number; pageSize: number }) {
+  const pageCount = Math.ceil(total / pageSize);
+  return (
+    <div className="flex items-center justify-center gap-2 py-3 border-t border-gray-100">
+      <button
+        onClick={() => setPage(Math.max(1, page - 1))}
+        disabled={page === 1}
+        className="rounded-lg px-3 py-1.5 border border-gray-200 text-[12.5px] font-semibold disabled:opacity-40"
+      >
+        ก่อนหน้า
+      </button>
+      {Array.from({ length: pageCount }, (_, i) => i + 1).map((p) => (
+        <button
+          key={p}
+          onClick={() => setPage(p)}
+          className="rounded-lg px-3 py-1.5 text-[12.5px] font-semibold"
+          style={{ background: p === page ? "#14213D" : "transparent", color: p === page ? "#fff" : "#6B7280" }}
+        >
+          {p}
+        </button>
+      ))}
+      <button
+        onClick={() => setPage(Math.min(pageCount, page + 1))}
+        disabled={page === pageCount}
+        className="rounded-lg px-3 py-1.5 border border-gray-200 text-[12.5px] font-semibold disabled:opacity-40"
+      >
+        ถัดไป
+      </button>
+    </div>
+  );
+}
+
+function WidgetLoadError({ onRetry }: { onRetry: () => void }) {
+  return <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11.5px] text-red-700">
+    <div>ไม่สามารถโหลดข้อมูลส่วนนี้ได้</div>
+    <button type="button" onClick={onRetry} className="mt-2 rounded border border-red-300 bg-white px-2 py-1 font-semibold">ลองใหม่</button>
+  </div>;
 }
 
 function MetricCard({ icon: Icon, label, value, title }: { icon: any; label: string; value: string; title?: string }) {
