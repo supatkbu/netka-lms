@@ -29,6 +29,17 @@ describe("frontend security headers", () => {
     expect(buildSecurityHeaders({}).some(({ key }) => key === "Strict-Transport-Security")).toBe(false);
   });
 
+  it("builds the production media policy without a localhost origin", () => {
+    const headers = buildSecurityHeaders({
+      MINIO_PUBLIC_ENDPOINT: "learn.netka.internal",
+      MINIO_PUBLIC_PORT: "443",
+      MINIO_PUBLIC_USE_SSL: "true",
+    });
+    const csp = headers.find(({ key }) => key === "Content-Security-Policy")?.value;
+    expect(csp).toContain("media-src 'self' blob: https://learn.netka.internal");
+    expect(csp).not.toContain("localhost:9000");
+  });
+
   it("does not send HSTS if the public endpoint is not declared HTTPS", () => {
     expect(buildSecurityHeaders({ ENABLE_HSTS: "true", PUBLIC_HTTPS: "false" })
       .some(({ key }) => key === "Strict-Transport-Security")).toBe(false);
