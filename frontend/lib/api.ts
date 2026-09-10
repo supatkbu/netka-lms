@@ -2922,9 +2922,21 @@ export const api = {
       sessionId: string,
       data: Partial<{ title: string; startAt: string; endAt: string | null; location: string; capacity: number; instructor: string; status: "cancelled" }>
     ) => request<TrainingSession>(`/training-sessions/${sessionId}`, { method: "PATCH", body: JSON.stringify(data) }),
+    // Admin — real hard delete, only for rounds already status:"cancelled"
+    // (backend enforces this; call update(...,{status:"cancelled"}) first
+    // for a still-scheduled round).
+    deleteSession: (sessionId: string) => request<void>(`/training-sessions/${sessionId}`, { method: "DELETE" }),
     // Any logged-in user — open rounds for a Lesson, with real-time seat
     // counts and (only) the caller's own booking status folded in.
     listForLesson: (lessonId: string) => request<TrainingSessionWithCounts[]>(`/training-sessions?lessonId=${lessonId}`),
+    // Any logged-in user — every round across every Workshop Lesson under a
+    // course at once (same shape as listForLesson), so the course detail
+    // page can show a "จัดการรอบอบรม (Onsite/Blended)" section before the
+    // learner drills into a specific Lesson in the player.
+    listForCourse: (courseId: string) => request<TrainingSessionWithCounts[]>(`/training-sessions?courseId=${courseId}`),
+    // Admin landing page â€” scheduled rounds across every course, ordered by
+    // start time, so an existing open round can be selected automatically.
+    listOpenForAdmin: () => request<TrainingSessionWithCounts[]>("/training-sessions/admin/open"),
     // Book a seat / join the waitlist on a round.
     book: (sessionId: string, userDisplayName?: string) =>
       request<TrainingSessionBooking>(`/training-sessions/${sessionId}/book`, {
