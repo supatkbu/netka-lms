@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
-import { ExternalLink, User } from "lucide-react";
+import { ExternalLink, Eye, User } from "lucide-react";
 import { api, NotificationPreferences } from "@/lib/api";
 import { EmployeeInfoCard } from "@/components/settings/EmployeeInfoCard";
 import { AccountSecurityCard } from "@/components/settings/AccountSecurityCard";
 import { NotificationSettingsCard } from "@/components/settings/NotificationSettingsCard";
 import { ExternalLearningCard } from "@/components/settings/ExternalLearningCard";
+import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
 
 // โปรไฟล์/ตั้งค่าบัญชีของพนักงาน — ปิด gap ที่เดิมไม่มีหน้าให้แก้ไขข้อมูล
 // ส่วนตัว/รหัสผ่านเลย ไม่สร้างฟอร์มแก้ไขซ้ำกับของ Keycloak เอง เพราะระบบนี้
@@ -21,8 +22,17 @@ const DEFAULT_PREFS: NotificationPreferences = { newCourseAssigned: true, discus
 
 export default function AccountSettingsPage() {
   const { data: session } = useSession();
-  const userId = session?.userId;
   const accountConsoleUrl = KEYCLOAK_ISSUER ? `${KEYCLOAK_ISSUER}/account` : undefined;
+
+  // Department/position/supervisor, external learning, and notification
+  // preferences follow whichever user is being viewed right now (same
+  // isPreviewing-aware userId as certificates/dashboard/catalog) — an admin
+  // in "ดูแทน" mode must see and edit the impersonated employee's data here,
+  // not their own. The identity block above and AccountSecurityCard below
+  // deliberately stay on session?.user/session?.userId instead (see their
+  // own comments) since those represent the real Keycloak login, which has
+  // no equivalent for "log in as someone else".
+  const { userId, isPreviewing, previewContext } = useEffectiveUserId();
 
   const [department, setDepartment] = useState<string | undefined>();
   const [position, setPosition] = useState<string | undefined>();
@@ -53,6 +63,23 @@ export default function AccountSettingsPage() {
     <div className="p-8 max-w-2xl mx-auto">
       <div className="text-xl font-bold text-ink mb-1">โปรไฟล์ / ตั้งค่าบัญชี</div>
       <div className="text-[12.5px] text-muted mb-6">ข้อมูลบัญชีของคุณในระบบ</div>
+
+      {/* Identity + Keycloak Account Console card below always represent the
+          real logged-in admin (never the impersonated employee — Keycloak
+          has no concept of "log in as someone else"), while the cards
+          further down (department/position, external learning,
+          notifications) follow whichever user is being previewed. Without
+          this note, that split would silently contradict the sidebar/banner
+          which both say the employee is the one being viewed. */}
+      {isPreviewing && previewContext && (
+        <div role="status" className="rounded-xl px-4 py-2.5 mb-4 bg-amberbg flex items-start gap-2" style={{ color: "#7A4A12" }}>
+          <Eye size={15} aria-hidden="true" className="shrink-0 mt-0.5" />
+          <span className="text-[12.5px]">
+            ข้อมูลบัญชีและความปลอดภัยด้านล่างนี้เป็นของบัญชีแอดมิน &quot;{previewContext.viewerName}&quot; ของคุณเองเท่านั้น
+            ไม่ใช่บัญชีของ &quot;{previewContext.subjectName}&quot; ที่กำลังดูแทนอยู่
+          </span>
+        </div>
+      )}
 
       <div className="rounded-xl border border-gray-200 p-5 mb-6 flex items-center gap-4">
         <div className="rounded-full flex items-center justify-center shrink-0" style={{ width: 48, height: 48, background: "#14213D" }}>
