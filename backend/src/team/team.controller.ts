@@ -1,5 +1,5 @@
 import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Put, Query, Req } from "@nestjs/common";
-import { IsNotEmpty, IsOptional, IsString } from "class-validator";
+import { ArrayMinSize, IsArray, IsNotEmpty, IsOptional, IsString } from "class-validator";
 import { TeamService } from "./team.service";
 import { Roles } from "../auth/roles.guard";
 import { Permission } from "../permissions/permission.guard";
@@ -34,6 +34,21 @@ class SetMembershipDto {
   changedByDisplayName?: string;
 }
 
+class AppointManagerDto {
+  @IsArray()
+  @ArrayMinSize(1, { message: "ต้องเลือกลูกทีมอย่างน้อย 1 คน" })
+  @IsString({ each: true })
+  reportUserIds: string[];
+
+  @IsOptional()
+  @IsString()
+  managerDisplayName?: string;
+
+  @IsOptional()
+  @IsString()
+  changedByDisplayName?: string;
+}
+
 class CreateRequestDto {
   @IsString()
   @IsNotEmpty()
@@ -61,6 +76,8 @@ class RejectRequestDto {
 // PUT  /team/members/:userId               — admin assigns an employee's manager + position
 // GET  /team/members/:userId                — look up a user's manager/team-membership record
 // GET  /team/managers/:managerId/members    — a manager's real team roster
+// POST /team/managers/:userId/appoint       — atomic "แต่งตั้งเป็นหัวหน้างาน": sets Keycloak role
+//                                             tier to manager AND assigns >=1 direct report, together
 // GET  /team/dashboard                      — Team Dashboard aggregation
 @Controller("team")
 export class TeamController {
@@ -114,6 +131,25 @@ export class TeamController {
   @Roles("admin")
   listManagers() {
     return this.service.listManagers();
+  }
+
+  // Atomic "แต่งตั้งเป็นหัวหน้างาน" action — see TeamService.
+  // appointManagerWithReports's header comment for the full data-model gap
+  // this fixes. Gated behind the same "จัดการสิทธิ์ผู้ใช้งาน" permission
+  // key as PermissionsController's own setRoleTier route, since this does
+  // that exact same real Keycloak role-mapping change (plus the
+  // TeamMembership writes) in one call.
+  @Post("managers/:userId/appoint")
+  @Roles("admin")
+  @Permission("จัดการสิทธิ์ผู้ใช้งาน")
+  appointManager(@Param("userId") userId: string, @Body() dto: AppointManagerDto, @Req() req: any) {
+    return this.service.appointManagerWithReports(
+      userId,
+      dto.managerDisplayName,
+      dto.reportUserIds,
+      req.user?.sub,
+      dto.changedByDisplayName
+    );
   }
 
   // Every real employee (anyone with a TeamMembership row) — powers the

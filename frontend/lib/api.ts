@@ -2069,6 +2069,18 @@ export const api = {
     listTeam: (managerId: string) => request<TeamMembership[]>(`/team/managers/${managerId}/members`),
     listManagers: () => request<{ managerId: string; managerDisplayName?: string; teamSize: number }[]>("/team/managers"),
     listEmployees: () => request<{ userId: string; userDisplayName?: string; position?: string }[]>("/team/employees"),
+    // Atomic "แต่งตั้งเป็นหัวหน้างาน" workflow — sets the Keycloak role tier
+    // to manager AND assigns >=1 direct report in one call (see
+    // backend/src/team/team.service.ts's appointManagerWithReports for why
+    // this exists as one action instead of 3 separate form boxes).
+    appointManager: (
+      userId: string,
+      data: { reportUserIds: string[]; managerDisplayName?: string; changedByDisplayName?: string }
+    ) =>
+      request<{ managerId: string; managerDisplayName?: string; reports: TeamMembership[] }>(
+        `/team/managers/${userId}/appoint`,
+        { method: "POST", body: JSON.stringify(data) }
+      ),
     getDashboard: (managerId: string, dateRange: string, product?: string, status?: string) => {
       const params = new URLSearchParams({ managerId, dateRange });
       if (product) params.set("product", product);

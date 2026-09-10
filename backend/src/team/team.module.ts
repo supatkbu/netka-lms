@@ -13,6 +13,7 @@ import { AuditModule } from "../audit/audit.module";
 import { DepartmentModule } from "../department/department.module";
 import { ProgressModule } from "../progress/progress.module";
 import { TeamScoringSettingsModule } from "../team-scoring/team-scoring-settings.module";
+import { PermissionsModule } from "../permissions/permissions.module";
 
 @Module({
   imports: [
@@ -25,6 +26,10 @@ import { TeamScoringSettingsModule } from "../team-scoring/team-scoring-settings
     DepartmentModule,
     ProgressModule,
     TeamScoringSettingsModule,
+    // Only for the new appointManagerWithReports() atomic workflow (see
+    // team.service.ts) — PermissionsModule doesn't import TeamModule back,
+    // so this is a one-directional dependency, not a cycle.
+    PermissionsModule,
   ],
   controllers: [TeamController, EnrollmentRequestController],
   providers: [TeamService],

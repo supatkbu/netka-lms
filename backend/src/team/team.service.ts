@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
-import { InjectRepository } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
+import { InjectDataSource, InjectRepository } from "@nestjs/typeorm";
+import { DataSource, EntityManager, Repository } from "typeorm";
 import { TeamMembership } from "./team-membership.entity";
 import { EnrollmentRequest } from "./enrollment-request.entity";
 import { Enrollment } from "../enrollments/enrollment.entity";
@@ -13,6 +13,7 @@ import { AuditService } from "../audit/audit.service";
 import { DepartmentService } from "../department/department.service";
 import { ProgressService } from "../progress/progress.service";
 import { TeamScoringSettingsService } from "../team-scoring/team-scoring-settings.service";
+import { PermissionsService } from "../permissions/permissions.service";
 import {
   AtRiskMemberEntry,
   HEALTH_RANK,
@@ -138,7 +139,9 @@ export class TeamService {
     private audit: AuditService,
     private departments: DepartmentService,
     private progress: ProgressService,
-    private teamScoringSettings: TeamScoringSettingsService
+    private teamScoringSettings: TeamScoringSettingsService,
+    private permissions: PermissionsService,
+    @InjectDataSource() private dataSource: DataSource
   ) {}
 
   // --- Team membership (org-chart stand-in, see team-membership.entity.ts) ---
@@ -154,6 +157,13 @@ export class TeamService {
     }
   }
 
+  // `manager` (an active TypeORM transaction's EntityManager) is optional and
+  // only ever passed by appointManagerWithReports() below, so it can reuse
+  // this exact create/save logic for several employees at once inside a
+  // single all-or-nothing DB transaction instead of duplicating it. Every
+  // existing caller (the admin "หัวหน้างาน/Mentor" form via TeamController)
+  // omits it and keeps writing straight through the module-level repo,
+  // unaffected.
   async setMembership(
     userId: string,
     managerId: string,
@@ -163,12 +173,14 @@ export class TeamService {
     mentorId?: string,
     mentorDisplayName?: string,
     changedBy?: string,
-    changedByDisplayName?: string
+    changedByDisplayName?: string,
+    manager?: EntityManager
   ): Promise<TeamMembership> {
+    const repo = manager ? manager.getRepository(TeamMembership) : this.membershipRepo;
     await this.assertRealUsers([userId, managerId, ...(mentorId ? [mentorId] : [])]);
-    const existing = await this.getMembership(userId);
-    const saved = await this.membershipRepo.save(
-      this.membershipRepo.create({
+    const existing = await repo.findOneBy({ userId });
+    const saved = await repo.save(
+      repo.create({
         userId,
         managerId,
         position,
@@ -212,6 +224,90 @@ export class TeamService {
     return saved;
   }
 
+  // Atomic "แต่งตั้งเป็นหัวหน้างาน" workflow — fixes the real data-model gap
+  // where "is this person a manager" actually depended on TWO disconnected
+  // things (a Keycloak realm-role change via PermissionsService.
+  // setUserRoleTier, and having >=1 TeamMembership row pointing managerId at
+  // them, which is the only thing listManagers() above — and therefore
+  // every "pick a manager" dropdown in the app — actually reads). An admin
+  // could previously set the role tier alone, or type a job-title label into
+  // UserDepartment.position, and the person would never appear as a manager
+  // anywhere. This composes both steps into one call instead of 3 separate
+  // form boxes an admin could forget to fill in together.
+  //
+  // Ordering matters: the Keycloak role-tier change runs FIRST and outside
+  // any Postgres transaction (a real external side-effect that can't be
+  // rolled back by one) — if it fails, nothing else has been touched, so
+  // there's no half-applied state yet. Every report's TeamMembership row is
+  // then written in a single all-or-nothing DB transaction (reusing
+  // setMembership's own create/save/audit logic via its `manager` param,
+  // see above) — either every selected report gets pointed at the new
+  // manager, or none do. If that second step fails after the first already
+  // succeeded, the resulting half-applied state (role set, reports not
+  // assigned — the exact bug this feature exists to prevent) is surfaced
+  // explicitly in the thrown error rather than silently swallowed, so the
+  // caller knows exactly which half went through and can retry just the
+  // report assignment via the existing manual "หัวหน้างาน (Manager ID)" form.
+  async appointManagerWithReports(
+    managerId: string,
+    managerDisplayName: string | undefined,
+    reportUserIds: string[],
+    changedBy: string,
+    changedByDisplayName?: string
+  ): Promise<{ managerId: string; managerDisplayName?: string; reports: TeamMembership[] }> {
+    if (!reportUserIds || reportUserIds.length === 0) {
+      throw new BadRequestException(
+        'ต้องเลือกลูกทีมอย่างน้อย 1 คน — แต่งตั้งเป็นหัวหน้างานโดยไม่มีลูกทีมจะทำให้คนนี้ไม่ปรากฏในรายชื่อ "หัวหน้างาน" ที่ใดในระบบเลย'
+      );
+    }
+    const uniqueReportIds = Array.from(new Set(reportUserIds));
+    if (uniqueReportIds.includes(managerId)) {
+      throw new BadRequestException("ไม่สามารถกำหนดให้ผู้ใช้เป็นลูกทีมของตัวเองได้");
+    }
+    await this.assertRealUsers([managerId, ...uniqueReportIds]);
+
+    try {
+      await this.permissions.setUserRoleTier(managerId, "manager", changedBy, changedByDisplayName, managerDisplayName);
+    } catch (err) {
+      throw new BadRequestException(
+        `ตั้งบทบาท "หัวหน้างาน" ใน Keycloak ไม่สำเร็จ: ${err instanceof Error ? err.message : String(err)} — ยังไม่มีการเปลี่ยนแปลงใดๆ กับลูกทีม กรุณาลองใหม่`
+      );
+    }
+
+    try {
+      const reports = await this.dataSource.transaction(async (manager) => {
+        const saved: TeamMembership[] = [];
+        for (const reportUserId of uniqueReportIds) {
+          const repo = manager.getRepository(TeamMembership);
+          const existing = await repo.findOneBy({ userId: reportUserId });
+          const row = await this.setMembership(
+            reportUserId,
+            managerId,
+            existing?.position,
+            existing?.userDisplayName,
+            managerDisplayName,
+            existing?.mentorId,
+            existing?.mentorDisplayName,
+            changedBy,
+            changedByDisplayName,
+            manager
+          );
+          saved.push(row);
+        }
+        return saved;
+      });
+      return { managerId, managerDisplayName, reports };
+    } catch (err) {
+      // The Keycloak role change above already went through and can't be
+      // undone here — say so explicitly rather than reporting a generic
+      // failure that would leave the caller unsure whether the role change
+      // also failed.
+      throw new BadRequestException(
+        `ตั้งบทบาท "หัวหน้างาน" ใน Keycloak สำเร็จแล้ว แต่กำหนดลูกทีมไม่สำเร็จ: ${err instanceof Error ? err.message : String(err)} — กรุณากำหนดลูกทีมผ่านฟอร์ม "หัวหน้างาน (Manager ID)" ด้านล่างเพื่อให้ครบตามที่ตั้งใจ`
+      );
+    }
+  }
+
   getMembership(userId: string): Promise<TeamMembership | null> {
     return this.membershipRepo.findOneBy({ userId });
   }
@@ -235,11 +331,34 @@ export class TeamService {
   // the dedicated position field; TeamMembership.position is a secondary
   // input tucked into the manager-assignment form. Matches the same
   // priority ProfileService.getSummary uses for an employee's own profile.
+  //
+  // Also backfills userDisplayName from Keycloak when the stored value is
+  // blank. TeamMembership.userDisplayName is a denormalized snapshot the
+  // admin types in (or auto-fills from the picker) once via
+  // SupervisorAssignmentPanel's "กำหนดหัวหน้างาน" form when they set this
+  // membership row — it is never re-synced with Keycloak afterward. A row
+  // created by typing a raw user id directly ("พิมพ์ user id เอง") without
+  // also filling the name field left userDisplayName permanently empty,
+  // and every manager-facing page that reads this field (Team Dashboard
+  // search box/roster/individual-progress rows, "พนักงานในทีม",
+  // "แผนพัฒนา" employee picker — all sourced from this same listTeam()
+  // call) fell back to rendering the raw UUID instead. Same live-lookup
+  // source listEmployees() already uses for the same reason; only fetched
+  // when at least one row in this batch actually needs it.
   private async withDeptPosition(rows: TeamMembership[]): Promise<TeamMembership[]> {
     if (rows.length === 0) return rows;
-    const depts = await this.departments.listAllUserDepartments();
+    const needsNameLookup = rows.some((r) => !r.userDisplayName);
+    const [depts, keycloakUsers] = await Promise.all([
+      this.departments.listAllUserDepartments(),
+      needsNameLookup ? this.keycloakAdmin.listAllUsers() : Promise.resolve([]),
+    ]);
     const deptByUser = new Map(depts.map((d) => [d.userId, d]));
-    return rows.map((r) => ({ ...r, position: deptByUser.get(r.userId)?.position || r.position }));
+    const nameByUser = new Map(keycloakUsers.map((u) => [u.id, displayName(u)]));
+    return rows.map((r) => ({
+      ...r,
+      position: deptByUser.get(r.userId)?.position || r.position,
+      userDisplayName: r.userDisplayName || nameByUser.get(r.userId) || r.userDisplayName,
+    }));
   }
 
   // Every real manager who actually has at least one report — powers the
@@ -255,7 +374,23 @@ export class TeamService {
       cur.teamSize += 1;
       byManager.set(m.managerId, cur);
     }
-    return Array.from(byManager.values()).sort((a, b) => b.teamSize - a.teamSize);
+    const managers = Array.from(byManager.values());
+    // Same Keycloak fallback as withDeptPosition()/listTeam() above — a
+    // TeamMembership row saved via SupervisorAssignmentPanel's "พิมพ์ user id
+    // เอง" field can leave managerDisplayName blank too (see
+    // NETKA_IMPROVEMENTS.md §9.2), so this list — powering the admin "view
+    // as หัวหน้างาน" manager picker — could otherwise show a manager's raw
+    // UUID instead of their real name the same way listTeam() used to for
+    // employees.
+    const needsNameLookup = managers.some((m) => !m.managerDisplayName);
+    if (needsNameLookup) {
+      const keycloakUsers = await this.keycloakAdmin.listAllUsers();
+      const nameByUser = new Map(keycloakUsers.map((u) => [u.id, displayName(u)]));
+      for (const m of managers) {
+        m.managerDisplayName = m.managerDisplayName || nameByUser.get(m.managerId) || m.managerDisplayName;
+      }
+    }
+    return managers.sort((a, b) => b.teamSize - a.teamSize);
   }
 
   // Previously sourced from membershipRepo.find() — every admin employee
