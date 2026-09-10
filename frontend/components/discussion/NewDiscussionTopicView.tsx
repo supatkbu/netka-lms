@@ -100,6 +100,14 @@ export function NewDiscussionTopicView({ basePath }: { basePath: string }) {
   const [urgency, setUrgency] = useState<DiscussionUrgency>("normal");
   const [visibility, setVisibility] = useState<DiscussionVisibility | "">("");
 
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("support") !== "1") return;
+    setUrgency("high");
+    setVisibility("private_support");
+    const technicalSupport = categories.find((category) => category.key === "technical_support");
+    if (technicalSupport) setCategoryId(technicalSupport.categoryId);
+  }, [categories]);
+
   const [body, setBody] = useState("");
   const [problem, setProblem] = useState("");
   const [desiredOutcome, setDesiredOutcome] = useState("");

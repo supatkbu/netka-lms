@@ -71,9 +71,12 @@ function SortSelect({ value, onChange }: { value: SortOption; onChange: (v: Sort
 export function DiscussionFeedView({ basePath }: { basePath: string }) {
   const { data: session } = useSession();
   const userId = session?.userId;
-  const isAdmin = !!session?.roles?.includes("admin");
   const configuredSupportUrl = process.env.NEXT_PUBLIC_SUPPORT_URL?.trim();
-  const supportUrl = configuredSupportUrl && /^https:\/\//i.test(configuredSupportUrl) ? configuredSupportUrl : null;
+  const isExternalSupportUrl = !!configuredSupportUrl && /^https:\/\//i.test(configuredSupportUrl);
+  // /support is an authenticated, first-party support intake route. An
+  // explicitly configured HTTPS service may replace it, but the urgent-help
+  // button is never absent merely because an environment value is unset.
+  const supportUrl = isExternalSupportUrl ? configuredSupportUrl : "/support";
 
   const [categories, setCategories] = useState<DiscussionCategorySummary[]>([]);
   const [topics, setTopics] = useState<DiscussionTopic[]>([]);
@@ -144,13 +147,16 @@ export function DiscussionFeedView({ basePath }: { basePath: string }) {
             ถาม-ตอบและแบ่งปันความรู้จากงานจริง — ไม่ใช่ช่องทางแจ้งปัญหาเร่งด่วนหรือระบบล่ม (แจ้งผ่านช่องทาง Support จริงแทน)
           </p>
           <div className="mt-2 flex items-center gap-3">
-            {supportUrl ? (
-              <a href={supportUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-red/30 px-3 py-1.5 text-[12px] font-semibold text-red" aria-label="แจ้งปัญหาเร่งด่วนผ่านช่องทาง Support">
-                <AlertTriangle size={13} aria-hidden="true" /> แจ้งปัญหาเร่งด่วน <ExternalLink size={12} aria-hidden="true" />
-              </a>
-            ) : isAdmin ? (
-              <span role="status" className="text-[11.5px] text-amber-700">ยังไม่ได้ตั้งค่า NEXT_PUBLIC_SUPPORT_URL จึงซ่อนปุ่มแจ้งปัญหาเร่งด่วน</span>
-            ) : null}
+            <a
+              href={supportUrl}
+              target={isExternalSupportUrl ? "_blank" : undefined}
+              rel={isExternalSupportUrl ? "noopener noreferrer" : undefined}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-red/30 px-3 py-1.5 text-[12px] font-semibold text-red"
+              aria-label="เปิดช่องทางแจ้งปัญหาเร่งด่วน"
+            >
+              <AlertTriangle size={13} aria-hidden="true" /> แจ้งปัญหาเร่งด่วน
+              {isExternalSupportUrl && <ExternalLink size={12} aria-hidden="true" />}
+            </a>
           </div>
         </div>
         <Link
