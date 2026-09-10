@@ -13,6 +13,12 @@ export interface KeycloakUser {
   // "offboard an employee" flag (see setUserEnabled below); Keycloak
   // already returns it on every user representation, this just types it.
   enabled?: boolean;
+  // Unix ms epoch Keycloak sets when the account is created — already
+  // present on every user representation returned by listAllUsers()/
+  // getUser(), just not typed until the pending-SSO-user admin queue
+  // (BulkImportService.listPendingSsoUsers) needed to sort "who signed up
+  // most recently" first.
+  createdTimestamp?: number;
 }
 
 // Charset avoids visually-ambiguous glyphs (0/O, 1/l/I) and stays within a
@@ -99,6 +105,25 @@ export class KeycloakAdminClient {
     return (await res.json()) as KeycloakUser;
   }
 
+  /**
+   * Federated-identity links for this user — e.g. the "microsoft" broker
+   * link Keycloak creates automatically the first time someone logs in via
+   * the Entra ID SSO connection (see BulkImportService.listPendingSsoUsers,
+   * which uses this to tell an admin a pending account actually came from
+   * SSO rather than some other path). Empty array — not an error — for a
+   * user with no federated identity, same as Keycloak's own API behavior.
+   */
+  async getUserFederatedIdentities(
+    userId: string
+  ): Promise<{ identityProvider: string; userId: string; userName: string }[]> {
+    const token = await this.getToken();
+    const res = await fetch(`${this.baseUrl}/admin/realms/${this.realm}/users/${userId}/federated-identity`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return [];
+    return (await res.json()) as { identityProvider: string; userId: string; userName: string }[];
+  }
+
   /** Users holding a given realm role (e.g. "manager") — real role membership, not a guess. */
   async listUsersWithRole(role: string): Promise<KeycloakUser[]> {
     const token = await this.getToken();
@@ -179,6 +204,18 @@ export class KeycloakAdminClient {
     });
     if (!res.ok && res.status !== 404) {
       throw new Error(`ลบผู้ใช้ Keycloak (userId: ${userId}) ไม่สำเร็จ (${res.status}): ${await res.text()}`);
+    }
+  }
+
+  /** Immediately invalidates every active Keycloak session for this user. */
+  async logoutUser(userId: string): Promise<void> {
+    const token = await this.getToken();
+    const res = await fetch(`${this.baseUrl}/admin/realms/${this.realm}/users/${userId}/logout`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok && res.status !== 404) {
+      throw new Error(`ยกเลิก session ของผู้ใช้ Keycloak (userId: ${userId}) ไม่สำเร็จ (${res.status})`);
     }
   }
 
