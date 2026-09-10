@@ -13,7 +13,7 @@ export default function PrivacyNoticePage() {
   return (
     <main className="min-h-screen bg-[#f4f5f7] px-4 py-10 text-ink">
       <article className="mx-auto max-w-3xl rounded-2xl bg-white p-6 shadow-sm md:p-10">
-        <NetkaLogo height={32} />
+        <NetkaLogo height={48} />
         <h1 className="mt-6 text-2xl font-bold">ประกาศความเป็นส่วนตัวสำหรับ Netka Academy</h1>
         <p className="mt-2 text-sm text-muted">ฉบับ {PRIVACY_NOTICE_VERSION} · วันที่ {PRIVACY_NOTICE_DISPLAY_DATE}</p>
         <aside className="mt-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm leading-6 text-amber-900" role="note">
