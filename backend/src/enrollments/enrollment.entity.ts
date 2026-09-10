@@ -43,9 +43,9 @@ export class Enrollment {
   @Column({ nullable: true })
   assignedByDisplayName?: string;
 
-  // "เลือกบังคับหรือแนะนำ" (Workflow 22) — null for self-enrollments and
-  // department-policy auto-sync rows (see DEPARTMENT_POLICY_ASSIGNER),
-  // which have no mandatory/recommended decision of their own.
+  // "เลือกบังคับหรือแนะนำ" (Workflow 22) — null for self-enrollments.
+  // Department-policy auto-sync rows are mandatory; legacy rows created
+  // before that classification was persisted may still contain null.
   @Column({ type: "enum", enum: ["mandatory", "recommended"], nullable: true })
   assignmentType?: "mandatory" | "recommended";
 
