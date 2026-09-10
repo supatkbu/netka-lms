@@ -1,9 +1,13 @@
 <#-- Netka Academy SSO Portal login page — forked from Keycloak 25.0.6's base
      theme login.ftl (see netka.css's own file header for why this theme was
      CSS-only until now). This fork exists only to add markup Keycloak's base
-     template has no slot for at all: the "SAML SSO (รอการตั้งค่า)" placeholder,
-     the divider + login/สมัครสมาชิก tab affordance, and the netka wordmark/
-     subheading copy above the form. template.ftl (the actual <html>/<head>/
+     template has no slot for at all: the divider + login/สมัครสมาชิก tab
+     affordance, and the netka wordmark/subheading copy above the form.
+     (A disabled "SAML SSO (รอการตั้งค่า)" placeholder button used to live
+     here too — removed since no SAML IdP was ever configured and it was
+     just dead-end UI; re-add a real entry once a SAML IdP actually exists,
+     see the note in the #netka-idp-buttons wrapper below.) template.ftl
+     (the actual <html>/<head>/
      script-loading shell, and the fixed header->form->socialProviders->info
      section order it calls) is DELIBERATELY untouched — that file is far more
      version-coupled than this one, so leaving it alone keeps every Keycloak
@@ -26,25 +30,26 @@
 <@layout.registrationLayout displayMessage=!messagesPerField.existsError('username','password') displayInfo=false; section>
     <#if section = "header">
         <div id="netka-login-header">
-            <div id="netka-login-logo" aria-hidden="true"></div>
-            <div id="netka-login-wordmark">netka</div>
-            <div id="netka-login-title">SSO Portal</div>
+            <img id="netka-login-logo" src="${url.resourcesPath}/img/netka-logo.png" alt="netka Academy" />
         </div>
     <#elseif section = "form">
-        <div id="netka-login-subtitle">เข้าสู่ระบบด้วยอีเมล บัญชี Microsoft หรือ SAML SSO</div>
+        <div id="netka-login-subtitle">เข้าสู่ระบบด้วยอีเมล/บัญชี Microsoft</div>
 
-        <#-- Wrapper always renders (even with zero real IdPs configured, true
-             today) so button spacing/gap stays consistent whether this holds
-             one placeholder or a real Microsoft/SAML button list — a real bug
-             in an earlier version of this file: the pending SAML button sat
-             OUTSIDE this wrapper with no margin of its own when the wrapper
-             was conditionally omitted, crowding it right up against the
-             subtitle above. -->
+        <#-- Wrapper always renders (even with zero real IdPs configured) so
+             button spacing/gap stays consistent whether this holds zero or
+             more IdP buttons — a real bug in an earlier version of this
+             file: a since-removed disabled "SAML SSO (pending)" placeholder
+             sat OUTSIDE this wrapper with no margin of its own when the
+             wrapper was conditionally omitted, crowding it right up against
+             the subtitle above. -->
         <div id="netka-idp-buttons">
             <#-- Real, functional IdP buttons — only renders once an Identity
                  Provider (e.g. Microsoft/Entra ID) is actually configured on
-                 this realm. Empty today (no IdPs configured yet), same
-                 condition Keycloak's own base theme uses, just relocated. -->
+                 this realm. Same condition Keycloak's own base theme uses,
+                 just relocated. If a SAML IdP is ever added in Keycloak
+                 (Identity Providers -> Add provider -> SAML v2.0), it will
+                 render here automatically through this same loop — no
+                 markup changes needed. -->
             <#if social?? && social.providers?has_content>
                 <#list social.providers as p>
                     <a id="social-${p.alias}" class="netka-idp-btn" type="button" href="${p.loginUrl}">
@@ -55,17 +60,6 @@
                     </a>
                 </#list>
             </#if>
-
-            <#-- Static placeholder — SAML SSO has no Identity Provider
-                 configured yet, this is honestly disabled rather than
-                 pretending to work. Once a real SAML IdP is added in
-                 Keycloak (Identity Providers -> Add provider -> SAML v2.0),
-                 replace this with a second <#list> entry the same shape as
-                 the Microsoft one above, or give it its own iconClasses so
-                 it renders through the loop naturally instead. -->
-            <button type="button" class="netka-idp-btn netka-idp-btn--pending" disabled aria-disabled="true">
-                <span>SAML SSO (รอการตั้งค่า)</span>
-            </button>
         </div>
 
         <div id="netka-login-divider"><span>หรือใช้อีเมล</span></div>

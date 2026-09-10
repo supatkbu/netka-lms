@@ -48,7 +48,7 @@ html.login-pf body,
   height: 26px;
   background-repeat: no-repeat;
   background-size: contain;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 5 L9 91 L91 91 Z' fill='%23EE291E'/%3E%3Cpath d='M50 5 L91 91 L54 91 Z' fill='%23000000' opacity='0.18'/%3E%3Ccircle cx='36' cy='63' r='17.5' fill='%23ffffff'/%3E%3C/svg%3E");
+  background-image: url("../img/netka-icon.png");
 }
 
 .card-pf {
@@ -128,27 +128,15 @@ a,
   margin-bottom: 22px;
 }
 
+/* Real "netka Academy" lockup (icon + stacked wordmark) as one image — see
+   login.ftl's header section. Previously three separate elements here
+   (a CSS-drawn icon div, a "netka" wordmark div, a "LMS Academy" title div)
+   approximating the mark in three pieces because no source image existed
+   yet; the real asset's icon+"netka" share a row with "Academy" on its own
+   row below, which isn't reproducible as separate side-by-side HTML pieces. */
 #netka-login-logo {
-  width: 40px;
-  height: 40px;
-  background-repeat: no-repeat;
-  background-size: contain;
-  background-position: center;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 5 L9 91 L91 91 Z' fill='%23EE291E'/%3E%3Cpath d='M50 5 L91 91 L54 91 Z' fill='%23000000' opacity='0.18'/%3E%3Ccircle cx='36' cy='63' r='17.5' fill='%23ffffff'/%3E%3C/svg%3E");
-  margin-bottom: 6px;
-}
-
-#netka-login-wordmark {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--netka-ink);
-  letter-spacing: 0.2px;
-}
-
-#netka-login-title {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--netka-ink);
+  height: 64px;
+  width: auto;
 }
 
 #netka-login-subtitle {
@@ -185,16 +173,6 @@ a,
 }
 
 .netka-idp-btn:hover {
-  background: #f9fafb;
-}
-
-.netka-idp-btn--pending {
-  color: #9ca3af;
-  cursor: not-allowed;
-  background: #f9fafb;
-}
-
-.netka-idp-btn--pending:hover {
   background: #f9fafb;
 }
 
