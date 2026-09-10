@@ -114,6 +114,23 @@ export class PermissionsService {
     return TIERS.find((t) => roles.includes(t));
   }
 
+  // Whatever role tier this user held right before the first time an admin
+  // ever changed it via setUserRoleTier below — read from org_audit_logs'
+  // oldest "role" row (see AuditService.getOriginalValue), not a new
+  // parallel "previous role" mechanism. This is the real originally
+  // assigned/provisioned role (set at CSV import / createEmployee / SSO
+  // claim time, none of which write an audit row themselves — see
+  // bulk-import.module.ts), because the oldest audit row's oldValue is
+  // necessarily whatever was there before any admin-driven edit ever
+  // touched this field. Returns undefined when this user's role has never
+  // been changed via this app (nothing to restore — current value already
+  // IS the original) or when the stored value somehow isn't one of the 4
+  // real tiers anymore.
+  async getOriginalRoleTier(userId: string): Promise<RoleTier | undefined> {
+    const original = await this.audit.getOriginalValue(userId, "role");
+    return TIERS.find((t) => t === original);
+  }
+
   // Reassigns which of the 4 role tiers this user holds — a real Keycloak
   // role-mapping change (see KeycloakAdminClient.setUserRealmRole), not a
   // cosmetic label. Every use of this is a genuine access-level change, so

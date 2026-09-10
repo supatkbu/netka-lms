@@ -2693,6 +2693,11 @@ export const api = {
     removeOverride: (userId: string, permissionKey: string) =>
       request<void>(`/permissions/${userId}/${encodeURIComponent(permissionKey)}`, { method: "DELETE" }),
     getRoleTier: (userId: string) => request<{ roleTier?: RoleTier }>(`/permissions/${userId}/role-tier`),
+    // Role tier this user held before any admin-driven change (see
+    // permissions.controller.ts) — undefined means it's never been changed
+    // via this app, i.e. the current value already IS the original.
+    getOriginalRoleTier: (userId: string) =>
+      request<{ originalRoleTier?: RoleTier }>(`/permissions/${userId}/role-tier/original`),
     setRoleTier: (
       userId: string,
       data: { roleTier: RoleTier; changedByDisplayName?: string; targetUserDisplayName?: string }

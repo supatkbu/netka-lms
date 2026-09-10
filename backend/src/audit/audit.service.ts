@@ -43,6 +43,26 @@ export class AuditService {
     return this.repo.find({ where: { targetUserId: userId }, order: { createdAt: "DESC" } });
   }
 
+  // The value a field held right before the FIRST admin edit ever recorded
+  // for it (oldest row, ASC — the opposite order from listForUser above) —
+  // i.e. whatever this app's org_audit_logs already captured as oldValue
+  // the very first time an admin changed this field via this app's own UI.
+  // Since record() above always writes oldValue = the real value being
+  // overwritten (see setUserRoleTier/setUserDepartment/setMembership
+  // callers), that first row's oldValue is exactly what this person had as
+  // originally provisioned (CSV import / createEmployee / claim), before
+  // any admin-driven edit — this is the "restore original" source of truth
+  // rather than a new parallel history table. Returns undefined if the
+  // field was never changed via this app (nothing to restore — current
+  // value already IS the original).
+  async getOriginalValue(targetUserId: string, field: OrgAuditLog["field"]): Promise<string | undefined> {
+    const first = await this.repo.findOne({
+      where: { targetUserId, field },
+      order: { createdAt: "ASC" },
+    });
+    return first?.oldValue;
+  }
+
   // One row per employee switch in the "view as" preview (see
   // impersonation-audit-log.entity.ts) — no dedup/no-op skip here unlike
   // record() above, since re-selecting the same employee later in a new
