@@ -35,6 +35,7 @@ vi.mock("@/components/admin/EmployeeGoalPanel", () => ({ EmployeeGoalPanel: () =
 vi.mock("@/components/admin/EmployeeIdpPanel", () => ({ EmployeeIdpPanel: () => <div /> }));
 vi.mock("@/components/admin/EmployeeFeedbackPanel", () => ({ EmployeeFeedbackPanel: () => <div /> }));
 vi.mock("@/components/admin/QuizAttemptCorrectionPanel", () => ({ QuizAttemptCorrectionPanel: () => <div /> }));
+vi.mock("@/components/admin/PendingSsoUsersPanel", () => ({ PendingSsoUsersPanel: () => <div /> }));
 
 import AdminUsersPage from "./page";
 
