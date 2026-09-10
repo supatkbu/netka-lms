@@ -2605,7 +2605,10 @@ export const api = {
       request<RoleTierDefinition>(`/role-tiers/${roleTier}/permissions`, { method: "PATCH", body: JSON.stringify({ permissions }) }),
   },
   permissions: {
-    listUsers: () => request<{ userId: string; userDisplayName: string; roleTier: RoleTier; enabled: boolean }[]>("/permissions/users"),
+    listUsers: () =>
+      request<{ userId: string; userDisplayName: string; roleTier: RoleTier; enabled: boolean; online: boolean }[]>(
+        "/permissions/users"
+      ),
     getEffective: (userId: string, roleTier: RoleTier) =>
       request<EffectivePermissions>(`/permissions/${userId}?roleTier=${roleTier}`),
     setOverride: (
@@ -2619,6 +2622,13 @@ export const api = {
       userId: string,
       data: { roleTier: RoleTier; changedByDisplayName?: string; targetUserDisplayName?: string }
     ) => request<void>(`/permissions/${userId}/role-tier`, { method: "POST", body: JSON.stringify(data) }),
+  },
+  // Real-time "online" status (see components/PresenceHeartbeat.tsx) — a
+  // Postgres last-seen heartbeat, not Redis/WebSocket. Every logged-in role
+  // sends this, not just admin, so the admin directory can see everyone
+  // else's status (see permissions.listUsers()'s `online` field).
+  presence: {
+    heartbeat: () => request<{ ok: true }>("/presence/heartbeat", { method: "POST" }),
   },
   audit: {
     listForUser: (userId: string) =>
