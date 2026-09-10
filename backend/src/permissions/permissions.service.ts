@@ -5,6 +5,7 @@ import { UserPermissionOverride } from "./user-permission-override.entity";
 import { RoleTier, RoleTierDefinition } from "../org-structure/role-tier.entity";
 import { KeycloakAdminClient, displayName } from "../common/keycloak/keycloak-admin.client";
 import { AuditService } from "../audit/audit.service";
+import { PresenceService } from "../presence/presence.service";
 
 const TIERS: RoleTier[] = ["employee", "manager", "executive", "admin"];
 
@@ -22,22 +23,36 @@ export class PermissionsService {
     @InjectRepository(UserPermissionOverride) private repo: Repository<UserPermissionOverride>,
     @InjectRepository(RoleTierDefinition) private roleTierRepo: Repository<RoleTierDefinition>,
     private keycloakAdmin: KeycloakAdminClient,
-    private audit: AuditService
+    private audit: AuditService,
+    private presence: PresenceService
   ) {}
 
   // Admin picker — every real Keycloak user tagged with their real realm
   // role, so the picker reflects who can actually be granted/revoked
-  // something (not a locally-invented user list).
-  async listUsersWithRoles(): Promise<{ userId: string; userDisplayName: string; roleTier: RoleTier; enabled: boolean }[]> {
-    const perTier = await Promise.all(TIERS.map((tier) => this.keycloakAdmin.listUsersWithRole(tier)));
-    const result: { userId: string; userDisplayName: string; roleTier: RoleTier; enabled: boolean }[] = [];
+  // something (not a locally-invented user list). `online` comes from the
+  // Postgres heartbeat table (see presence module), not Keycloak, since
+  // Keycloak has no concept of "currently has the app open".
+  async listUsersWithRoles(): Promise<
+    { userId: string; userDisplayName: string; roleTier: RoleTier; enabled: boolean; online: boolean }[]
+  > {
+    const [perTier, onlineUserIds] = await Promise.all([
+      Promise.all(TIERS.map((tier) => this.keycloakAdmin.listUsersWithRole(tier))),
+      this.presence.listOnlineUserIds(),
+    ]);
+    const result: { userId: string; userDisplayName: string; roleTier: RoleTier; enabled: boolean; online: boolean }[] = [];
     perTier.forEach((users, i) => {
       for (const u of users) {
         // Keycloak keeps role-mappings intact for a disabled user (this is
         // deliberate here, not a fallback) — a deactivated employee must
         // still show up in this list so an admin can find and reactivate
         // them; `enabled` just flags which ones can currently log in.
-        result.push({ userId: u.id, userDisplayName: displayName(u), roleTier: TIERS[i], enabled: u.enabled ?? true });
+        result.push({
+          userId: u.id,
+          userDisplayName: displayName(u),
+          roleTier: TIERS[i],
+          enabled: u.enabled ?? true,
+          online: onlineUserIds.has(u.id),
+        });
       }
     });
     return result;
