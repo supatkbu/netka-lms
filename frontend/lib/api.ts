@@ -215,6 +215,7 @@ export interface PracticalAttempt {
   assessmentId: string;
   courseId: string;
   userId: string;
+  userDisplayName?: string;
   submissionText?: string;
   submissionLink?: string;
   status: PracticalAttemptStatus;
@@ -600,6 +601,24 @@ export interface Certificate {
   issuedAt: string;
   expiresAt: string;
   status: CertificateStatus;
+}
+
+// Mirrors backend/src/certificates/certificate-approval.entity.ts — a
+// learner who passed/completed but doesn't have a real Certificate row yet
+// because an admin hasn't approved issuance (see CertificatesService.approve).
+export type CertificateApprovalStatus = "pending" | "approved" | "revoked";
+
+export interface CertificateApproval {
+  approvalId: string;
+  userId: string;
+  userDisplayName: string;
+  courseId: string;
+  courseTitle: string;
+  eligibleAt: string;
+  status: CertificateApprovalStatus;
+  approvedBy?: string;
+  approvedAt?: string;
+  certificateId?: string;
 }
 
 export type AssignmentType = "mandatory" | "recommended";
@@ -2507,6 +2526,16 @@ export const api = {
         expired: boolean;
       }>;
     },
+    // Confirmed engineering decision (2026-08-26): a learner passing no
+    // longer issues a real certificate instantly — it queues a pending-
+    // approval row instead (see backend's CertificatesService), shown here
+    // on the admin's employee-profile page ("อนุมัติใบประกาศนียบัตร"
+    // section) with an approve action. Both routes are @Roles("admin") on
+    // the backend — same enforcement boundary as forPreview above.
+    pendingApprovalsForUser: (userId: string) =>
+      request<CertificateApproval[]>(`/certificates/pending-approvals/${encodeURIComponent(userId)}`),
+    approve: (approvalId: string) =>
+      request<Certificate>(`/certificates/approvals/${encodeURIComponent(approvalId)}/approve`, { method: "POST" }),
   },
   // ขั้น "ปฏิบัติจริง" — hands-on assessment gate between quiz pass and
   // certificate issuance (mirrors backend/src/practical/practical.module.ts).
