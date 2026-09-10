@@ -685,11 +685,11 @@ export function QuizBuilderStep({
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-semibold text-ink">คำถามข้อที่ {qi + 1}</label>
                     <div className="flex items-center gap-2">
-                      <button onClick={() => duplicateQuestion(qi)} title="Duplicate">
+                      <button onClick={() => duplicateQuestion(qi)} title="Duplicate" aria-label={`ทำสำเนาคำถามข้อที่ ${qi + 1}`}>
                         <Copy size={13} className="text-muted" />
                       </button>
                       {questions.length > 1 && (
-                        <button onClick={() => setQuestions((qs) => qs.filter((_, i) => i !== qi))} title="Delete">
+                        <button onClick={() => setQuestions((qs) => qs.filter((_, i) => i !== qi))} title="Delete" aria-label={`ลบคำถามข้อที่ ${qi + 1}`}>
                           <Trash2 size={13} className="text-red" />
                         </button>
                       )}

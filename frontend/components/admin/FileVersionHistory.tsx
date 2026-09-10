@@ -78,7 +78,7 @@ export function FileVersionHistory({
       <div className="rounded-xl bg-white p-5 w-[640px] max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-3">
           <div className="text-[13px] font-bold text-ink">File History — {contentFile.fileName}</div>
-          <button onClick={onClose} className="text-muted"><X size={16} /></button>
+          <button onClick={onClose} aria-label="ปิดประวัติเวอร์ชัน" className="text-muted"><X size={16} /></button>
         </div>
 
         {loading && <div className="text-[12px] text-muted">กำลังโหลด...</div>}

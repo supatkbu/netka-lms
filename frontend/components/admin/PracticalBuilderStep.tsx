@@ -307,7 +307,7 @@ export function PracticalBuilderStep({
                           className="rounded-lg border border-gray-200 px-3 py-1.5 text-[12.5px]"
                           style={{ width: 90 }}
                         />
-                        <button onClick={() => setForm((f) => ({ ...f, rubric: f.rubric.filter((_, idx) => idx !== i) }))}>
+                        <button onClick={() => setForm((f) => ({ ...f, rubric: f.rubric.filter((_, idx) => idx !== i) }))} aria-label="ลบเกณฑ์การให้คะแนนนี้">
                           <Trash2 size={14} className="text-red" />
                         </button>
                       </div>

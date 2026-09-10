@@ -54,7 +54,7 @@ export function UploadVersionModal({
       <div className="rounded-xl bg-white p-5 w-[460px]" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-3">
           <div className="text-[13px] font-bold text-ink">อัปโหลดเวอร์ชันใหม่ — {contentFile.fileName}</div>
-          <button onClick={onClose} className="text-muted"><X size={16} /></button>
+          <button onClick={onClose} aria-label="ปิดหน้าต่างอัปโหลดเวอร์ชันใหม่" className="text-muted"><X size={16} /></button>
         </div>
 
         <label className="text-[10.5px] text-muted block mb-1">ไฟล์เวอร์ชันใหม่ *</label>

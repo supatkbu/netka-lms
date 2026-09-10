@@ -133,7 +133,7 @@ export default function AdminSkillTargetsPage() {
                   <span className="text-[12px] text-ink">{t.skillName}</span>
                   <div className="flex items-center gap-2">
                     <span className="text-[12px] font-semibold text-teal">{t.targetLevel}%</span>
-                    <button onClick={() => handleRemove(t.targetId)}>
+                    <button onClick={() => handleRemove(t.targetId)} aria-label={`ลบ Target Level ทักษะ ${t.skillName}`}>
                       <Trash2 size={13} className="text-red" />
                     </button>
                   </div>

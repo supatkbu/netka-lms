@@ -478,16 +478,17 @@ export function UploadContentStep({
                   </option>
                 ))}
               </select>
-              <button onClick={() => moveModule("up")} disabled={!chapterId} title="เลื่อนขึ้น" className="rounded-lg border border-gray-200 px-1 text-teal disabled:opacity-30">
+              <button onClick={() => moveModule("up")} disabled={!chapterId} title="เลื่อนขึ้น" aria-label="เลื่อน Module ขึ้น" className="rounded-lg border border-gray-200 px-1 text-teal disabled:opacity-30">
                 <ChevronUp size={13} />
               </button>
-              <button onClick={() => moveModule("down")} disabled={!chapterId} title="เลื่อนลง" className="rounded-lg border border-gray-200 px-1 text-teal disabled:opacity-30">
+              <button onClick={() => moveModule("down")} disabled={!chapterId} title="เลื่อนลง" aria-label="เลื่อน Module ลง" className="rounded-lg border border-gray-200 px-1 text-teal disabled:opacity-30">
                 <ChevronDown size={13} />
               </button>
               <button
                 onClick={openAddModule}
                 disabled={!courseId}
                 title="เพิ่ม Module ใหม่"
+                aria-label="เพิ่ม Module ใหม่"
                 className="rounded-lg border border-gray-200 px-2 text-[13px] font-bold text-teal disabled:opacity-50"
               >
                 +
@@ -513,16 +514,17 @@ export function UploadContentStep({
                   </option>
                 ))}
               </select>
-              <button onClick={() => moveLesson("up")} disabled={!lessonId} title="เลื่อนขึ้น" className="rounded-lg border border-gray-200 px-1 text-teal disabled:opacity-30">
+              <button onClick={() => moveLesson("up")} disabled={!lessonId} title="เลื่อนขึ้น" aria-label="เลื่อน Lesson ขึ้น" className="rounded-lg border border-gray-200 px-1 text-teal disabled:opacity-30">
                 <ChevronUp size={13} />
               </button>
-              <button onClick={() => moveLesson("down")} disabled={!lessonId} title="เลื่อนลง" className="rounded-lg border border-gray-200 px-1 text-teal disabled:opacity-30">
+              <button onClick={() => moveLesson("down")} disabled={!lessonId} title="เลื่อนลง" aria-label="เลื่อน Lesson ลง" className="rounded-lg border border-gray-200 px-1 text-teal disabled:opacity-30">
                 <ChevronDown size={13} />
               </button>
               <button
                 onClick={openAddLesson}
                 disabled={!chapterId}
                 title="เพิ่ม Lesson ใหม่"
+                aria-label="เพิ่ม Lesson ใหม่"
                 className="rounded-lg border border-gray-200 px-2 text-[13px] font-bold text-teal disabled:opacity-50"
               >
                 +
@@ -1022,7 +1024,7 @@ export function UploadContentStep({
           <div className="rounded-xl bg-white p-5 w-[420px]" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-3">
               <div className="text-[13px] font-bold text-ink">สร้าง Module ใหม่</div>
-              <button onClick={() => setShowModuleModal(false)} className="text-muted"><X size={16} /></button>
+              <button onClick={() => setShowModuleModal(false)} aria-label="ปิดหน้าต่างสร้าง Module ใหม่" className="text-muted"><X size={16} /></button>
             </div>
             <label className="text-[10.5px] text-muted block mb-1">ชื่อ Module *</label>
             <input
@@ -1059,7 +1061,7 @@ export function UploadContentStep({
           <div className="rounded-xl bg-white p-5 w-[460px]" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-3">
               <div className="text-[13px] font-bold text-ink">สร้าง Lesson ใหม่</div>
-              <button onClick={() => setShowLessonModal(false)} className="text-muted"><X size={16} /></button>
+              <button onClick={() => setShowLessonModal(false)} aria-label="ปิดหน้าต่างสร้าง Lesson ใหม่" className="text-muted"><X size={16} /></button>
             </div>
             <label className="text-[10.5px] text-muted block mb-1">ชื่อ Lesson *</label>
             <input
