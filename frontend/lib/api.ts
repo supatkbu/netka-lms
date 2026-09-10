@@ -1912,6 +1912,24 @@ export interface CreateQuestionBankItemInput {
   tags?: string[];
 }
 
+// Mirrors backend/src/pdpa/data-subject-request.entity.ts — a PDPA
+// access/erasure/rectification request a person filed for their own data.
+export type PdpaRequestType = "access" | "erasure" | "rectification";
+export type PdpaRequestStatus = "pending" | "in_progress" | "completed" | "rejected";
+
+export interface PdpaDataSubjectRequest {
+  requestId: string;
+  userId: string;
+  requestType: PdpaRequestType;
+  status: PdpaRequestStatus;
+  details?: string;
+  erasureChecklist?: { table: string; done: boolean }[];
+  requestedAt: string;
+  handledBy?: string;
+  handledAt?: string;
+  resolutionNote?: string;
+}
+
 // ---- Endpoints (mirrors LMS_Project_Readiness_Package.docx section 1) ----
 
 export const api = {
@@ -1936,6 +1954,23 @@ export const api = {
           source: `privacy-notice:${noticeVersion}`,
         }),
       }),
+    // ยื่นคำขอใช้สิทธิ PDPA ของตัวเอง — ทุก role ยื่นได้ (backend ไม่มี @Roles
+    // guard บน route นี้ เพราะเป็นสิทธิ์ของทุกคนที่มีข้อมูลอยู่ในระบบ).
+    createRequest: (requestType: PdpaRequestType, details?: string) =>
+      request<PdpaDataSubjectRequest>("/pdpa/requests", { method: "POST", body: JSON.stringify({ requestType, details }) }),
+    listMine: () => request<PdpaDataSubjectRequest[]>("/pdpa/requests/mine"),
+    // Admin-only ด้านล่าง (ดู @Roles("admin") บน backend controller)
+    listRequests: (status?: PdpaRequestStatus) =>
+      request<PdpaDataSubjectRequest[]>(`/pdpa/requests${status ? `?status=${status}` : ""}`),
+    getRequest: (requestId: string) => request<PdpaDataSubjectRequest>(`/pdpa/requests/${requestId}`),
+    updateRequest: (
+      requestId: string,
+      data: { status?: PdpaRequestStatus; resolutionNote?: string; checklistTable?: string }
+    ) => request<PdpaDataSubjectRequest>(`/pdpa/requests/${requestId}`, { method: "PATCH", body: JSON.stringify(data) }),
+    // Access-request export — เฉพาะคำขอ type "access" ที่สถานะ "in_progress"
+    // เท่านั้น (backend enforce ซ้ำ) คืนเป็น JSON ก้อนเดียว ไม่ใช่ไฟล์ที่ backend
+    // สร้างไว้ล่วงหน้า จึงห่อเป็นไฟล์ดาวน์โหลดฝั่ง client เอง
+    exportRequestData: (requestId: string) => request<Record<string, unknown>>(`/pdpa/requests/${requestId}/export`),
   },
   courses: {
     list: (userId?: string) => request<Course[]>(`/courses${userId ? `?userId=${encodeURIComponent(userId)}` : ""}`),

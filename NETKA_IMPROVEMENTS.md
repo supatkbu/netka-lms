@@ -10,12 +10,14 @@
 ## 🎯 หมวด 1: Data Presentation
 
 ### 1.1 ตารางใน Dashboard/Executive ไม่มี Pagination (แต่ Catalog มีแล้ว)
+**สถานะ: แก้แล้ว** — ทั้ง "รายวิชาที่ลงทะเบียนเรียนทั้งหมด" และ "รายวิชาที่ได้รับมอบหมาย" ใน `dashboard/page.tsx` มี `DASHBOARD_TABLE_PAGE_SIZE` + `TablePager` แล้ว (ยืนยันจากโค้ดสด 10 ก.ย. 2569)
 **ความรุนแรง:** 🟡 กลาง
 **ยืนยันจากโค้ด (อัปเดต 4 ส.ค. 2569 — เดิม dashboard/page.tsx โดนแก้/รวมกับหน้า /path เดิม ทำให้เลขบรรทัดเก่าเพี้ยน แต่ปัญหายังจริงอยู่ที่ตำแหน่งใหม่):** `grep PAGE_SIZE` เจอเฉพาะใน [`app/(app)/catalog/page.tsx:52`](app/(app)/catalog/page.tsx#L52) (มี page state, slice, ปุ่มก่อนหน้า/ถัดไป ครบแล้ว) — แต่ "รายวิชาที่ลงทะเบียนเรียนทั้งหมด" ([`app/(app)/dashboard/page.tsx:616-659`](app/(app)/dashboard/page.tsx#L616-L659)) และ "รายวิชาที่ได้รับมอบหมาย" (`:661-732`) ยัง render ทั้ง array ด้วย `.map()` ตรงๆ ไม่มี slice/pagination เลย
 **ผลกระทบ:** ถ้าจำนวนแถวโตขึ้น (เช่น รายวิชาในเส้นทางการเรียนรู้เยอะขึ้น) หน้าจะยาวและช้าลงเรื่อยๆ
 **วิธีแก้:** ใช้ pattern เดียวกับ Catalog (page state + `slice((page-1)*SIZE, page*SIZE)`) — ไม่ต้องสร้าง component ใหม่ ก็อป pattern ที่มีอยู่แล้วในไฟล์เดียวกันของโปรเจกต์ไปใช้กับตารางอื่น
 
 ### 1.2 Executive Dashboard — 4 Filter ไม่มีปุ่ม "ล้างตัวกรอง"
+**สถานะ: แก้แล้ว** — `executive/page.tsx` มีปุ่ม "ล้างตัวกรองทั้งหมด" (`clearFilters`) แล้ว (ยืนยันจากโค้ดสด 10 ก.ย. 2569)
 **ความรุนแรง:** 🟡 กลาง
 **ยืนยันจากโค้ด:** [`app/(app)/executive/page.tsx:209-231`](app/(app)/executive/page.tsx#L209-L231) มี select 4 ตัว (`dateRange`, `department`, `product`, `category`) — grep หาคำว่า clear/reset/ล้าง ในไฟล์นี้ **ไม่พบเลย**
 **วิธีแก้:** เพิ่มปุ่ม "ล้างตัวกรองทั้งหมด" ข้าง select ทั้ง 4 ตัว ให้ตั้งค่ากลับเป็นค่าเริ่มต้นทีเดียว (ไม่จำเป็นต้องทำ chips ตามเอกสารเดิม — แค่ 1 ปุ่มก็พอสำหรับ 4 filter)
@@ -30,16 +32,19 @@
 ## 🎯 หมวด 2: UX/UI
 
 ### 2.1 Dashboard Tab ไม่มีคำอธิบาย/ไอคอนต่างกันชัดเจน
+**สถานะ: แก้แล้ว** — ทั้ง 2 tab มี icon จาก `lucide-react` แล้ว (`LayoutGrid`/`Route`) (ยืนยันจากโค้ดสด 10 ก.ย. 2569)
 **ความรุนแรง:** 🟢 ต่ำ
 **ยืนยันจากโค้ด:** [`app/(app)/dashboard/page.tsx:391-403`](app/(app)/dashboard/page.tsx#L391-L403) — ปุ่ม 2 แท็บ "ภาพรวมของฉัน" / "เส้นทาง & ทักษะ" เป็นข้อความล้วน ไม่มี icon หรือ description ใต้ label (ต่างจาก Nav sidebar ใน `AppShell.tsx` ที่มี icon ทุกอันแล้ว)
 **วิธีแก้:** เพิ่ม icon จาก `lucide-react` (ที่ใช้อยู่แล้วทั้งโปรเจกต์) หน้าแต่ละ label เช่น `<LayoutGrid size={14}/> ภาพรวมของฉัน`
 
 ### 2.2 Admin Sidebar — 9 เมนูไม่มีการจัดกลุ่ม
+**สถานะ: แก้แล้ว** — `NAV_BY_ROLE.admin` เป็น array ของกลุ่มพร้อม section header แล้ว (6 กลุ่ม)
 **ความรุนแรง:** 🟡 กลาง
 **ยืนยันจากโค้ด:** [`components/AppShell.tsx:55-65`](components/AppShell.tsx#L55-L65) `NAV_BY_ROLE.admin` เป็น array แบน 9 รายการต่อกัน (สร้างรายวิชาใหม่, รายวิชาทั้งหมด, รีเซ็ต, ผู้ใช้, สิทธิ์, กระดาน 3 รายการ, ...) ไม่มี grouping/section header
 **วิธีแก้:** เปลี่ยน `NAV_BY_ROLE.admin` จาก flat array เป็น array ของกลุ่ม (`{group: "จัดการรายวิชา", items: [...]}, {group: "ผู้ใช้และสิทธิ์", items:[...]}, {group: "กระดานสนทนา", items:[...]}`) แล้วให้ sidebar render เป็น section พร้อม header เล็กๆ คั่นแต่ละกลุ่ม — จุดแก้อยู่ที่ไฟล์เดียว (`AppShell.tsx`) ไม่ต้องแตะไฟล์อื่น
 
 ### 2.3 Certificate Empty State ไม่มีปุ่ม CTA
+**สถานะ: แก้แล้ว** — มีลิงก์ "เลือกรายวิชาที่จะเรียน →" ไปหน้า `/catalog` แล้ว (ยืนยันจากโค้ดสด 10 ก.ย. 2569)
 **ความรุนแรง:** 🟢 ต่ำ
 **ยืนยันจากโค้ด:** [`app/(app)/certificates/page.tsx:67-70`](app/(app)/certificates/page.tsx#L67-L70) มีข้อความอธิบายแล้ว ("ยังไม่มีใบประกาศนียบัตร — ผ่านแบบทดสอบ...") แต่ไม่มีปุ่ม/ลิงก์ไปหน้า `/catalog`
 **วิธีแก้:** เพิ่ม `<Link href="/catalog">เลือกรายวิชาที่จะเรียน →</Link>` ต่อท้ายข้อความเดิม
@@ -49,11 +54,13 @@
 ## 🎯 หมวด 3: Error Handling & Loading State
 
 ### 3.1 ไม่มี Loading Skeleton — ทุกหน้าใช้ข้อความล้วน
+**สถานะ: แก้แล้ว** — สร้าง `components/ui/Skeleton.tsx` (`SkeletonCards`/`SkeletonRows`) ใช้ร่วมกันแล้วที่ admin/executive/manager
 **ความรุนแรง:** 🟢 ต่ำ
 **ยืนยันจากโค้ด:** grep หา `Skeleton` ทั่ว `app/` และ `components/` **ไม่พบเลยสักไฟล์** — ทุกหน้าที่ตรวจ (catalog, admin, executive) ใช้ `<div>กำลังโหลด...</div>` ธรรมดา
 **วิธีแก้:** ไม่จำเป็นเร่งด่วน (ข้อความ loading ที่มีอยู่ชัดเจนพอใช้งานได้จริง) — ถ้าจะทำ ควรทำเป็น 1 shared component (`components/ui/Skeleton.tsx`) ใช้ร่วมกันทุกหน้า แทนที่จะเขียนซ้ำ
 
 ### 3.2 Error Handling เป็น pattern ซ้ำต่อหน้า ไม่มีจุดกลาง (ไม่ใช่ "ไม่มี error handling" ตามที่เอกสารเดิมอ้าง)
+**สถานะ: แก้ครึ่งหนึ่งแล้ว** — สร้าง `hooks/useAsyncData.ts` ใช้ร่วมกันแล้วที่ admin/executive/manager (loading/error/data 3 state ในจุดเดียว) ส่วน error logging service (Sentry) ยังไม่มี — ต้องตัดสินใจระดับ infra กับทีมก่อน
 **ความรุนแรง:** 🟡 กลาง
 **ยืนยันจากโค้ด:** ทุกหน้าที่ตรวจ (`admin/page.tsx:73`, `executive/page.tsx`, `manager/page.tsx` ฯลฯ) มี `loadError` state + render ข้อความแดงอยู่แล้วจริง (`โหลดข้อมูลไม่สำเร็จ: {loadError}`) — **ใช้งานได้จริง ไม่ใช่ error หายเงียบ** แต่ทุกหน้าเขียน pattern นี้ซ้ำเอง ไม่มี hook/component กลาง และ**ไม่มี error logging service (Sentry หรืออื่นๆ)** เลยทั้งโปรเจกต์
 **วิธีแก้:** สร้าง `useAsyncData` hook กลาง (loading/error/data 3 state) ให้ทุกหน้าเรียกใช้แทนเขียน `useState` 3 ตัว + `useEffect` ซ้ำเอง — ลด boilerplate ได้จริงเพราะ pattern เหมือนกันทุกหน้าที่ตรวจ ส่วนเรื่อง error logging service เป็นการตัดสินใจระดับ infra ต้องคุยกับทีมก่อนว่าจะใช้ของจริงหรือไม่
@@ -63,6 +70,7 @@
 ## 🎯 หมวด 4: Accessibility
 
 ### 4.1 aria-label ใช้ไม่ทั่วถึง (ไม่ใช่ "ไม่มีเลย")
+**สถานะ: แก้เพิ่มแล้วบางส่วน (10 ก.ย. 2569)** — เพิ่ม aria-label ให้ icon-only button ในหน้า course builder (Upload/Quiz/Practical/FileVersionHistory/UploadVersionModal) และ skill-targets แล้ว ยังไม่ได้ไล่ตรวจทั่วทั้ง 74 ไฟล์ — แนะนำเพิ่ม ESLint rule `jsx-a11y/aria-label` บังคับตรวจตอน build ตามที่เอกสารเดิมเสนอ เพื่อจับส่วนที่เหลือแทนไล่มือ
 **ความรุนแรง:** 🟡 กลาง
 **ยืนยันจากโค้ด:** `grep -rl aria-label app components` เจอใน **12 จาก 74 ไฟล์ .tsx** — `AppShell.tsx` ทำไว้ดีแล้ว (ปุ่มเปิด/ปิดเมนู, ออกจากระบบ มี aria-label ครบ) แต่ icon-only button ในหน้าอื่นจำนวนมากไม่มี
 **วิธีแก้:** ไล่ตรวจทุก `<button>` ที่มีแค่ icon ไม่มีข้อความ (ใช้ ESLint rule `jsx-a11y/aria-label` บังคับตรวจตอน build จะช่วยจับได้อัตโนมัติแทนไล่มือ)
@@ -72,6 +80,7 @@
 ## 🎯 หมวด 5: พบระหว่าง Proactive Sweep (4 ส.ค. 2569)
 
 ### 5.1 Backend มี route ให้ org-units/library management แต่ frontend ยังไม่มีหน้าเรียกใช้เลย
+**สถานะ (10 ก.ย. 2569): ตรวจ scope แล้ว ใหญ่กว่าที่ประเมินไว้เดิมมาก ยังไม่ทำ รอ confirm ขอบเขตกับผู้ใช้ก่อน** — เช็คจริงพบ endpoint 21 ตัว (org-units: list/map get-patch/requirements get-post/case-studies get-post — `backend/src/org-structure/org-unit.module.ts`; library: products/documents CRUD+bulk/course-links/requirements CRUD/who-must-learn — `backend/src/library/library.controller.ts`) เท่ากับต้องสร้างหน้า admin CMS แยกอย่างน้อย 3-4 หน้า (org-unit map editor, requirements/case-studies editor, library document manager พร้อม upload, course-link/requirement manager) คนละขนาดกับ 4 ข้อ UX เล็กๆ ด้านบนที่แก้เสร็จในรอบเดียว — ไม่ควรสร้างมั่วโดยไม่รู้ field/กติกาทางธุรกิจจริงของแต่ละตาราง
 **ความรุนแรง:** 🟢 ต่ำ (ไม่ใช่บั๊ก — ของเดิมทำงานปกติ แค่ backend ทำไว้ล่วงหน้าเกินหน้า UI)
 **ยืนยันจากโค้ด:** `backend/src` มี route จริงและ map แล้ว: `/org-units`, `/org-units/map`, `/org-units/requirements`, `/org-units/case-studies`, `/library/documents`, `/library/course-links`, `/library/requirements` — แต่ `grep -rn "org-units\|library\." frontend/app frontend/components` เจอแค่ `api.library.listProducts()` ใน `components/QuestionBankView.tsx` เท่านั้น ที่เหลือไม่มี UI เรียกใช้เลยสักจุด (ทุก endpoint อื่นใน `lib/api.ts` มีหน้าเรียกใช้ครบ — ตรวจแล้วว่า cross-reference ทั้งไฟล์ตรงกัน 100%)
 **หมายเหตุ:** ไม่ fix เอง เพราะเป็นฟีเจอร์ใหม่ทั้งหน้า (admin UI สำหรับจัดการ org-unit mapping/library requirements) ไม่ใช่บั๊กของที่มีอยู่ — ต้องยืนยัน scope กับผู้ใช้ก่อนตาม §5 ของ agent instructions
@@ -93,6 +102,7 @@
 ## 🔒 หมวด 7: พบระหว่างสร้าง PDPA DSR Audit Trail (17 ส.ค. 2569)
 
 ### 7.1 PDPA (`/pdpa/*`) ยังไม่มีหน้า frontend เลย — เป็น backend-only API
+**สถานะ: แก้แล้ว (10 ก.ย. 2569)** — สร้าง 2 หน้าตามที่แนะนำไว้: (1) `/settings/privacy` หน้าพนักงาน "สิทธิ PDPA ของฉัน" (ยื่นคำขอ access/erasure/rectification + ดูสถานะ/checklist ของตัวเอง ผ่าน `POST /pdpa/requests` + `GET /pdpa/requests/mine`) ลิงก์เข้าจาก `/settings/account`, (2) `/admin/pdpa-requests` หน้าแอดมิน "คิวคำขอ PDPA" (list + filter สถานะ + จัดการ checklist/resolution note/status + ดาวน์โหลด export ผ่าน `GET/PATCH /pdpa/requests`, `GET /pdpa/requests/:id/export`) เพิ่มเมนูใน AppShell แล้ว
 **ความรุนแรง:** 🟡 กลาง (ไม่ใช่บั๊ก แต่เป็น gap ที่ทำให้ฟีเจอร์ใช้งานจริงไม่ได้)
 **ยืนยันจากโค้ด:** `backend/src/pdpa/pdpa.module.ts` เคยถูกย้ายไปไว้ที่ `backend/_removed/pdpa/` (นอก build path) ตั้งแต่ 10 ส.ค. 2569 — คืนกลับมาใช้งานจริงแล้วรอบนี้ (ดู `app.module.ts`) พร้อม audit trail เต็มรูปแบบ (`dsr_audit_logs`, `pii_access_logs`) แต่ `grep -rn "pdpa" frontend/` **ไม่พบไฟล์ไหนอ้างถึงเลยแม้แต่ไฟล์เดียว** — พนักงานไม่มีหน้าไหนให้ยื่นคำขอใช้สิทธิ PDPA (access/erasure/rectification) และแอดมินไม่มีหน้าคิวจัดการคำขอ ทั้งที่ backend รองรับครบแล้ว (`POST/GET /pdpa/consent`, `POST/GET /pdpa/requests`, `GET /pdpa/requests/:id`, `GET /pdpa/requests/:id/export`, `PATCH /pdpa/requests/:id`)
 **วิธีแก้ที่แนะนำ:** สร้าง 2 หน้าใหม่ — (1) หน้าพนักงาน "สิทธิ PDPA ของฉัน" (ยื่นคำขอ + ดูสถานะคำขอตัวเอง ผ่าน `requests/mine`), (2) หน้าแอดมิน "คิวคำขอ PDPA" (list + ดูรายละเอียด + export + จัดการสถานะ/checklist ผ่าน `requests`, `requests/:id`, `requests/:id/export`, `PATCH requests/:id`) — ต้อง confirm scope กับผู้ใช้ก่อนตาม §5 ของ agent instructions เพราะเป็นฟีเจอร์ใหม่ทั้งหน้า ไม่ใช่บั๊กของที่มีอยู่

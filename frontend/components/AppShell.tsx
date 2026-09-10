@@ -105,6 +105,7 @@ const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
         { href: "/admin/users/bulk-import", label: "นำเข้าพนักงานเป็นชุด", icon: UserPlus },
         { href: "/admin/permissions", label: "จัดการสิทธิ์รายบุคคล", icon: ShieldCheck },
         { href: "/admin/impersonation-log", label: "ประวัติการดูข้อมูลแทนผู้ใช้", icon: Eye },
+        { href: "/admin/pdpa-requests", label: "คิวคำขอ PDPA", icon: ShieldCheck },
       ],
     },
     {

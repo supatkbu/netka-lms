@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
-import { ExternalLink, Eye, User } from "lucide-react";
+import Link from "next/link";
+import { ExternalLink, Eye, ShieldCheck, User } from "lucide-react";
 import { api, NotificationPreferences } from "@/lib/api";
 import { EmployeeInfoCard } from "@/components/settings/EmployeeInfoCard";
 import { AccountSecurityCard } from "@/components/settings/AccountSecurityCard";
@@ -109,6 +110,19 @@ export default function AccountSettingsPage() {
         ) : (
           <div className="text-[12px] text-red">ไม่พบการตั้งค่า Keycloak — ติดต่อผู้ดูแลระบบ</div>
         )}
+      </div>
+
+      <div className="rounded-xl border border-gray-200 p-5 mb-6">
+        <div className="text-[13px] font-semibold text-ink mb-1">สิทธิ PDPA ของฉัน</div>
+        <p className="text-[12.5px] text-muted mb-4 leading-relaxed">
+          ยื่นคำขอเข้าถึง/ลบ/แก้ไขข้อมูลส่วนบุคคลของคุณในระบบนี้ และดูสถานะคำขอที่ยื่นไว้ก่อนหน้า
+        </p>
+        <Link
+          href="/settings/privacy"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-4 py-2 text-[12.5px] font-semibold text-ink hover:bg-gray-50"
+        >
+          <ShieldCheck size={14} aria-hidden="true" /> จัดการสิทธิ PDPA
+        </Link>
       </div>
 
       <EmployeeInfoCard department={department} position={position} supervisor={supervisor} />
