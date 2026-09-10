@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle, Ban, BookOpen, Flag, ListChecks, Plus, RefreshCw, ShieldAlert, ShieldCheck, Sliders, Users,
 } from "lucide-react";
 import { api, Course, CourseStatus } from "@/lib/api";
+import { useAsyncData } from "@/hooks/useAsyncData";
+import { SkeletonCards, SkeletonRows } from "@/components/ui/Skeleton";
 
 const STATUS_LABEL: Record<CourseStatus, string> = {
   draft: "ร่าง",
@@ -41,35 +42,42 @@ function QuickLink({ href, icon: Icon, label, desc }: { href: string; icon: any;
   );
 }
 
-export default function AdminOverviewPage() {
-  const [courses, setCourses] = useState<Course[]>([]);
-  const [userCounts, setUserCounts] = useState<Record<string, number>>({});
-  const [openReports, setOpenReports] = useState(0);
-  const [activeSuspensions, setActiveSuspensions] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+interface AdminOverviewData {
+  courses: Course[];
+  userCounts: Record<string, number>;
+  openReports: number;
+  activeSuspensions: number;
+}
 
-  useEffect(() => {
-    Promise.all([
+export default function AdminOverviewPage() {
+  const { data, loading, loadError } = useAsyncData<AdminOverviewData>(async () => {
+    const [c, users, reports, suspensions] = await Promise.all([
       api.admin.listAllCourses(),
       api.permissions.listUsers(),
       api.discussion.moderation.listReports("open"),
       api.discussion.moderation.suspensions(),
-    ])
-      .then(([c, users, reports, suspensions]) => {
-        setCourses(c);
-        const counts: Record<string, number> = {};
-        for (const u of users) counts[u.roleTier] = (counts[u.roleTier] ?? 0) + 1;
-        setUserCounts(counts);
-        setOpenReports(reports.length);
-        const now = new Date();
-        setActiveSuspensions(suspensions.filter((s) => !s.suspendedUntil || new Date(s.suspendedUntil) > now).length);
-      })
-      .catch((err) => setLoadError(err.message))
-      .finally(() => setLoading(false));
+    ]);
+    const counts: Record<string, number> = {};
+    for (const u of users) counts[u.roleTier] = (counts[u.roleTier] ?? 0) + 1;
+    const now = new Date();
+    return {
+      courses: c,
+      userCounts: counts,
+      openReports: reports.length,
+      activeSuspensions: suspensions.filter((s) => !s.suspendedUntil || new Date(s.suspendedUntil) > now).length,
+    };
   }, []);
+  const courses = data?.courses ?? [];
+  const userCounts = data?.userCounts ?? {};
+  const openReports = data?.openReports ?? 0;
+  const activeSuspensions = data?.activeSuspensions ?? 0;
 
-  if (loading) return <div className="p-8 text-sm text-muted">กำลังโหลด...</div>;
+  if (loading) return (
+    <div className="p-8 max-w-6xl mx-auto">
+      <SkeletonCards count={4} className="mb-6" />
+      <SkeletonRows count={5} />
+    </div>
+  );
   if (loadError) return <div className="p-8 text-sm text-red">โหลดข้อมูลไม่สำเร็จ: {loadError}</div>;
 
   const byStatus = (Object.keys(STATUS_LABEL) as CourseStatus[]).map((s) => ({

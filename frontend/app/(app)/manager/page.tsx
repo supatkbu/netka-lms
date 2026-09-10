@@ -15,6 +15,9 @@ import { KebabMenu, KebabMenuItem } from "@/components/ui/KebabMenu";
 import { Combobox } from "@/components/ui/Combobox";
 import { useEffectiveManagerId } from "@/lib/useEffectiveManagerId";
 import { statusMeta } from "@/lib/progressStatus";
+import { safeDisplayName } from "@/lib/displayName";
+import { useAsyncData } from "@/hooks/useAsyncData";
+import { SkeletonCards, SkeletonRows } from "@/components/ui/Skeleton";
 
 const DATE_RANGES = [
   { value: "last-month", label: "เดือนล่าสุด" },
@@ -74,10 +77,7 @@ export default function ManagerPage() {
   const [progressSearch, setProgressSearch] = useState("");
   const [overdueOnly, setOverdueOnly] = useState(false);
 
-  const [summary, setSummary] = useState<TeamDashboardSummary | null>(null);
-  const [loading, setLoading] = useState(true);
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
-  const [managerProfile, setManagerProfile] = useState<ProfileSummary | null>(null);
   const [rosterSelectedId, setRosterSelectedId] = useState("");
 
   const [extendingId, setExtendingId] = useState<string | null>(null);
@@ -109,37 +109,51 @@ export default function ManagerPage() {
   const [coachSaving, setCoachSaving] = useState(false);
   const [coachResult, setCoachResult] = useState<string | null>(null);
 
-  const [highGapCount, setHighGapCount] = useState(0);
-  const [unverifiedGapCount, setUnverifiedGapCount] = useState(0);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  const load = () => {
-    if (!managerId) return;
-    setLoading(true);
-    setLoadError(null);
-    Promise.all([
+  // Same real 3-request aggregation as before, now via the shared
+  // useAsyncData hook (NETKA_IMPROVEMENTS.md item 4) instead of a page-local
+  // load()/useState trio. `reloadTeam()` replaces the old manual `load()`
+  // calls after a mutation (extend due date, submit Manager Assessment).
+  const {
+    data: teamLoad,
+    loading,
+    loadError,
+    reload: reloadTeam,
+  } = useAsyncData<{
+    summary: TeamDashboardSummary;
+    highGapCount: number;
+    unverifiedGapCount: number;
+    managerProfile: ProfileSummary;
+  } | null>(async () => {
+    if (!managerId) return null;
+    const [s, gaps, profile] = await Promise.all([
       api.team.getDashboard(managerId, dateRange, product || undefined, status || undefined),
       api.skillGap.teamSummary(managerId).catch(() => []),
       api.profile.getSummary(managerId),
-    ])
-      .then(([s, gaps, profile]) => {
-        setSummary(s);
-        setHighGapCount(gaps.filter((g) => g.bucket === "สูง").length);
-        setUnverifiedGapCount(gaps.filter((g) => g.verificationStatus === "UNVERIFIED").length);
-        setManagerProfile(profile);
-        setLoadedAt(new Date());
-      })
-      .catch((err) => setLoadError(err.message))
-      .finally(() => setLoading(false));
-  };
-  useEffect(load, [managerId, dateRange, product, status]);
+    ]);
+    return {
+      summary: s,
+      highGapCount: gaps.filter((g) => g.bucket === "สูง").length,
+      unverifiedGapCount: gaps.filter((g) => g.verificationStatus === "UNVERIFIED").length,
+      managerProfile: profile,
+    };
+  }, [managerId, dateRange, product, status]);
+  const summary = teamLoad?.summary ?? null;
+  const highGapCount = teamLoad?.highGapCount ?? 0;
+  const unverifiedGapCount = teamLoad?.unverifiedGapCount ?? 0;
+  const managerProfile = teamLoad?.managerProfile ?? null;
+  // Real "อัปเดตล่าสุด" timestamp — set only when a real load actually
+  // completed (teamLoad is null while managerId isn't ready yet), same as
+  // the previous load()'s setLoadedAt(new Date()) inside its .then().
+  useEffect(() => {
+    if (teamLoad) setLoadedAt(new Date());
+  }, [teamLoad]);
 
   const handleExtend = async (enrollmentId: string) => {
     if (!extendDate) return;
     await api.enrollments.updateDueDate(enrollmentId, extendDate);
     setExtendingId(null);
     setExtendDate("");
-    load();
+    reloadTeam();
   };
 
   // Workflow 28 ขั้นตอน 3 "หัวหน้าเปิด Manager Assessment" — โหลด skillTags
@@ -187,7 +201,7 @@ export default function ManagerPage() {
         skillScores: skillScores.length ? skillScores : undefined,
       });
       setEvaluatingKey(null);
-      load();
+      reloadTeam();
     } catch (err: any) {
       setEvaluateError(err.message);
     } finally {
@@ -211,7 +225,7 @@ export default function ManagerPage() {
           text: feedbackText.trim(),
         });
         setFeedbackText("");
-        setCoachResult(`ส่ง Feedback ถึง ${target?.userDisplayName ?? coachTargetId} แล้ว`);
+        setCoachResult(`ส่ง Feedback ถึง ${safeDisplayName(target?.userDisplayName)} แล้ว`);
       } else {
         if (!goalTitle.trim()) return;
         await api.profile.createDevelopmentPlanItem({
@@ -224,7 +238,7 @@ export default function ManagerPage() {
         });
         setGoalTitle("");
         setGoalDeadline("");
-        setCoachResult(`มอบหมายเป้าหมายพัฒนาให้ ${target?.userDisplayName ?? coachTargetId} แล้ว`);
+        setCoachResult(`มอบหมายเป้าหมายพัฒนาให้ ${safeDisplayName(target?.userDisplayName)} แล้ว`);
       }
     } catch (err: any) {
       setCoachResult(`ไม่สำเร็จ: ${err.message}`);
@@ -244,14 +258,19 @@ export default function ManagerPage() {
       ["คะแนนเฉลี่ย", summary.avgScore],
       ["ชั่วโมงการเรียน", summary.learningHours],
       ...summary.individualProgress.map((r) => [
-        `${r.userDisplayName ?? r.userId} — ${r.courseCode}`,
+        `${safeDisplayName(r.userDisplayName)} — ${r.courseCode}`,
         `${r.progressPercent}% (${r.status})`,
       ]),
     ]);
   };
 
-  if (!managerId || loading) return <div className="p-8 text-sm text-muted">กำลังโหลด...</div>;
-  if (loadError) return <div className="p-8 text-sm text-red">โหลดข้อมูลไม่สำเร็จ: {loadError}</div>;
+  if (!managerId || loading) return (
+    <div className="p-4 lg:p-8 max-w-6xl mx-auto min-w-0">
+      <SkeletonCards count={6} className="mb-6" />
+      <SkeletonRows count={5} />
+    </div>
+  );
+  if (loadError) return <div className="p-4 lg:p-8 text-sm text-red">โหลดข้อมูลไม่สำเร็จ: {loadError}</div>;
   if (!summary) return null;
 
   const funnelSteps = [
@@ -306,7 +325,7 @@ export default function ManagerPage() {
     .filter(
       (r) =>
         !progressSearch ||
-        (r.userDisplayName ?? r.userId).toLowerCase().includes(progressSearch.toLowerCase()) ||
+        safeDisplayName(r.userDisplayName).toLowerCase().includes(progressSearch.toLowerCase()) ||
         r.courseCode.toLowerCase().includes(progressSearch.toLowerCase())
     )
     // แถวที่เกินกำหนดขึ้นก่อนเสมอ แทนการติดป้ายแดงกระจายทุกแถวเท่าๆ กัน — ใช้
@@ -328,12 +347,12 @@ export default function ManagerPage() {
   }
 
   return (
-    <div className="p-8 max-w-6xl mx-auto">
+    <div className="p-4 lg:p-8 max-w-6xl mx-auto min-w-0">
       {isPreviewing && <ManagerPreviewBanner managers={managers} selected={selected} onChange={setSelected} />}
       <div className="flex items-center justify-between mb-1 flex-wrap gap-3">
         <div>
           <h1 className="font-bold text-2xl text-ink">แดชบอร์ดทีม</h1>
-          <div className="text-[14px] font-semibold text-ink mt-1" style={{ whiteSpace: "nowrap" }}>{session?.user?.name ?? "-"}</div>
+          <div className="text-[14px] font-semibold text-ink mt-1 break-words">{session?.user?.name ?? "-"}</div>
           <div className="text-[12px] text-muted">{managerProfile?.teamInfo?.position ?? "-"}</div>
           <p className="text-[13px] text-muted mt-1">
             {summary.teamSize === 0
@@ -369,9 +388,10 @@ export default function ManagerPage() {
           <>
             <div className="mb-3">
               <Combobox
-                items={summary.members.map((m) => ({ key: m.userId, label: m.userDisplayName ?? m.userId, subLabel: m.position }))}
+                items={summary.members.map((m) => ({ key: m.userId, label: safeDisplayName(m.userDisplayName), subLabel: m.position }))}
                 value={rosterSelectedId}
                 onChange={setRosterSelectedId}
+                ariaLabel="ค้นหาพนักงานเพื่อดูรายละเอียด"
                 placeholder="ค้นหาพนักงานเพื่อดูรายละเอียด..."
                 clearLabel="— เลือกพนักงานเพื่อดูรายละเอียด —"
               />
@@ -383,7 +403,7 @@ export default function ManagerPage() {
                 const lastUpdate = lastActivityByUser[m.userId];
                 return (
                   <div className="rounded-xl border border-gray-100 px-3 py-2.5">
-                    <div className="text-[12.5px] font-semibold text-ink">{m.userDisplayName ?? m.userId}</div>
+                    <div className="text-[12.5px] font-semibold text-ink">{safeDisplayName(m.userDisplayName)}</div>
                     <div className="text-[11px] text-muted">{m.position ?? "-"}</div>
                     <div className="text-[10.5px] text-muted mt-1">
                       อัปเดตล่าสุด: {lastUpdate ? new Date(lastUpdate).toLocaleDateString("th-TH") : "ยังไม่มีข้อมูล"}
@@ -396,25 +416,25 @@ export default function ManagerPage() {
       </div>
 
       <div className="flex items-center gap-2 mb-6 flex-wrap">
-        <select value={dateRange} onChange={(e) => setDateRange(e.target.value)} className="rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]">
+        <select aria-label="เลือกช่วงเวลา" value={dateRange} onChange={(e) => setDateRange(e.target.value)} className="max-w-full rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]">
           {DATE_RANGES.map((r) => (
             <option key={r.value} value={r.value}>ช่วงเวลา: {r.label}</option>
           ))}
         </select>
-        <select value={product} onChange={(e) => setProduct(e.target.value)} className="rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]">
+        <select aria-label="เลือก Product" value={product} onChange={(e) => setProduct(e.target.value)} className="max-w-full rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]">
           <option value="">Product: ทั้งหมด</option>
           {summary.availableProducts.map((p) => (
             <option key={p.code} value={p.code}>{p.title}</option>
           ))}
         </select>
-        <select value={status} onChange={(e) => setStatus(e.target.value)} className="rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]">
+        <select aria-label="เลือกสถานะการเรียน" value={status} onChange={(e) => setStatus(e.target.value)} className="max-w-full rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]">
           {STATUSES.map((s) => (
             <option key={s.value} value={s.value}>{s.label}</option>
           ))}
         </select>
       </div>
 
-      <div className="grid grid-cols-3 md:grid-cols-6 gap-4 mb-6">
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4 mb-6">
         {cards.map((c) => (
           <div key={c.label} className="rounded-2xl p-5 border border-gray-200 bg-white">
             <div className="text-[11.5px] text-muted">{c.label}</div>
@@ -450,7 +470,7 @@ export default function ManagerPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-5 mb-6">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 mb-6">
         <div className="rounded-2xl border border-gray-200 bg-white p-5">
           <div className="flex items-center gap-2 mb-3">
             <ShieldAlert size={16} className="text-amber" />
@@ -476,7 +496,7 @@ export default function ManagerPage() {
 
         <div className="rounded-2xl border border-gray-200 bg-white p-5">
           <div className="text-[13.5px] font-bold text-ink mb-3">สรุปสุขภาพทีม</div>
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {(Object.keys(HEALTH_META) as MemberHealth[]).map((h) => (
               <button
                 key={h}
@@ -503,18 +523,24 @@ export default function ManagerPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-5 mb-6">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 mb-6">
         <div className="rounded-2xl border border-gray-200 bg-white p-5">
           <div className="text-[13.5px] font-bold text-ink mb-3">แนวโน้มการเรียนรายเดือน</div>
-          <ResponsiveContainer width="100%" height={180}>
-            <LineChart data={summary.monthlyCompletion}>
-              <CartesianGrid stroke="#F0F0EC" />
-              <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-              <YAxis tick={{ fontSize: 11 }} />
-              <Tooltip />
-              <Line type="monotone" dataKey="completionRate" stroke="#C88A00" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
-            </LineChart>
-          </ResponsiveContainer>
+          {summary.monthlyCompletion.some((point) => point.completionRate !== null) ? (
+            <ResponsiveContainer width="100%" height={180}>
+              <LineChart data={summary.monthlyCompletion}>
+                <CartesianGrid stroke="#F0F0EC" />
+                <XAxis dataKey="month" tick={{ fontSize: 11 }} />
+                <YAxis tick={{ fontSize: 11 }} />
+                <Tooltip />
+                <Line type="monotone" dataKey="completionRate" stroke="#C88A00" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          ) : (
+            <div className="h-[180px] flex items-center justify-center text-center text-[12px] text-muted">
+              ยังไม่มีข้อมูลการเรียนรายเดือนในช่วงเวลาที่เลือก
+            </div>
+          )}
         </div>
 
         <div className="rounded-2xl border border-gray-200 bg-white p-5">
@@ -538,7 +564,7 @@ export default function ManagerPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-5 mb-6">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 mb-6">
         <div className="rounded-2xl border border-gray-200 bg-white p-5">
           <div className="text-[13.5px] font-bold text-ink mb-3">ความครอบคลุมทักษะของทีม</div>
           {summary.skillCoverage.length === 0 ? (
@@ -605,6 +631,7 @@ export default function ManagerPage() {
             <div className="flex items-center gap-1.5 rounded-lg border border-gray-200 px-2.5 py-1.5" style={{ width: 220 }}>
               <Search size={13} className="text-muted shrink-0" />
               <input
+                aria-label="ค้นหาความคืบหน้ารายบุคคล"
                 value={progressSearch}
                 onChange={(e) => setProgressSearch(e.target.value)}
                 placeholder="ค้นหาพนักงานหรือรหัสวิชา..."
@@ -624,13 +651,13 @@ export default function ManagerPage() {
           <div className="overflow-y-auto" style={{ maxHeight: 480 }}>
           {filteredProgress.map((r, i) => (
             <div key={r.enrollmentId} className={`px-5 py-3 ${i > 0 ? "border-t border-[#F0F0EC]" : ""}`} style={{ background: r.health === "urgent" ? "#FDECEA" : "transparent" }}>
-              <div className="flex items-center justify-between gap-4">
-                <div style={{ width: 160 }}>
-                  <div className="text-[13px] font-semibold text-ink">{r.userDisplayName ?? r.userId}</div>
+              <div className="flex flex-wrap items-center gap-3 xl:gap-4">
+                <div className="w-full sm:w-40">
+                  <div className="text-[13px] font-semibold text-ink">{safeDisplayName(r.userDisplayName)}</div>
                   {r.position && <div className="text-[10.5px] text-muted">{r.position}</div>}
                 </div>
-                <div className="text-[11.5px] text-muted" style={{ width: 90 }}>{r.courseCode}</div>
-                <div className="flex-1">
+                <div className="w-20 text-[11.5px] text-muted">{r.courseCode}</div>
+                <div className="min-w-[140px] flex-1">
                   <div className="rounded-full h-1.5" style={{ background: "#EEF0F3" }}>
                     <div
                       className="rounded-full h-1.5"
@@ -644,8 +671,8 @@ export default function ManagerPage() {
                     Overall {r.weightedOverallProgress}%
                   </div>
                 </div>
-                <div className="text-[11.5px] text-muted" style={{ width: 50 }}>{r.latestScore != null ? `${r.latestScore}%` : "-"}</div>
-                <div className="text-[11.5px] text-muted" style={{ width: 60 }} title="จำนวนครั้งที่ทำแบบทดสอบทั้งหมด">
+                <div className="w-12 text-[11.5px] text-muted">{r.latestScore != null ? `${r.latestScore}%` : "-"}</div>
+                <div className="w-16 text-[11.5px] text-muted" title="จำนวนครั้งที่ทำแบบทดสอบทั้งหมด">
                   ทำ {r.totalAttempts} ครั้ง
                 </div>
                 {r.resetCount > 0 && (
@@ -668,7 +695,7 @@ export default function ManagerPage() {
                 {r.dueDate && r.status !== "passed" && (
                   extendingId === r.enrollmentId ? (
                     <div className="flex items-center gap-1">
-                      <input type="date" value={extendDate} onChange={(e) => setExtendDate(e.target.value)} className="rounded border border-gray-200 px-1.5 py-1 text-[11px]" />
+                      <input aria-label={`วันครบกำหนดใหม่ของ ${safeDisplayName(r.userDisplayName)}`} type="date" value={extendDate} onChange={(e) => setExtendDate(e.target.value)} className="rounded border border-gray-200 px-1.5 py-1 text-[11px]" />
                       <button onClick={() => handleExtend(r.enrollmentId)} className="text-[11px] font-semibold text-teal">บันทึก</button>
                       <button onClick={() => setExtendingId(null)} aria-label="ยกเลิกการขยายกำหนด"><X size={13} className="text-muted" /></button>
                     </div>
@@ -691,12 +718,12 @@ export default function ManagerPage() {
                 <div className="mt-2 rounded-lg bg-[#F5F6F8] px-4 py-3">
                   <div className="flex items-center justify-between mb-2.5">
                     <span className="text-[12.5px] font-semibold text-ink">
-                      Manager Assessment — {r.userDisplayName ?? r.userId} · {r.courseCode}
+                      Manager Assessment — {safeDisplayName(r.userDisplayName)} · {r.courseCode}
                     </span>
                     <button onClick={() => setEvaluatingKey(null)} aria-label="ปิดฟอร์มประเมิน"><X size={14} className="text-muted" /></button>
                   </div>
                   {/* Workflow 28 ขั้นตอน 4-6 — 3 มิติจริง แยกกัน ไม่ใช่คะแนนรวมเดาเดียว */}
-                  <div className="grid grid-cols-3 gap-2.5 mb-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-2.5">
                     <label className="text-[11px] text-muted">
                       การนำไปใช้งานจริง
                       <input type="number" min={0} max={100} value={evaluateApplication} onChange={(e) => setEvaluateApplication(e.target.value)}
@@ -717,7 +744,7 @@ export default function ManagerPage() {
                   {evaluateSkillTags.length > 0 && (
                     <div className="mb-2.5">
                       <div className="text-[11px] text-muted mb-1">ให้คะแนน Skill (ไม่บังคับทุกช่อง)</div>
-                      <div className="grid grid-cols-3 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         {evaluateSkillTags.map((skill) => (
                           <label key={skill} className="text-[10.5px] text-muted">
                             {skill}
@@ -737,6 +764,7 @@ export default function ManagerPage() {
                   )}
                   {/* Workflow 28 ขั้นตอน 8 "เขียนข้อเสนอแนะ" */}
                   <textarea
+                    aria-label="ข้อเสนอแนะการประเมินรายวิชา"
                     value={evaluateComment}
                     onChange={(e) => setEvaluateComment(e.target.value)}
                     placeholder="ข้อเสนอแนะ (ถ้ามี)"
@@ -779,25 +807,26 @@ export default function ManagerPage() {
         </div>
         <div className="flex gap-2 flex-wrap items-end">
           <div>
-            <label className="text-[11px] font-semibold text-ink block mb-1">พนักงาน</label>
+            <label htmlFor="coach-target" className="text-[11px] font-semibold text-ink block mb-1">พนักงาน</label>
             <select
+              id="coach-target"
               value={coachTargetId}
               onChange={(e) => setCoachTargetId(e.target.value)}
-              className="rounded-lg border border-gray-200 px-2 py-1.5 text-[12.5px]"
-              style={{ width: 200 }}
+              className="w-full sm:w-[200px] rounded-lg border border-gray-200 px-2 py-1.5 text-[12.5px]"
             >
               <option value="">เลือกพนักงาน...</option>
               {summary.members.map((m) => (
                 <option key={m.userId} value={m.userId}>
-                  {m.userDisplayName ?? m.userId}
+                  {safeDisplayName(m.userDisplayName)}
                 </option>
               ))}
             </select>
           </div>
           {coachMode === "feedback" ? (
             <div className="flex-1" style={{ minWidth: 240 }}>
-              <label className="text-[11px] font-semibold text-ink block mb-1">ข้อความ Feedback</label>
+              <label htmlFor="coach-feedback" className="text-[11px] font-semibold text-ink block mb-1">ข้อความ Feedback</label>
               <input
+                id="coach-feedback"
                 value={feedbackText}
                 onChange={(e) => setFeedbackText(e.target.value)}
                 placeholder="เช่น ทำงานได้ดีในโปรเจกต์ล่าสุด ควรพัฒนาด้าน..."
@@ -807,8 +836,9 @@ export default function ManagerPage() {
           ) : (
             <>
               <div className="flex-1" style={{ minWidth: 200 }}>
-                <label className="text-[11px] font-semibold text-ink block mb-1">เป้าหมาย</label>
+                <label htmlFor="coach-goal" className="text-[11px] font-semibold text-ink block mb-1">เป้าหมาย</label>
                 <input
+                  id="coach-goal"
                   value={goalTitle}
                   onChange={(e) => setGoalTitle(e.target.value)}
                   placeholder="เช่น พัฒนาทักษะ Solution Design"
@@ -816,8 +846,9 @@ export default function ManagerPage() {
                 />
               </div>
               <div>
-                <label className="text-[11px] font-semibold text-ink block mb-1">กำหนดเวลา</label>
+                <label htmlFor="coach-deadline" className="text-[11px] font-semibold text-ink block mb-1">กำหนดเวลา</label>
                 <input
+                  id="coach-deadline"
                   type="date"
                   value={goalDeadline}
                   onChange={(e) => setGoalDeadline(e.target.value)}

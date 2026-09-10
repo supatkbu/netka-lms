@@ -13,6 +13,7 @@ import { CourseMultiPicker } from "@/components/ui/CourseMultiPicker";
 import { ReadinessCard } from "@/components/manager/ReadinessCard";
 import { CreateGoalWizard, CreateGoalWizardResult } from "@/components/manager/CreateGoalWizard";
 import { useEffectiveManagerId } from "@/lib/useEffectiveManagerId";
+import { safeDisplayName } from "@/lib/displayName";
 
 type TeamPlanItem = DevelopmentPlanItemView & { userId: string; userDisplayName?: string };
 type ProgressRow = TeamDashboardSummary["individualProgress"][number];
@@ -181,7 +182,7 @@ export default function ManagerIdpPage() {
         setByManagerId: managerId,
         setByManagerDisplayName: session?.user?.name ?? undefined,
       });
-      setCareerResult(`ตั้งเป้าหมายตำแหน่งถัดไปให้ ${target?.userDisplayName ?? careerTargetId} แล้ว`);
+      setCareerResult(`ตั้งเป้าหมายตำแหน่งถัดไปให้ ${safeDisplayName(target?.userDisplayName)} แล้ว`);
       loadReadinessCards(members);
     } catch (err: any) {
       setCareerResult(`ไม่สำเร็จ: ${err.message}`);
@@ -216,7 +217,7 @@ export default function ManagerIdpPage() {
 
   // "ลบพนักงานคนนั้นออกจากแผนพัฒนา" — removes this one plan item entirely.
   const removeItem = async (item: TeamPlanItem) => {
-    if (!window.confirm(`ลบเป้าหมาย "${item.title}" ของ ${item.userDisplayName ?? item.userId} ออกจากแผนพัฒนา?`)) return;
+    if (!window.confirm(`ลบเป้าหมาย "${item.title}" ของ ${safeDisplayName(item.userDisplayName)} ออกจากแผนพัฒนา?`)) return;
     setBusyItemId(item.itemId);
     try {
       await api.profile.deleteDevelopmentPlanItem(item.itemId);
@@ -230,7 +231,7 @@ export default function ManagerIdpPage() {
   // its status back to not_started, so its real progress-tracking restarts
   // without losing the goal itself.
   const resetItem = async (item: TeamPlanItem) => {
-    if (!window.confirm(`รีเซ็ตสถานะเป้าหมาย "${item.title}" ของ ${item.userDisplayName ?? item.userId} กลับเป็น "ยังไม่เริ่ม"?`)) return;
+    if (!window.confirm(`รีเซ็ตสถานะเป้าหมาย "${item.title}" ของ ${safeDisplayName(item.userDisplayName)} กลับเป็น "ยังไม่เริ่ม"?`)) return;
     setBusyItemId(item.itemId);
     try {
       await api.profile.updateDevelopmentPlanItem(item.itemId, { status: "not_started" });
@@ -348,7 +349,7 @@ export default function ManagerIdpPage() {
                 <Fragment key={userId}>
                   <tr className="sticky bg-[#F5F6F8] z-10" style={{ top: 33 }}>
                     <td colSpan={8} className="px-5 py-1.5 font-bold text-ink text-[12px]">
-                      {rows[0].userDisplayName ?? userId}
+                      {safeDisplayName(rows[0].userDisplayName)}
                     </td>
                   </tr>
                   {rows.map((item) => (
@@ -378,6 +379,7 @@ export default function ManagerIdpPage() {
                             onClick={() => resetItem(item)}
                             disabled={busyItemId === item.itemId}
                             title="รีเซ็ตสถานะกลับเป็นยังไม่เริ่ม"
+                            aria-label="รีเซ็ตสถานะกลับเป็นยังไม่เริ่ม"
                             className="text-muted hover:text-ink disabled:opacity-50"
                           >
                             <RefreshCw size={14} />
@@ -386,6 +388,7 @@ export default function ManagerIdpPage() {
                             onClick={() => removeItem(item)}
                             disabled={busyItemId === item.itemId}
                             title="ลบออกจากแผนพัฒนา"
+                            aria-label="ลบออกจากแผนพัฒนา"
                             className="text-red disabled:opacity-50"
                           >
                             <Trash2 size={14} />
@@ -428,7 +431,7 @@ export default function ManagerIdpPage() {
             >
               <option value="">เลือกพนักงาน...</option>
               {members.map((m) => (
-                <option key={m.userId} value={m.userId}>{m.userDisplayName ?? m.userId}</option>
+                <option key={m.userId} value={m.userId}>{safeDisplayName(m.userDisplayName)}</option>
               ))}
             </select>
           </div>
@@ -472,7 +475,7 @@ export default function ManagerIdpPage() {
               return (
                 <ReadinessCard
                   key={r.userId}
-                  userDisplayName={r.userDisplayName ?? r.userId}
+                  userDisplayName={safeDisplayName(r.userDisplayName)}
                   targetPosition={r.goal.targetPosition}
                   readinessPercent={r.readiness.careerGoal?.readinessPercent ?? 0}
                   passedCourses={passed}

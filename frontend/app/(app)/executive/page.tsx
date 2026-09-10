@@ -1,12 +1,14 @@
 "use client";
 
 import { Fragment, useEffect, useState } from "react";
+import { useAsyncData } from "@/hooks/useAsyncData";
+import { SkeletonCards, SkeletonRows } from "@/components/ui/Skeleton";
 import {
   Bar, BarChart, CartesianGrid, LabelList, Line, LineChart, PolarAngleAxis, PolarGrid, Radar, RadarChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import {
-  AlertTriangle, Award, Briefcase, CheckCircle2, Clock, Download, ShieldAlert, ShieldCheck, Sparkles, TrendingDown, TrendingUp, Users,
+  AlertTriangle, Award, Briefcase, CheckCircle2, Clock, Download, ShieldAlert, ShieldCheck, Sparkles, TrendingDown, TrendingUp, Users, X,
 } from "lucide-react";
 import { api, CourseCategory, DEPARTMENTS, ExecutiveSummary } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
@@ -71,22 +73,22 @@ export default function ExecutivePage() {
   const [department, setDepartment] = useState("");
   const [product, setProduct] = useState("");
   const [category, setCategory] = useState("");
-  const [summary, setSummary] = useState<ExecutiveSummary | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const DEFAULT_DATE_RANGE = "last-quarter";
+  const hasActiveFilters = dateRange !== DEFAULT_DATE_RANGE || department !== "" || product !== "" || category !== "";
+  const clearFilters = () => {
+    setDateRange(DEFAULT_DATE_RANGE);
+    setDepartment("");
+    setProduct("");
+    setCategory("");
+  };
+  const { data: summary, loading, loadError: error } = useAsyncData<ExecutiveSummary>(
+    () => api.dashboard.executive(dateRange, department || undefined, product || undefined, category || undefined),
+    [dateRange, department, product, category]
+  );
   const [deptCompetency, setDeptCompetency] = useState<
     { competencyName: string; category: string; avgReadiness: number; employeeCount: number }[]
   >([]);
   const [competencyLoading, setCompetencyLoading] = useState(false);
-
-  useEffect(() => {
-    setLoading(true);
-    api.dashboard
-      .executive(dateRange, department || undefined, product || undefined, category || undefined)
-      .then(setSummary)
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
-  }, [dateRange, department, product, category]);
 
   // Competency Framework / Skill Gap — real per-department rollup (same
   // source as the manager/employee views, see SkillGapService.
@@ -117,7 +119,12 @@ export default function ExecutivePage() {
     deptCompetencyByCategory.get(key)!.push(c);
   }
 
-  if (loading && !summary) return <div className="p-8 text-sm text-muted">กำลังโหลด...</div>;
+  if (loading && !summary) return (
+    <div className="p-8 max-w-6xl mx-auto">
+      <SkeletonCards count={6} className="mb-6" />
+      <SkeletonRows count={5} />
+    </div>
+  );
   if (error) return <div className="p-8 text-sm text-red">โหลดข้อมูลไม่สำเร็จ: {error}</div>;
   if (!summary) return null;
 
@@ -229,6 +236,14 @@ export default function ExecutivePage() {
             <option key={c} value={c}>{c}</option>
           ))}
         </select>
+        {hasActiveFilters && (
+          <button
+            onClick={clearFilters}
+            className="flex items-center gap-1.5 rounded-lg px-3 py-2 border border-gray-200 bg-white text-gray-700 text-[12.5px] font-semibold hover:bg-gray-50"
+          >
+            <X size={13} /> ล้างตัวกรองทั้งหมด
+          </button>
+        )}
       </div>
 
       <div className="grid grid-cols-3 md:grid-cols-6 gap-4 mb-6">

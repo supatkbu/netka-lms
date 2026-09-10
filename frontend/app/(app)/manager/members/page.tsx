@@ -7,6 +7,7 @@ import { Pill } from "@/components/ui/Pill";
 import { ManagerPreviewBanner } from "@/components/ui/ManagerPreviewBanner";
 import { useEffectiveManagerId } from "@/lib/useEffectiveManagerId";
 import { statusMeta } from "@/lib/progressStatus";
+import { safeDisplayName } from "@/lib/displayName";
 
 const HEALTH_META: Record<MemberHealth, { label: string; tone: "teal" | "amber" | "red" | "neutral" }> = {
   normal: { label: "ปกติ", tone: "teal" },
@@ -85,7 +86,7 @@ export default function TeamMembersPage() {
   }, [summary, gapByUser]);
 
   const filteredRows = rows.filter(
-    (r) => !search || (r.userDisplayName ?? r.userId).toLowerCase().includes(search.toLowerCase()) || (r.position ?? "").toLowerCase().includes(search.toLowerCase())
+    (r) => !search || safeDisplayName(r.userDisplayName).toLowerCase().includes(search.toLowerCase()) || (r.position ?? "").toLowerCase().includes(search.toLowerCase())
   );
   const selected = rows.find((r) => r.userId === selectedId) ?? filteredRows[0] ?? null;
   const selectedUserId = selected?.userId;
@@ -197,7 +198,7 @@ export default function TeamMembersPage() {
                     className={`border-b border-[#F0F0EC] last:border-0 cursor-pointer ${selected?.userId === r.userId ? "bg-tealbg" : ""}`}
                     onClick={() => setSelectedId(r.userId)}
                   >
-                    <td className="px-5 py-3 font-semibold text-ink">{r.userDisplayName ?? r.userId}</td>
+                    <td className="px-5 py-3 font-semibold text-ink">{safeDisplayName(r.userDisplayName)}</td>
                     <td className="py-3 text-muted">{r.position ?? "-"}</td>
                     <td className="py-3 text-muted">{r.latestCourseCode ?? "-"}</td>
                     <td className="py-3">
@@ -240,7 +241,7 @@ export default function TeamMembersPage() {
             <div className="text-[12.5px] text-muted mt-3">เลือกพนักงานจากตารางเพื่อดูรายละเอียด</div>
           ) : (
             <>
-              <div className="text-[14px] font-semibold text-ink mt-3">{selected.userDisplayName ?? selected.userId}</div>
+              <div className="text-[14px] font-semibold text-ink mt-3">{safeDisplayName(selected.userDisplayName)}</div>
               <div className="text-[11.5px] text-muted mb-3">{selected.position ?? "-"}</div>
 
               <div className="text-[11px] text-muted mb-1">Overall Readiness (เฉลี่ยความคืบหน้าทุกรายวิชา)</div>

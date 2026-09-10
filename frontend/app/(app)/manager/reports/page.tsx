@@ -11,6 +11,7 @@ import { ManagerPreviewBanner } from "@/components/ui/ManagerPreviewBanner";
 import { Combobox } from "@/components/ui/Combobox";
 import { useEffectiveManagerId } from "@/lib/useEffectiveManagerId";
 import { statusMeta } from "@/lib/progressStatus";
+import { safeDisplayName } from "@/lib/displayName";
 
 const HEALTH_META: Record<MemberHealth, { label: string; tone: "teal" | "amber" | "red" | "neutral" }> = {
   normal: { label: "ปกติ", tone: "teal" },
@@ -74,15 +75,15 @@ export default function ManagerReportsPage() {
       .map((m) => {
         const rows = summary.individualProgress.filter((p) => p.userId === m.userId);
         const worstHealth = rows.reduce<MemberHealth>((worst, r) => (HEALTH_RANK[r.health] > HEALTH_RANK[worst] ? r.health : worst), "normal");
-        return { userId: m.userId, userDisplayName: m.userDisplayName ?? m.userId, position: m.position, health: worstHealth };
+        return { userId: m.userId, userDisplayName: safeDisplayName(m.userDisplayName), position: m.position, health: worstHealth };
       })
       .sort((a, b) => HEALTH_RANK[b.health] - HEALTH_RANK[a.health]);
   }, [summary]);
 
   const exportMemberReport = () => {
     if (!selectedMember) return;
-    downloadCsv(`member-report-${selectedMember.userDisplayName ?? selectedMember.userId}.csv`, [
-      ["พนักงาน", selectedMember.userDisplayName ?? selectedMember.userId],
+    downloadCsv(`member-report-${safeDisplayName(selectedMember.userDisplayName)}.csv`, [
+      ["พนักงาน", safeDisplayName(selectedMember.userDisplayName)],
       ["ตำแหน่ง", selectedMember.position ?? "-"],
       ["รายวิชาที่ผ่านแล้ว", `${memberPassed.length}/${memberRows.length}`],
       ["คะแนนเฉลี่ย", memberAvgScore],
@@ -215,7 +216,7 @@ export default function ManagerReportsPage() {
         <p className="text-[12px] text-muted mb-3">เลือกพนักงานในทีมเพื่อดูขั้นตอนการเรียนและผลการเรียนทั้งหมดของคนนั้น (หรือคลิกที่การ์ดด้านบน)</p>
         <div className="mb-4">
           <Combobox
-            items={summary.members.map((m) => ({ key: m.userId, label: m.userDisplayName ?? m.userId, subLabel: m.position }))}
+            items={summary.members.map((m) => ({ key: m.userId, label: safeDisplayName(m.userDisplayName), subLabel: m.position }))}
             value={selectedMemberId}
             onChange={setSelectedMemberId}
             placeholder="ค้นหาพนักงาน..."

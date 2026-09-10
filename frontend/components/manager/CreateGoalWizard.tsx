@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { Course, DevelopmentPlanGoalType } from "@/lib/api";
+import { safeDisplayName } from "@/lib/displayName";
 
 const GOAL_TYPE_META: Record<DevelopmentPlanGoalType, { label: string; description: string }> = {
   COURSE_COMPLETION: { label: "เรียนให้จบรายวิชา", description: "ผูกกับรายวิชาหนึ่งวิชา ระบบช่วยร่างข้อความเป้าหมายให้" },
@@ -158,7 +159,7 @@ export function CreateGoalWizard({
                   <option value="">เลือกพนักงาน...</option>
                   {members.map((m) => (
                     <option key={m.userId} value={m.userId}>
-                      {m.userDisplayName ?? m.userId}
+                      {safeDisplayName(m.userDisplayName)}
                     </option>
                   ))}
                 </select>
@@ -272,14 +273,14 @@ export function CreateGoalWizard({
                 >
                   {mentorOptions.map((m) => (
                     <option key={m.userId} value={m.userId}>
-                      {m.userDisplayName ?? m.userId}
+                      {safeDisplayName(m.userDisplayName)}
                     </option>
                   ))}
                 </select>
               </div>
               <div className="rounded-lg bg-[#F5F6F8] p-3 text-[11.5px] text-muted">
                 <div>
-                  <span className="font-semibold text-ink">{target?.userDisplayName ?? targetId}</span> ·{" "}
+                  <span className="font-semibold text-ink">{safeDisplayName(target?.userDisplayName)}</span> ·{" "}
                   {goalType && GOAL_TYPE_META[goalType].label}
                 </div>
                 <div className="mt-1">{title}</div>

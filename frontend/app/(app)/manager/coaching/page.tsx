@@ -6,6 +6,7 @@ import { MessageSquare } from "lucide-react";
 import { api, FeedbackNote, TeamDashboardSummary } from "@/lib/api";
 import { ManagerPreviewBanner } from "@/components/ui/ManagerPreviewBanner";
 import { useEffectiveManagerId } from "@/lib/useEffectiveManagerId";
+import { safeDisplayName } from "@/lib/displayName";
 
 type TeamFeedback = FeedbackNote & { recipientDisplayName?: string };
 
@@ -52,7 +53,7 @@ export default function CoachingFeedbackPage() {
         recipientId: targetId,
         text: text.trim(),
       });
-      setResult(`ส่งฟีดแบ็กถึง ${target?.userDisplayName ?? targetId} แล้ว`);
+      setResult(`ส่งฟีดแบ็กถึง ${safeDisplayName(target?.userDisplayName)} แล้ว`);
       setText("");
       load();
     } catch (err: any) {
@@ -78,7 +79,7 @@ export default function CoachingFeedbackPage() {
             <select value={targetId} onChange={(e) => setTargetId(e.target.value)} className="rounded-lg border border-gray-200 px-2 py-1.5 text-[12.5px]" style={{ width: 200 }}>
               <option value="">เลือกพนักงาน...</option>
               {members.map((m) => (
-                <option key={m.userId} value={m.userId}>{m.userDisplayName ?? m.userId}</option>
+                <option key={m.userId} value={m.userId}>{safeDisplayName(m.userDisplayName)}</option>
               ))}
             </select>
           </div>
@@ -107,7 +108,7 @@ export default function CoachingFeedbackPage() {
           {feedback.map((f) => (
             <div key={f.feedbackId} className="rounded-lg bg-[#F5F6F8] px-4 py-3">
               <div className="flex items-center justify-between mb-1">
-                <span className="text-[12.5px] font-semibold text-ink">ถึง {f.recipientDisplayName ?? f.recipientId}</span>
+                <span className="text-[12.5px] font-semibold text-ink">ถึง {safeDisplayName(f.recipientDisplayName)}</span>
                 <span className="text-[11px] text-muted">{new Date(f.createdAt).toLocaleString("th-TH")}</span>
               </div>
               <p className="text-[12.5px] text-ink mb-1.5">{f.text}</p>
