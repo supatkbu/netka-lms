@@ -49,3 +49,46 @@ describe("ContentService#listLessons", () => {
     expect(lessonRepo.find).not.toHaveBeenCalled();
   });
 });
+
+describe("ContentService#areAllChaptersComplete", () => {
+  const callGate = (service: any, userId = "user-1", courseId = "72") =>
+    ContentService.prototype.areAllChaptersComplete.call(service, userId, courseId);
+
+  it("opens the quiz gate when every non-Quiz Lesson is complete", async () => {
+    const service = {
+      listChapters: jest.fn().mockResolvedValue([{ chapterId: "chapter-1" }]),
+      lessonRepo: {
+        find: jest.fn().mockResolvedValue([
+          { lessonId: "lesson-1", type: "Article" },
+          { lessonId: "quiz-lesson", type: "Quiz" },
+        ]),
+      },
+      lessonProgressRepo: {
+        find: jest.fn().mockResolvedValue([{ lessonId: "lesson-1" }]),
+      },
+    };
+
+    await expect(callGate(service)).resolves.toBe(true);
+    expect(service.lessonProgressRepo.find).toHaveBeenCalledWith({
+      where: { userId: "user-1", lessonId: In(["lesson-1"]) },
+    });
+  });
+
+  it("keeps the quiz gate closed while a non-Quiz Lesson is incomplete", async () => {
+    const service = {
+      listChapters: jest.fn().mockResolvedValue([{ chapterId: "chapter-1" }]),
+      lessonRepo: {
+        find: jest.fn().mockResolvedValue([
+          { lessonId: "lesson-1", type: "Article" },
+          { lessonId: "lesson-2", type: "Article" },
+          { lessonId: "quiz-lesson", type: "Quiz" },
+        ]),
+      },
+      lessonProgressRepo: {
+        find: jest.fn().mockResolvedValue([{ lessonId: "lesson-1" }]),
+      },
+    };
+
+    await expect(callGate(service)).resolves.toBe(false);
+  });
+});

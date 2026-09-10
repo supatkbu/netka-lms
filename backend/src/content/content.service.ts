@@ -444,7 +444,31 @@ export class ContentService {
     const lesson = await this.lessonRepo.findOneByOrFail({ lessonId: params.lessonId });
     const existing = await this.watchProgressRepo.findOneBy({ userId: params.userId, lessonId: params.lessonId });
 
-    const durationSeconds = params.durationSeconds ?? existing?.durationSeconds;
+    // Real bug found 2026-09-02 (courseId 76, "02-1 PDPA"): this Lesson's
+    // video has its moov atom placed at the very END of the file (confirmed
+    // via ffprobe on the actual stored object — not "faststart") which is a
+    // known trigger for browsers reporting HTMLMediaElement.duration as
+    // `Infinity` while metadata is still resolving. `params.durationSeconds`
+    // used to be trusted blindly here — an `Infinity` (or any other
+    // non-finite/non-positive) value sent by a glitchy client tick would get
+    // PERSISTED, making watchPercent = furthestPosition/Infinity = 0 and
+    // permanently blocking the completion gates that key off
+    // watchPercent >= 100, until another tick happened to report a good
+    // value (which, for a genuinely broken duration report, might never
+    // come). Only accept an incoming durationSeconds that is an actual
+    // finite, positive number; otherwise fall back to whatever this row (or
+    // the Lesson's own uploaded ContentFile metadata, which is set once at
+    // upload time from a real ffprobe/browser read and never overwritten by
+    // live playback ticks) already knows to be correct.
+    const incomingDuration =
+      typeof params.durationSeconds === "number" && Number.isFinite(params.durationSeconds) && params.durationSeconds > 0
+        ? params.durationSeconds
+        : undefined;
+    let durationSeconds = incomingDuration ?? existing?.durationSeconds;
+    if (!durationSeconds) {
+      const video = await this.fileRepo.findOneBy({ lessonId: params.lessonId, contentType: "Video" as ContentType });
+      durationSeconds = video?.videoDurationSeconds ?? undefined;
+    }
     // ตำแหน่งไกลสุดที่เคยไปถึง ไม่ใช่แค่ตำแหน่งล่าสุด (เผื่อผู้เรียนถอยกลับ
     // ไปทบทวนช่วงต้น เปอร์เซ็นต์ที่เคยทำได้ต้องไม่ลดลง)
     const furthestPosition = Math.max(params.positionSeconds, existing?.lastPositionSeconds ?? 0);
@@ -631,9 +655,12 @@ export class ContentService {
     if (existing) return;
 
     const lessons = await this.listLessons(chapterId);
-    const done = await this.lessonProgressRepo.find({ where: { userId, lessonId: In(lessons.map((l) => l.lessonId)) } });
+    // A Quiz Lesson is the assessment gateway, not its own prerequisite —
+    // same reasoning as areAllChaptersComplete below.
+    const requiredLessons = lessons.filter((l) => l.type !== "Quiz");
+    const done = await this.lessonProgressRepo.find({ where: { userId, lessonId: In(requiredLessons.map((l) => l.lessonId)) } });
     const doneIds = new Set(done.map((d) => d.lessonId));
-    const remaining = lessons.filter((l) => !doneIds.has(l.lessonId));
+    const remaining = requiredLessons.filter((l) => !doneIds.has(l.lessonId));
     if (remaining.length > 0) {
       throw new BadRequestException(
         `ยังเรียนไม่ครบทุก Lesson ในบทนี้ (เหลือ ${remaining.length} Lesson: ${remaining.map((l) => l.title).join(", ")})`
@@ -648,18 +675,24 @@ export class ContentService {
     return rows.map((r) => r.chapterId);
   }
 
-  // Real "has this learner finished every Chapter of this course" check —
-  // powers QuizService's server-side enforcement of Quiz.requireLessonComplete
-  // / examType:"Post-test" (Workflow 24 ข้อ "จบทุก Lesson -> เข้าสู่ Post-test"),
-  // so that gate can't be bypassed by calling the quiz API directly instead of
-  // going through the Lesson Player UI. A course authored with no Chapters at
-  // all has nothing to gate on, so it's treated as satisfied rather than
-  // permanently locked.
+  // Server-side pre-quiz completion gate. Quiz Lessons are assessment
+  // gateways, not learning prerequisites: requiring their own LessonProgress
+  // row before opening the assessment creates a circular lock.
+  // Require every non-Quiz Lesson instead. A course with no Chapters or no
+  // learning Lessons has nothing to gate on and is therefore satisfied.
   async areAllChaptersComplete(userId: string, courseId: string): Promise<boolean> {
     const chapters = await this.listChapters(courseId);
     if (chapters.length === 0) return true;
-    const completedChapterIds = await this.getChapterProgress(userId, courseId);
-    return chapters.every((ch) => completedChapterIds.includes(ch.chapterId));
+    const lessons = await this.lessonRepo.find({
+      where: { chapterId: In(chapters.map((chapter) => chapter.chapterId)) },
+    });
+    const requiredLessons = lessons.filter((lesson) => lesson.type !== "Quiz");
+    if (requiredLessons.length === 0) return true;
+    const completed = await this.lessonProgressRepo.find({
+      where: { userId, lessonId: In(requiredLessons.map((lesson) => lesson.lessonId)) },
+    });
+    const completedLessonIds = new Set(completed.map((row) => row.lessonId));
+    return requiredLessons.every((lesson) => completedLessonIds.has(lesson.lessonId));
   }
 
   // Re-locks every chapter for this user in this course and records a real,
