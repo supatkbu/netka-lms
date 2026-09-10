@@ -83,6 +83,23 @@ describe("EnrollmentsService", () => {
     }));
   });
 
+  it("skips (not throws) a mandatory auto-enrollment whose Moodle enrollment fails, and does not persist it", async () => {
+    const { service, repo, departments, moodle } = makeService();
+    departments.getUserDepartment.mockResolvedValue({ department: "Finance" });
+    departments.getMandatoryCourseIds.mockResolvedValue([]);
+    departments.getRuleCourseTargets.mockResolvedValue([{ courseId: "course-1", deadlineDays: 7 }]);
+    repo.find.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    moodle.enrolUser.mockRejectedValueOnce(new Error("offline"));
+
+    // Must resolve, not reject — this runs on every dashboard/catalog/
+    // discussion/profile/skill-gap read via findAllForUser, so a transient
+    // Moodle failure for one mandatory course must not 503 that unrelated
+    // page load for the caller.
+    await expect(service.findAllForUser("user-1")).resolves.toBeDefined();
+    expect(repo.create).not.toHaveBeenCalled();
+    expect(repo.save).not.toHaveBeenCalledWith(expect.objectContaining({ courseId: "course-1" }));
+  });
+
   // Prerequisite gate (isPrerequisiteSatisfied / checkPrerequisite) — the
   // course-lock rule re-enabled today: a course with a
   // CourseMeta.prerequisiteCourseId must not be enrollable until the user

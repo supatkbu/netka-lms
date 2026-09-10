@@ -279,7 +279,25 @@ export class EnrollmentsService {
         ? new Date(Date.now() + deadlineDays * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
         : undefined;
 
-      await this.enrolInMoodle(userId, courseId);
+      // Unlike create()'s direct call to enrolInMoodle (a explicit,
+      // retryable user action that should fail loudly), this loop runs in
+      // the background on every dashboard/catalog/discussion/profile/
+      // skill-gap read via findAllForUser — a transient Moodle failure here
+      // must not 503 an otherwise-unrelated page load for every course this
+      // user has mandatory-pending. Skip just this one course and let the
+      // next successful call retry it (same check-then-insert idempotency
+      // the rest of this loop already relies on); log loudly so a
+      // persistent Moodle outage is still visible in ops.
+      try {
+        await this.enrolInMoodle(userId, courseId);
+      } catch (err) {
+        this.logger.error(
+          `Mandatory auto-enrollment skipped for user ${userId}, course ${courseId} — Moodle enrollment failed: ${
+            err instanceof Error ? err.message : "unknown error"
+          }`
+        );
+        continue;
+      }
       try {
         await this.repo.save(
           this.repo.create({
