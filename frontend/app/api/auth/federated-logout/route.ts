@@ -15,9 +15,14 @@ import { getToken } from "next-auth/jwt";
 export async function GET(req: NextRequest) {
   const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
   const issuer = process.env.KEYCLOAK_ISSUER!;
-  const postLogoutRedirectUri = `${process.env.NEXTAUTH_URL}/login`;
+  const postLogoutRedirectUri = new URL("/login", process.env.NEXTAUTH_URL!).toString();
 
   const logoutUrl = new URL(`${issuer}/protocol/openid-connect/logout`);
+  // Keycloak requires the client identity when id_token_hint is unavailable
+  // (for example after an expired or partially cleared app session). Sending
+  // it every time keeps logout deterministic and preserves the redirect back
+  // to the LMS login page in both cases.
+  logoutUrl.searchParams.set("client_id", process.env.KEYCLOAK_CLIENT_ID!);
   if (token?.idToken) {
     logoutUrl.searchParams.set("id_token_hint", token.idToken as string);
   }
