@@ -745,6 +745,20 @@ export interface ImportJob {
   createdAt?: string;
 }
 
+export interface UserDeletionSummary {
+  userId: string;
+  status: "pending" | "processing";
+  requestedAt: string;
+  scheduledFor: string;
+}
+
+export interface EmployeeAccountStatus {
+  userId: string;
+  enabled: boolean;
+  deletionStatus?: "pending" | "processing";
+  deletionScheduledFor?: string;
+}
+
 // Mirrors backend/src/org-structure/org-unit.entity.ts — real org-chart
 // nodes (slugs like "project-delivery-team"), NOT the flat Department enum.
 // Used to populate the create-employee form's org-unit dropdown from real
@@ -773,6 +787,34 @@ export interface CreateEmployeeResult {
   department: Department;
   orgUnitId: string;
   temporaryPassword: string;
+}
+
+// GET /org-units/employees/pending-sso — Keycloak accounts the "microsoft"
+// Entra ID SSO broker auto-created on first login, which never got a
+// user_department row (so they're invisible on the directory below and
+// unauthorized for almost everything until an admin resolves them via
+// api.bulkImport.claimPendingSsoUser). See bulk-import.module.ts's
+// listPendingSsoUsers() for the full background.
+export interface PendingSsoUser {
+  userId: string;
+  username: string;
+  email?: string;
+  firstName?: string;
+  lastName?: string;
+  createdAt?: string;
+  isFederated: boolean;
+  identityProvider?: string;
+}
+
+// Response shape of POST /org-units/employees/:userId/claim — same idea as
+// CreateEmployeeResult, minus temporaryPassword (no new Keycloak account is
+// created; the person already has one from SSO).
+export interface ClaimPendingSsoUserResult {
+  userId: string;
+  roleLevel: RoleTier;
+  department: Department;
+  position?: string;
+  orgUnitId: string;
 }
 
 export interface TeamMembership {
@@ -2839,11 +2881,20 @@ export const api = {
       position?: string;
       createdByDisplayName?: string;
     }) => request<CreateEmployeeResult>("/org-units/employees", { method: "POST", body: JSON.stringify(data) }),
-    // "ลบพนักงาน" action on /admin/users/:userId — safe default: disables
-    // Keycloak login only, preserves enrollment/progress/audit history (see
-    // backend/src/org-structure/bulk-import.module.ts
-    // BulkImportService.deactivateEmployee for the full reasoning).
-    getEmployeeStatus: (userId: string) => request<{ userId: string; enabled: boolean }>(`/org-units/employees/${userId}/status`),
+    getEmployeeStatus: (userId: string) => request<EmployeeAccountStatus>(`/org-units/employees/${userId}/status`),
+    listPendingDeletions: () => request<UserDeletionSummary[]>("/org-units/employees/deletions/pending"),
+    scheduleDeletion: (userId: string, data?: { changedByDisplayName?: string; targetUserDisplayName?: string }) =>
+      request<UserDeletionSummary>(`/org-units/employees/${userId}/schedule-deletion`, {
+        method: "POST",
+        body: JSON.stringify(data ?? {}),
+      }),
+    cancelDeletion: (userId: string, data?: { changedByDisplayName?: string; targetUserDisplayName?: string }) =>
+      request<{ userId: string; enabled: boolean; status: "cancelled" }>(`/org-units/employees/${userId}/cancel-deletion`, {
+        method: "POST",
+        body: JSON.stringify(data ?? {}),
+      }),
+    // Legacy immediate disable/reactivate actions remain available for
+    // account suspension, but employee deletion now uses the 15-day queue.
     deactivateEmployee: (userId: string, data?: { changedByDisplayName?: string; targetUserDisplayName?: string }) =>
       request<{ userId: string; enabled: boolean }>(`/org-units/employees/${userId}/deactivate`, {
         method: "POST",
@@ -2861,6 +2912,23 @@ export const api = {
     },
     jobs: () => request<ImportJob[]>("/org-units/employees/import-jobs"),
     downloadTemplate: () => requestBlob("/org-units/employees/import-template"),
+    // Pending-SSO-user queue (admin/users page banner) — see
+    // PendingSsoUser's header comment above.
+    listPendingSso: () => request<PendingSsoUser[]>("/org-units/employees/pending-sso"),
+    claimPendingSsoUser: (
+      userId: string,
+      data: {
+        roleLevel: RoleTier;
+        orgUnitId: string;
+        department: Department;
+        position?: string;
+        changedByDisplayName?: string;
+      }
+    ) =>
+      request<ClaimPendingSsoUserResult>(`/org-units/employees/${userId}/claim`, {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
   },
   orgUnits: {
     // GET /org-units has no @Roles guard (any logged-in user can read the

@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { ArrowLeft, History, ShieldCheck, UserX, Users } from "lucide-react";
+import { Award, ArrowLeft, History, ShieldCheck, UserPlus, UserX, Users } from "lucide-react";
 import Link from "next/link";
-import { api, DEPARTMENTS, Department, RoleTier } from "@/lib/api";
+import { api, CertificateApproval, DEPARTMENTS, Department, RoleTier } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
 import { Combobox } from "@/components/ui/Combobox";
 
@@ -51,6 +51,20 @@ export default function AdminUserDetailPage() {
   const [teamSaving, setTeamSaving] = useState(false);
   const [teamResult, setTeamResult] = useState<string | null>(null);
 
+  // Atomic "แต่งตั้งเป็นหัวหน้างาน" workflow (see api.team.appointManager) —
+  // deliberately separate state from the plain หัวหน้างาน/Mentor form above
+  // and the บทบาทระบบ box below: this one action sets the Keycloak role
+  // tier AND creates >=1 TeamMembership row in a single atomic backend
+  // call, so an admin can't repeat the "role set but nobody actually
+  // reports to them" bug this feature exists to fix.
+  const [deptByUser, setDeptByUser] = useState<Map<string, Department>>(new Map());
+  const [sameDeptOnly, setSameDeptOnly] = useState(true);
+  const [reportSearch, setReportSearch] = useState("");
+  const [selectedReportIds, setSelectedReportIds] = useState<string[]>([]);
+  const [confirmingAppoint, setConfirmingAppoint] = useState(false);
+  const [appointSaving, setAppointSaving] = useState(false);
+  const [appointResult, setAppointResult] = useState<string | null>(null);
+
   const [managers, setManagers] = useState<{ managerId: string; managerDisplayName?: string }[]>([]);
   const [people, setPeople] = useState<{ userId: string; userDisplayName?: string }[]>([]);
 
@@ -59,6 +73,13 @@ export default function AdminUserDetailPage() {
   const [roleSaving, setRoleSaving] = useState(false);
   const [roleResult, setRoleResult] = useState<string | null>(null);
   const [confirmingRole, setConfirmingRole] = useState(false);
+  // Role tier this user held before any admin ever changed it via this app
+  // (org_audit_logs' oldest "role" row — see PermissionsService.
+  // getOriginalRoleTier) — undefined means role has never been changed
+  // here, so there's nothing to restore.
+  const [originalRoleTier, setOriginalRoleTier] = useState<RoleTier | undefined>();
+  const [restoringRole, setRestoringRole] = useState(false);
+  const [confirmingRestoreRole, setConfirmingRestoreRole] = useState(false);
 
   const [auditLog, setAuditLog] = useState<
     { logId: string; field: string; oldValue?: string; newValue?: string; changedByDisplayName?: string; changedBy: string; createdAt: string }[]
@@ -67,9 +88,19 @@ export default function AdminUserDetailPage() {
   // Real Keycloak enabled/disabled flag (see api.bulkImport.getEmployeeStatus)
   // — undefined while loading/unknown, never guessed at.
   const [accountEnabled, setAccountEnabled] = useState<boolean | undefined>();
+  const [deletionStatus, setDeletionStatus] = useState<"pending" | "processing" | undefined>();
+  const [deletionScheduledFor, setDeletionScheduledFor] = useState<string | undefined>();
   const [statusSaving, setStatusSaving] = useState(false);
   const [statusResult, setStatusResult] = useState<string | null>(null);
   const [confirmingDeactivate, setConfirmingDeactivate] = useState(false);
+
+  // Confirmed engineering decision (2026-08-26): certificate issuance is
+  // admin-approval-gated now — this employee's courses that are passed/
+  // completed but still waiting for an admin to approve real issuance (see
+  // backend/src/certificates/certificate-approval.entity.ts).
+  const [pendingApprovals, setPendingApprovals] = useState<CertificateApproval[]>([]);
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [approvalResult, setApprovalResult] = useState<string | null>(null);
 
   const load = () => {
     if (!userId) return;
@@ -83,7 +114,10 @@ export default function AdminUserDetailPage() {
       api.team.listEmployees(),
       api.audit.listForUser(userId).catch(() => []),
       api.bulkImport.getEmployeeStatus(userId).catch(() => null),
-    ]).then(([allUsers, dept, membership, role, mgrs, emps, audit, status]) => {
+      api.certificates.pendingApprovalsForUser(userId).catch(() => []),
+      api.permissions.getOriginalRoleTier(userId).catch(() => ({ originalRoleTier: undefined })),
+      api.admin.listAllUserDepartments().catch(() => []),
+    ]).then(([allUsers, dept, membership, role, mgrs, emps, audit, status, pending, original, allDepts]) => {
       const match = allUsers.find((u) => u.userId === userId);
       setUserDisplayName(match?.userDisplayName ?? membership?.userDisplayName);
       setDepartment(dept?.department ?? "");
@@ -97,27 +131,64 @@ export default function AdminUserDetailPage() {
       setPeople(emps);
       setAuditLog(audit);
       setAccountEnabled(status?.enabled ?? match?.enabled ?? true);
+      setDeletionStatus(status?.deletionStatus);
+      setDeletionScheduledFor(status?.deletionScheduledFor);
+      setPendingApprovals(pending);
+      setOriginalRoleTier(original?.originalRoleTier);
+      // Powers the "แสดงเฉพาะพนักงานแผนกเดียวกัน" default filter on the
+      // "แต่งตั้งเป็นหัวหน้างาน" report picker below — a sensible default,
+      // not an enforced restriction (admin can untick it to pick anyone).
+      setDeptByUser(new Map(allDepts.map((d) => [d.userId, d.department])));
+      setSelectedReportIds([]);
       setLoading(false);
     });
   };
   useEffect(load, [userId]);
 
-  // Deactivate = the "remove employee" action — disables Keycloak login
-  // only (see BulkImportService.deactivateEmployee's header comment).
-  // Never deletes enrollment/progress/audit history.
-  const deactivate = async () => {
+  const approveCertificate = async (approvalId: string) => {
+    setApprovingId(approvalId);
+    setApprovalResult(null);
+    try {
+      await api.certificates.approve(approvalId);
+      setApprovalResult("อนุมัติใบประกาศนียบัตรแล้ว");
+      load();
+    } catch (err: any) {
+      setApprovalResult(`อนุมัติไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setApprovingId(null);
+    }
+  };
+
+  const scheduleDeletion = async () => {
     setStatusSaving(true);
     setStatusResult(null);
     try {
-      await api.bulkImport.deactivateEmployee(userId, {
+      const deletion = await api.bulkImport.scheduleDeletion(userId, {
         changedByDisplayName: session?.user?.name ?? undefined,
         targetUserDisplayName: userDisplayName,
       });
-      setStatusResult("ปิดใช้งานบัญชีแล้ว — พนักงานคนนี้จะเข้าสู่ระบบไม่ได้อีก แต่ประวัติการเรียน/คะแนน/audit log ยังอยู่ครบ");
+      setStatusResult(`ตั้งเวลาลบบัญชีแล้ว บัญชีถูกปิดทันทีและจะหายจากรายชื่อวันที่ ${new Date(deletion.scheduledFor).toLocaleString("th-TH")}`);
       setConfirmingDeactivate(false);
       load();
     } catch (err: any) {
-      setStatusResult(`ปิดใช้งานไม่สำเร็จ: ${err.message}`);
+      setStatusResult(`ตั้งเวลาลบไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setStatusSaving(false);
+    }
+  };
+
+  const cancelDeletion = async () => {
+    setStatusSaving(true);
+    setStatusResult(null);
+    try {
+      await api.bulkImport.cancelDeletion(userId, {
+        changedByDisplayName: session?.user?.name ?? undefined,
+        targetUserDisplayName: userDisplayName,
+      });
+      setStatusResult("ยกเลิกการลบบัญชีแล้ว");
+      load();
+    } catch (err: any) {
+      setStatusResult(`ยกเลิกการลบไม่สำเร็จ: ${err.message}`);
     } finally {
       setStatusSaving(false);
     }
@@ -179,6 +250,38 @@ export default function AdminUserDetailPage() {
     }
   };
 
+  const toggleReportSelection = (candidateId: string) => {
+    setSelectedReportIds((prev) =>
+      prev.includes(candidateId) ? prev.filter((id) => id !== candidateId) : [...prev, candidateId]
+    );
+  };
+
+  // Atomic "แต่งตั้งเป็นหัวหน้างาน" submit — see TeamService.
+  // appointManagerWithReports's header comment for exactly what this fixes.
+  // One call, one result: either both the Keycloak role tier and every
+  // selected report's TeamMembership row are set, or the error explains
+  // which half went through.
+  const appointAsManager = async () => {
+    if (selectedReportIds.length === 0) return;
+    setAppointSaving(true);
+    setAppointResult(null);
+    try {
+      const res = await api.team.appointManager(userId, {
+        reportUserIds: selectedReportIds,
+        managerDisplayName: userDisplayName,
+        changedByDisplayName: session?.user?.name ?? undefined,
+      });
+      setAppointResult(`แต่งตั้งเป็นหัวหน้างานสำเร็จ พร้อมลูกทีม ${res.reports.length} คน`);
+      setConfirmingAppoint(false);
+      setSelectedReportIds([]);
+      load();
+    } catch (err: any) {
+      setAppointResult(`แต่งตั้งไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setAppointSaving(false);
+    }
+  };
+
   const saveRole = async () => {
     if (!pendingRole) return;
     setRoleSaving(true);
@@ -200,7 +303,46 @@ export default function AdminUserDetailPage() {
     }
   };
 
+  // "คืนค่าบทบาทเดิม" — reverts back to originalRoleTier (org_audit_logs'
+  // oldest "role" row, see api.permissions.getOriginalRoleTier) through the
+  // exact same setRoleTier mutation as a normal role change above, so the
+  // revert itself is a real Keycloak role-mapping write that gets
+  // audit-logged too, not a separate/weaker code path.
+  const restoreOriginalRole = async () => {
+    if (!originalRoleTier) return;
+    setRestoringRole(true);
+    setRoleResult(null);
+    try {
+      await api.permissions.setRoleTier(userId, {
+        roleTier: originalRoleTier,
+        changedByDisplayName: session?.user?.name ?? undefined,
+        targetUserDisplayName: userDisplayName,
+      });
+      setRoleResult(`คืนค่าบทบาทเดิมเป็น ${ROLE_LABEL[originalRoleTier]} แล้ว`);
+      setConfirmingRestoreRole(false);
+      load();
+    } catch (err: any) {
+      setRoleResult(`คืนค่าบทบาทเดิมไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setRestoringRole(false);
+    }
+  };
+
   if (loading) return <div className="p-8 text-sm text-muted">กำลังโหลด...</div>;
+
+  // Candidates for the "แต่งตั้งเป็นหัวหน้างาน" report picker — real
+  // employees only (api.team.listEmployees, the same real-Keycloak-role
+  // source every other admin employee picker on this page already uses),
+  // never the target user themselves, defaulting to their own department
+  // (a sensible default, not an enforced restriction — untick to see
+  // everyone).
+  const reportCandidates = people
+    .filter((p) => p.userId !== userId)
+    .filter((p) => !sameDeptOnly || !department || deptByUser.get(p.userId) === department)
+    .filter((p) => {
+      const q = reportSearch.trim().toLowerCase();
+      return !q || (p.userDisplayName ?? p.userId).toLowerCase().includes(q);
+    });
 
   return (
     <div className="p-8 max-w-4xl mx-auto">
@@ -260,6 +402,12 @@ export default function AdminUserDetailPage() {
               {deptSaving ? "กำลังบันทึก..." : "บันทึก"}
             </button>
           </div>
+          <p className="text-[11px] text-muted mt-3">
+            หมายเหตุ: ช่อง &quot;ตำแหน่ง&quot; นี้เป็นแค่ป้ายชื่อตำแหน่งงาน (cosmetic label) สำหรับแสดงผลเท่านั้น —
+            พิมพ์คำว่า &quot;หัวหน้างาน&quot; ที่นี่ <strong>ไม่ทำให้คนนี้กลายเป็นหัวหน้างานจริงในระบบ</strong> และจะไม่ปรากฏในรายชื่อ
+            &quot;หัวหน้างาน&quot; ที่ใดเลย ถ้าต้องการแต่งตั้งเป็นหัวหน้างานจริง ให้ใช้ปุ่ม
+            &quot;แต่งตั้งเป็นหัวหน้างาน&quot; ด้านล่าง
+          </p>
           {deptResult && <p className="text-xs text-muted mt-3">{deptResult}</p>}
         </div>
 
@@ -310,6 +458,94 @@ export default function AdminUserDetailPage() {
           {teamResult && <p className="text-xs text-muted mt-3">{teamResult}</p>}
         </div>
 
+        {/* Atomic "แต่งตั้งเป็นหัวหน้างาน" workflow — deliberately styled
+            distinct from the plain white "หัวหน้างาน / Mentor" card above
+            (this sets the real Keycloak role, that card only sets a
+            reporting-line label) and from the red "บทบาทระบบ" box below
+            (this always assigns >=1 direct report alongside the role change,
+            that box changes the role alone). See TeamService.
+            appointManagerWithReports for the data-model gap this fixes. */}
+        <div className="rounded-2xl border-2 border-teal bg-tealbg p-6">
+          <div className="flex items-center gap-2 mb-2">
+            <UserPlus size={18} className="text-teal" />
+            <span className="text-[14px] font-bold text-ink">แต่งตั้งเป็นหัวหน้างาน (Appoint as Manager)</span>
+          </div>
+          <p className="text-[12px] text-ink/80 mb-4">
+            การกระทำเดียวที่ตั้งบทบาท &quot;หัวหน้างาน&quot; ใน Keycloak <strong>และ</strong> กำหนดลูกทีมอย่างน้อย 1 คนให้พร้อมกันทันที
+            — ถ้าแต่งตั้งโดยไม่มีลูกทีมแม้แต่คนเดียว คนนี้จะไม่ปรากฏในรายชื่อ &quot;หัวหน้างาน&quot; ที่ใดในระบบเลย (บั๊กเดิมที่ฟีเจอร์นี้แก้)
+            {roleTier === "manager" && <> ผู้ใช้นี้มีบทบาทหัวหน้างานอยู่แล้ว — ใช้ฟอร์มนี้เพื่อเพิ่มลูกทีมเพิ่มเติมได้</>}
+          </p>
+
+          <div className="flex items-center gap-3 mb-3 flex-wrap">
+            <label className="flex items-center gap-1.5 text-[12px] text-ink cursor-pointer">
+              <input type="checkbox" checked={sameDeptOnly} onChange={(e) => setSameDeptOnly(e.target.checked)} />
+              แสดงเฉพาะพนักงานแผนกเดียวกัน{department ? ` (${department})` : ""}
+            </label>
+            <input
+              value={reportSearch}
+              onChange={(e) => setReportSearch(e.target.value)}
+              placeholder="ค้นหาพนักงาน..."
+              className="rounded-lg border border-gray-200 px-3 py-1.5 text-[12.5px]"
+              style={{ width: 200 }}
+            />
+          </div>
+
+          <div className="rounded-lg border border-gray-200 bg-white overflow-y-auto mb-3" style={{ maxHeight: 220 }}>
+            {reportCandidates.length === 0 ? (
+              <div className="px-3 py-3 text-[12px] text-muted text-center">
+                {sameDeptOnly && department ? "ไม่พบพนักงานในแผนกเดียวกัน — ลองยกเลิกตัวกรองแผนก" : "ไม่พบพนักงาน"}
+              </div>
+            ) : (
+              reportCandidates.map((p) => (
+                <label
+                  key={p.userId}
+                  className="flex items-center gap-2 px-3 py-2 text-[12.5px] text-ink border-b border-gray-100 last:border-0 cursor-pointer hover:bg-tealbg"
+                >
+                  <input
+                    type="checkbox"
+                    checked={selectedReportIds.includes(p.userId)}
+                    onChange={() => toggleReportSelection(p.userId)}
+                  />
+                  {p.userDisplayName ?? p.userId}
+                </label>
+              ))
+            )}
+          </div>
+
+          {!confirmingAppoint ? (
+            <button
+              onClick={() => setConfirmingAppoint(true)}
+              disabled={selectedReportIds.length === 0}
+              className="rounded-lg px-4 py-2 bg-teal text-white text-[13px] font-semibold disabled:opacity-50"
+            >
+              แต่งตั้งเป็นหัวหน้างาน ({selectedReportIds.length} คนที่เลือก)
+            </button>
+          ) : (
+            <div className="rounded-xl border border-teal bg-white p-4">
+              <p className="text-[13px] text-ink mb-3">
+                ยืนยันแต่งตั้ง <strong>{userDisplayName ?? userId}</strong> เป็นหัวหน้างาน พร้อมลูกทีม{" "}
+                <strong>{selectedReportIds.length} คน</strong>? การกระทำนี้เปลี่ยนบทบาทระบบใน Keycloak และผูกลูกทีมทันที
+              </p>
+              <div className="flex gap-2">
+                <button
+                  onClick={appointAsManager}
+                  disabled={appointSaving}
+                  className="rounded-lg px-4 py-2 bg-teal text-white text-[13px] font-semibold disabled:opacity-50"
+                >
+                  {appointSaving ? "กำลังแต่งตั้ง..." : "ยืนยันแต่งตั้ง"}
+                </button>
+                <button
+                  onClick={() => setConfirmingAppoint(false)}
+                  className="rounded-lg px-4 py-2 border border-gray-200 text-[13px] font-semibold"
+                >
+                  ยกเลิก
+                </button>
+              </div>
+            </div>
+          )}
+          {appointResult && <p className="text-xs text-muted mt-3">{appointResult}</p>}
+        </div>
+
         <div className="rounded-2xl border border-red p-6 bg-redbg">
           <div className="flex items-center gap-2 mb-2">
             <ShieldCheck size={18} className="text-red" />
@@ -334,12 +570,33 @@ export default function AdminUserDetailPage() {
                 ))}
               </select>
               <button
-                onClick={() => setConfirmingRole(true)}
+                onClick={() => {
+                  setConfirmingRole(true);
+                  setConfirmingRestoreRole(false);
+                }}
                 disabled={!pendingRole}
                 className="rounded-lg px-4 py-2 bg-red text-white text-[13px] font-semibold disabled:opacity-50"
               >
                 เปลี่ยนบทบาท
               </button>
+              {/* Only shown when org_audit_logs actually has a "role" change
+                  recorded for this user AND that original value differs from
+                  the current one — nothing to restore otherwise (see
+                  PermissionsService.getOriginalRoleTier). Mutually exclusive
+                  with the normal "เปลี่ยนบทบาท" confirm above (each open
+                  closes the other) so the two confirm boxes can never both
+                  be on screen at once. */}
+              {originalRoleTier && originalRoleTier !== roleTier && !confirmingRestoreRole && (
+                <button
+                  onClick={() => {
+                    setConfirmingRestoreRole(true);
+                    setConfirmingRole(false);
+                  }}
+                  className="rounded-lg px-4 py-2 border border-teal text-teal text-[13px] font-semibold"
+                >
+                  คืนค่าบทบาทเดิม: {ROLE_LABEL[originalRoleTier]}
+                </button>
+              )}
             </div>
           ) : (
             <div className="rounded-xl border border-red bg-white p-4">
@@ -365,21 +622,72 @@ export default function AdminUserDetailPage() {
               </div>
             </div>
           )}
+          {confirmingRestoreRole && originalRoleTier && !confirmingRole && (
+            <div className="rounded-xl border border-teal bg-white p-4 mt-3">
+              <p className="text-[13px] text-ink mb-3">
+                คืนค่าบทบาทของ <strong>{userDisplayName ?? userId}</strong> กลับเป็นค่าเดิมก่อนถูกแก้ไขครั้งแรก — จาก{" "}
+                <strong>{roleTier ? ROLE_LABEL[roleTier] : "-"}</strong> เป็น <strong>{ROLE_LABEL[originalRoleTier]}</strong>?
+                การกระทำนี้เปลี่ยนสิทธิ์เข้าถึงทั้งระบบของบัญชีนี้ทันที เหมือนการเปลี่ยนบทบาทปกติ
+              </p>
+              <div className="flex gap-2">
+                <button
+                  onClick={restoreOriginalRole}
+                  disabled={restoringRole}
+                  className="rounded-lg px-4 py-2 bg-teal text-white text-[13px] font-semibold disabled:opacity-50"
+                >
+                  {restoringRole ? "กำลังคืนค่า..." : "ยืนยันคืนค่าบทบาทเดิม"}
+                </button>
+                <button
+                  onClick={() => setConfirmingRestoreRole(false)}
+                  className="rounded-lg px-4 py-2 border border-gray-200 text-[13px] font-semibold"
+                >
+                  ยกเลิก
+                </button>
+              </div>
+            </div>
+          )}
           {roleResult && <p className="text-xs text-muted mt-3">{roleResult}</p>}
         </div>
 
         <div className="rounded-2xl border border-red p-6 bg-redbg">
           <div className="flex items-center gap-2 mb-2">
             <UserX size={18} className="text-red" />
-            <span className="text-[14px] font-bold text-ink">ลบ / ปิดใช้งานพนักงาน</span>
+            <span className="text-[14px] font-bold text-ink">ลบผู้ใช้แบบรอ 15 วัน</span>
           </div>
           <p className="text-[12px] text-muted mb-4">
             สถานะปัจจุบัน:{" "}
-            <strong>{accountEnabled === undefined ? "กำลังตรวจสอบ..." : accountEnabled ? "ใช้งานอยู่" : "ปิดใช้งานแล้ว"}</strong> —
-            การปิดใช้งานจะบล็อกการเข้าสู่ระบบของบัญชีนี้ทันที <strong>แต่ไม่ลบข้อมูล</strong> ประวัติการเรียน คะแนนแบบทดสอบ
-            ใบรับรอง และ audit log ของพนักงานคนนี้ยังคงอยู่ในระบบครบถ้วน สามารถเปิดใช้งานกลับได้ทุกเมื่อ
+            <strong>
+              {deletionStatus
+                ? deletionStatus === "processing"
+                  ? "กำลังลบ"
+                  : "รอลบ"
+                : accountEnabled === undefined
+                  ? "กำลังตรวจสอบ..."
+                  : accountEnabled
+                    ? "ใช้งานอยู่"
+                    : "ปิดใช้งานแล้ว"}
+            </strong>
+            {deletionStatus && deletionScheduledFor && (
+              <> — กำหนดลบวันที่ <strong>{new Date(deletionScheduledFor).toLocaleString("th-TH")}</strong></>
+            )}
+            {!deletionStatus && (
+              <> — เมื่อยืนยัน บัญชีจะถูกปิดและยกเลิก session ทันที จากนั้นลบออกจาก Keycloak เมื่อครบ 15 วัน</>
+            )}
+            <br />ประวัติการเรียน คะแนน ใบรับรอง และ audit log จะยังคงอยู่เพื่อการตรวจสอบและข้อกำหนดการเก็บรักษาข้อมูล
           </p>
-          {accountEnabled === false ? (
+          {deletionStatus ? (
+            <button
+              onClick={cancelDeletion}
+              disabled={statusSaving || deletionStatus === "processing"}
+              className="rounded-lg px-4 py-2 bg-amber text-white text-[13px] font-semibold disabled:opacity-50"
+            >
+              {deletionStatus === "processing"
+                ? "กำลังดำเนินการลบ"
+                : statusSaving
+                  ? "กำลังยกเลิก..."
+                  : "ยกเลิกการลบ"}
+            </button>
+          ) : accountEnabled === false ? (
             <button
               onClick={reactivate}
               disabled={statusSaving}
@@ -393,21 +701,21 @@ export default function AdminUserDetailPage() {
               disabled={accountEnabled === undefined}
               className="rounded-lg px-4 py-2 bg-red text-white text-[13px] font-semibold disabled:opacity-50"
             >
-              ปิดใช้งานบัญชี (ลบพนักงาน)
+              ลบผู้ใช้
             </button>
           ) : (
             <div className="rounded-xl border border-red bg-white p-4">
               <p className="text-[13px] text-ink mb-3">
-                ยืนยันปิดใช้งานบัญชีของ <strong>{userDisplayName ?? userId}</strong>? พนักงานคนนี้จะเข้าสู่ระบบไม่ได้ทันที
-                จนกว่าจะมีการเปิดใช้งานกลับ
+                ยืนยันลบผู้ใช้ <strong>{userDisplayName ?? userId}</strong>? บัญชีจะเข้าสู่ระบบไม่ได้ทันทีและจะแสดงสถานะ
+                <strong> รอลบ</strong> เป็นเวลา 15 วัน ระหว่างนี้ผู้ดูแลระบบสามารถยกเลิกได้
               </p>
               <div className="flex gap-2">
                 <button
-                  onClick={deactivate}
+                  onClick={scheduleDeletion}
                   disabled={statusSaving}
                   className="rounded-lg px-4 py-2 bg-red text-white text-[13px] font-semibold disabled:opacity-50"
                 >
-                  {statusSaving ? "กำลังปิดใช้งาน..." : "ยืนยันปิดใช้งาน"}
+                  {statusSaving ? "กำลังตั้งเวลาลบ..." : "ยืนยันลบใน 15 วัน"}
                 </button>
                 <button
                   onClick={() => setConfirmingDeactivate(false)}
@@ -419,6 +727,43 @@ export default function AdminUserDetailPage() {
             </div>
           )}
           {statusResult && <p className="text-xs text-muted mt-3">{statusResult}</p>}
+        </div>
+
+        <div className="rounded-2xl border border-gray-200 bg-white p-6">
+          <div className="flex items-center gap-2 mb-2">
+            <Award size={18} className="text-teal" />
+            <span className="text-[14px] font-bold text-ink">ใบประกาศนียบัตรรออนุมัติ</span>
+          </div>
+          <p className="text-[12px] text-muted mb-4">
+            พนักงานคนนี้ผ่าน/เรียนจบรายวิชาต่อไปนี้แล้ว แต่ยังไม่ได้รับใบประกาศนียบัตรจริง — ต้องให้แอดมินอนุมัติก่อนจึงจะออกใบประกาศนียบัตรและปรากฏในรายการของพนักงาน
+          </p>
+          {pendingApprovals.length === 0 ? (
+            <div className="text-[12px] text-muted">ไม่มีรายการรออนุมัติ</div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {pendingApprovals.map((a) => (
+                <div
+                  key={a.approvalId}
+                  className="rounded-lg bg-[#F5F6F8] px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap"
+                >
+                  <div className="text-[12.5px] text-ink">
+                    <strong>{a.courseTitle}</strong>
+                    <div className="text-[11px] text-muted mt-0.5">
+                      ผ่านเมื่อ {new Date(a.eligibleAt).toLocaleString("th-TH")}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => approveCertificate(a.approvalId)}
+                    disabled={approvingId === a.approvalId}
+                    className="rounded-lg px-3 py-1.5 bg-teal text-white text-[12px] font-semibold disabled:opacity-50"
+                  >
+                    {approvingId === a.approvalId ? "กำลังอนุมัติ..." : "อนุมัติใบประกาศนียบัตร"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {approvalResult && <p className="text-xs text-muted mt-3">{approvalResult}</p>}
         </div>
 
         <div className="rounded-2xl border border-gray-200 bg-white p-6">

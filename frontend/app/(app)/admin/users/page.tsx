@@ -2,9 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Building2, GraduationCap, ListChecks, Search, UserPlus } from "lucide-react";
+import { Building2, GraduationCap, ListChecks, Search, Trash2, UserPlus } from "lucide-react";
+import { useSession } from "next-auth/react";
 import { api, Course, RoleTier } from "@/lib/api";
 import { CreateEmployeePanel } from "@/components/admin/CreateEmployeePanel";
+import { PendingSsoUsersPanel } from "@/components/admin/PendingSsoUsersPanel";
 import { DepartmentAssignmentPanel } from "@/components/admin/DepartmentAssignmentPanel";
 import { SupervisorAssignmentPanel } from "@/components/admin/SupervisorAssignmentPanel";
 import { EmployeeGoalPanel } from "@/components/admin/EmployeeGoalPanel";
@@ -36,7 +38,16 @@ interface DirectoryRow {
   department?: string;
   position?: string;
   enabled: boolean;
+  online: boolean;
+  deletionStatus?: "pending" | "processing";
+  deletionScheduledFor?: string;
 }
+
+// Kept in sync with backend/src/presence/presence.service.ts's
+// HEARTBEAT_INTERVAL_MS-driven ONLINE_WINDOW_MS (90s) — this page doesn't
+// otherwise auto-refresh, so without a light poll here the "ออนไลน์" column
+// would only ever reflect whoever was online at the moment this page loaded.
+const DIRECTORY_REFRESH_INTERVAL_MS = 30 * 1000;
 
 // Directory table (P3 of the admin/users brief) — previously there was no
 // single place to see every real user in the system; each HR form below
@@ -46,35 +57,66 @@ interface DirectoryRow {
 // backend aggregation needed since all 3 lists are already small (dozens of
 // users at this app's real scale).
 function UserDirectory({ refreshKey }: { refreshKey: number }) {
+  const { data: session } = useSession();
   const [rows, setRows] = useState<DirectoryRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [deletionActionUserId, setDeletionActionUserId] = useState<string | null>(null);
+  const [deletionResult, setDeletionResult] = useState<string | null>(null);
 
   useEffect(() => {
-    setLoading(true);
-    Promise.all([api.permissions.listUsers(), api.admin.listAllUserDepartments(), api.team.listAllMemberships()]).then(
-      ([users, depts, memberships]) => {
-        const deptByUser = new Map(depts.map((d) => [d.userId, d]));
-        const membershipByUser = new Map(memberships.map((m) => [m.userId, m]));
-        setRows(
-          users.map((u) => {
-            const dept = deptByUser.get(u.userId);
-            const membership = membershipByUser.get(u.userId);
-            return {
-              userId: u.userId,
-              userDisplayName: u.userDisplayName,
-              roleTier: u.roleTier,
-              department: dept?.department,
-              position: dept?.position ?? membership?.position,
-              enabled: u.enabled,
-            };
-          })
-        );
-        setLoading(false);
-      }
-    );
+    let cancelled = false;
+
+    const load = (showLoading: boolean) => {
+      if (showLoading) setLoading(true);
+      Promise.all([
+        api.permissions.listUsers(),
+        api.admin.listAllUserDepartments(),
+        api.team.listAllMemberships(),
+        api.bulkImport.listPendingDeletions(),
+      ]).then(
+        ([users, depts, memberships, pendingDeletions]) => {
+          if (cancelled) return;
+          const deptByUser = new Map(depts.map((d) => [d.userId, d]));
+          const membershipByUser = new Map(memberships.map((m) => [m.userId, m]));
+          const deletionByUser = new Map(pendingDeletions.map((d) => [d.userId, d]));
+          setRows(
+            users.map((u) => {
+              const dept = deptByUser.get(u.userId);
+              const membership = membershipByUser.get(u.userId);
+              const deletion = deletionByUser.get(u.userId);
+              return {
+                userId: u.userId,
+                userDisplayName: u.userDisplayName,
+                roleTier: u.roleTier,
+                department: dept?.department,
+                position: dept?.position ?? membership?.position,
+                enabled: u.enabled,
+                online: u.online,
+                deletionStatus: deletion?.status,
+                deletionScheduledFor: deletion?.scheduledFor,
+              };
+            })
+          );
+          if (showLoading) setLoading(false);
+        }
+      );
+    };
+
     // refreshKey bumps after CreateEmployeePanel successfully creates someone,
     // so the newly created user shows up here without a manual page reload.
+    load(true);
+
+    // This page didn't otherwise auto-refresh — without this, "ออนไลน์"
+    // would only ever reflect who was online at the moment the page loaded.
+    // No loading spinner on these ticks; a full silent refetch is cheap
+    // enough at this app's real scale (dozens of users).
+    const interval = setInterval(() => load(false), DIRECTORY_REFRESH_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, [refreshKey]);
 
   const filtered = useMemo(() => {
@@ -88,6 +130,53 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
     );
   }, [rows, search]);
 
+  const scheduleDeletion = async (row: DirectoryRow) => {
+    if (!window.confirm(`ยืนยันลบผู้ใช้ ${row.userDisplayName}? บัญชีจะถูกปิดทันทีและลบถาวรจาก Keycloak หลัง 15 วัน`)) return;
+    setDeletionActionUserId(row.userId);
+    setDeletionResult(null);
+    try {
+      const deletion = await api.bulkImport.scheduleDeletion(row.userId, {
+        changedByDisplayName: session?.user?.name ?? undefined,
+        targetUserDisplayName: row.userDisplayName,
+      });
+      setRows((current) =>
+        current.map((item) =>
+          item.userId === row.userId
+            ? { ...item, enabled: false, deletionStatus: deletion.status, deletionScheduledFor: deletion.scheduledFor }
+            : item
+        )
+      );
+      setDeletionResult(`ตั้งเวลาลบ ${row.userDisplayName} แล้ว สามารถยกเลิกได้ก่อนครบ 15 วัน`);
+    } catch (error: any) {
+      setDeletionResult(`ตั้งเวลาลบไม่สำเร็จ: ${error.message}`);
+    } finally {
+      setDeletionActionUserId(null);
+    }
+  };
+
+  const cancelDeletion = async (row: DirectoryRow) => {
+    setDeletionActionUserId(row.userId);
+    setDeletionResult(null);
+    try {
+      const result = await api.bulkImport.cancelDeletion(row.userId, {
+        changedByDisplayName: session?.user?.name ?? undefined,
+        targetUserDisplayName: row.userDisplayName,
+      });
+      setRows((current) =>
+        current.map((item) =>
+          item.userId === row.userId
+            ? { ...item, enabled: result.enabled, deletionStatus: undefined, deletionScheduledFor: undefined }
+            : item
+        )
+      );
+      setDeletionResult(`ยกเลิกการลบ ${row.userDisplayName} แล้ว`);
+    } catch (error: any) {
+      setDeletionResult(`ยกเลิกการลบไม่สำเร็จ: ${error.message}`);
+    } finally {
+      setDeletionActionUserId(null);
+    }
+  };
+
   return (
     <div className="rounded-2xl border border-gray-200 bg-white overflow-hidden mb-8">
       <div className="px-5 py-3 border-b border-gray-200 flex items-center gap-2">
@@ -99,6 +188,7 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
           className="text-[12.5px] outline-none flex-1"
         />
       </div>
+      {deletionResult && <div className="px-5 py-2 border-b border-gray-100 text-[12px] text-muted">{deletionResult}</div>}
       {loading ? (
         <div className="px-5 py-8 text-center text-[12.5px] text-muted">กำลังโหลด...</div>
       ) : (
@@ -109,6 +199,7 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
               <th className="py-2">บทบาท</th>
               <th className="py-2">แผนก</th>
               <th className="py-2">ตำแหน่ง</th>
+              <th className="py-2">ออนไลน์</th>
               <th className="py-2 pr-5">การดำเนินการ</th>
             </tr>
           </thead>
@@ -117,7 +208,13 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
               <tr key={r.userId} className="border-b border-[#F0F0EC] last:border-0">
                 <td className="px-5 py-2.5 font-semibold text-ink">
                   {r.userDisplayName}
-                  {!r.enabled && (
+                  {r.deletionStatus ? (
+                    <span className="ml-2">
+                      <Pill tone="amber">
+                        รอลบ {r.deletionScheduledFor ? new Date(r.deletionScheduledFor).toLocaleDateString("th-TH") : ""}
+                      </Pill>
+                    </span>
+                  ) : !r.enabled && (
                     <span className="ml-2">
                       <Pill tone="red">ปิดใช้งาน</Pill>
                     </span>
@@ -126,16 +223,46 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
                 <td className="py-2.5"><Pill tone="neutral">{ROLE_LABEL[r.roleTier]}</Pill></td>
                 <td className="py-2.5 text-muted">{r.department ?? "-"}</td>
                 <td className="py-2.5 text-muted">{r.position ?? "-"}</td>
+                <td className="py-2.5">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className={`inline-block w-2 h-2 rounded-full ${r.online ? "bg-teal" : "bg-gray-300"}`}
+                      aria-hidden="true"
+                    />
+                    <span className={r.online ? "text-teal font-semibold" : "text-muted"}>
+                      {r.online ? "ออนไลน์" : "ออฟไลน์"}
+                    </span>
+                  </span>
+                </td>
                 <td className="py-2.5 pr-5">
-                  <Link href={`/admin/users/${r.userId}`} className="text-[11.5px] font-semibold text-teal">
-                    แก้ไข
-                  </Link>
+                  <div className="flex items-center gap-3">
+                    <Link href={`/admin/users/${r.userId}`} className="text-[11.5px] font-semibold text-teal">
+                      แก้ไข
+                    </Link>
+                    {r.deletionStatus ? (
+                      <button
+                        onClick={() => void cancelDeletion(r)}
+                        disabled={deletionActionUserId === r.userId || r.deletionStatus === "processing"}
+                        className="text-[11.5px] font-semibold text-amber disabled:opacity-50"
+                      >
+                        {r.deletionStatus === "processing" ? "กำลังลบ" : "ยกเลิกการลบ"}
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => void scheduleDeletion(r)}
+                        disabled={deletionActionUserId === r.userId}
+                        className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-red disabled:opacity-50"
+                      >
+                        <Trash2 size={12} /> ลบ
+                      </button>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-5 py-8 text-center text-muted">ไม่พบผู้ใช้ที่ตรงกับคำค้นหา</td>
+                <td colSpan={6} className="px-5 py-8 text-center text-muted">ไม่พบผู้ใช้ที่ตรงกับคำค้นหา</td>
               </tr>
             )}
           </tbody>
@@ -164,6 +291,8 @@ export default function AdminUsersPage() {
       <p className="text-[13px] text-muted mb-6">
         สร้างผู้ใช้ใหม่ และเครื่องมือ HR สำหรับพนักงานที่มีอยู่แล้วในระบบ — แยกจากการสร้างรายวิชาใหม่
       </p>
+
+      <PendingSsoUsersPanel onResolved={() => setDirectoryRefreshKey((k) => k + 1)} />
 
       <UserDirectory refreshKey={directoryRefreshKey} />
 

@@ -15,6 +15,9 @@ import { DEPARTMENTS, Department } from "../department/user-department.entity";
 import { AuditModule } from "../audit/audit.module";
 import { AuditService } from "../audit/audit.service";
 import { LogsPiiAccess } from "../audit/pii-access.decorator";
+import { UserDeletionRequest } from "./user-deletion-request.entity";
+import { UserDeletionController } from "./user-deletion.controller";
+import { UserDeletionService } from "./user-deletion.service";
 
 // เดียวกับ employees_template.csv แต่มีแถวตัวอย่างที่กรอกครบ (org_unit_slug=hrm
 // เป็น slug จริงจาก org_unit_slugs_reference.csv) ให้แอดมินเห็นรูปแบบข้อมูล
@@ -65,6 +68,28 @@ class CreateEmployeeDto {
   @IsOptional() @IsString() createdByDisplayName?: string;
 }
 
+// Same shape as CreateEmployeeDto MINUS username/firstName/lastName/email —
+// this is for a user Keycloak's "microsoft" IdP broker already created a
+// local account for on their first Entra ID SSO login. Nothing in this app
+// ever runs for that broker-created-account event, so the person can log in
+// but has no user_department row, no user_org_units row, and no realm role
+// tier beyond the built-in default-roles-netka-academy — invisible on the
+// admin employee directory and unauthorized for almost everything. Confirmed
+// 3 ก.ย. 2569 against a real user, fixed by hand that day via direct
+// DB/Keycloak-admin-API writes before this endpoint existed — see
+// claimPendingSsoUser() below, which does the exact same 3 writes through
+// the normal service layer instead of raw SQL.
+class ClaimPendingSsoUserDto {
+  @IsIn(TIER_ROLES, { message: `role_level ต้องเป็นหนึ่งใน ${TIER_ROLES.join("/")}` }) roleLevel: string;
+  @IsString() @IsNotEmpty({ message: "org_unit_slug ห้ามว่าง" }) orgUnitId: string;
+  @IsIn(DEPARTMENTS, { message: `department ต้องเป็นหนึ่งใน ${DEPARTMENTS.join(", ")}` }) department: Department;
+  @IsOptional() @IsString() position?: string;
+
+  // Same convention as CreateEmployeeDto.createdByDisplayName above — req.user
+  // only carries sub/email/roles, not a display name.
+  @IsOptional() @IsString() changedByDisplayName?: string;
+}
+
 // Body for both POST .../deactivate and POST .../reactivate — same shape as
 // SetRoleTierDto's display-name convention (permissions.controller.ts):
 // req.user only carries sub/email/roles (see keycloak.guard.ts), not a
@@ -104,7 +129,8 @@ export class BulkImportService {
     @InjectRepository(ImportJob) private jobRepo: Repository<ImportJob>,
     private keycloak: KeycloakAdminClient,
     private departments: DepartmentService,
-    private audit: AuditService
+    private audit: AuditService,
+    private deletions: UserDeletionService
   ) {}
 
   // Return type extends ImportJob with an extra `temporaryPassword` per
@@ -236,13 +262,103 @@ export class BulkImportService {
     };
   }
 
+  // Every Keycloak realm user with NO user_department row — i.e. every
+  // account the "microsoft" IdP broker auto-created on first SSO login (or
+  // any other path) that an admin has never run through createEmployee()/
+  // import()/claimPendingSsoUser() below. user_department is the right
+  // table to diff against (not user_org_units, not role mappings) because
+  // DepartmentService.setUserDepartment() is the one write every one of
+  // those 3 provisioning paths always performs — see CreateEmployeeDto's
+  // comment above for why that row specifically is the "fully provisioned"
+  // marker this app already relies on elsewhere (DashboardService.inScope()).
+  //
+  // N+1 federated-identity lookup below is deliberately fine here: this list
+  // is already filtered down to the small "not yet set up" subset (a
+  // handful of people at a time in practice), not the full realm (~55
+  // employees) — no pagination/batching needed at this scale.
+  async listPendingSsoUsers(): Promise<
+    {
+      userId: string;
+      username: string;
+      email?: string;
+      firstName?: string;
+      lastName?: string;
+      createdAt?: string;
+      isFederated: boolean;
+      identityProvider?: string;
+    }[]
+  > {
+    const [users, depts] = await Promise.all([this.keycloak.listAllUsers(), this.departments.listAllUserDepartments()]);
+    const claimedUserIds = new Set(depts.map((d) => d.userId));
+    const candidates = users
+      .filter((u) => !claimedUserIds.has(u.id))
+      // Newest account first — the admin most likely cares about who just
+      // signed up, not a stale account nobody's gotten around to fixing.
+      .sort((a, b) => (b.createdTimestamp ?? 0) - (a.createdTimestamp ?? 0));
+
+    return Promise.all(
+      candidates.map(async (u) => {
+        const identities = await this.keycloak.getUserFederatedIdentities(u.id);
+        return {
+          userId: u.id,
+          username: u.username,
+          email: u.email,
+          firstName: u.firstName,
+          lastName: u.lastName,
+          createdAt: u.createdTimestamp ? new Date(u.createdTimestamp).toISOString() : undefined,
+          isFederated: identities.length > 0,
+          identityProvider: identities[0]?.identityProvider,
+        };
+      })
+    );
+  }
+
+  // Resolves one pending-SSO account (see listPendingSsoUsers above) into a
+  // fully provisioned employee — same role/department/org-unit writes as
+  // createEmployee(), MINUS Keycloak user creation and therefore MINUS the
+  // rollback-delete-on-failure step: the Keycloak account here already
+  // exists (created by the "microsoft" IdP broker on first login, not by
+  // this app), so there is no new Keycloak account to clean up if this
+  // fails partway — a failure just leaves the person exactly as "pending"
+  // as they were before, safe to retry.
+  async claimPendingSsoUser(
+    userId: string,
+    dto: ClaimPendingSsoUserDto,
+    changedBy?: string,
+    changedByDisplayName?: string
+  ): Promise<{ userId: string; roleLevel: string; department: Department; position?: string; orgUnitId: string }> {
+    const user = await this.keycloak.getUser(userId);
+    if (!user) throw new NotFoundException(`ไม่พบผู้ใช้นี้ใน Keycloak (userId: ${userId})`);
+
+    const orgUnit = await this.orgUnitRepo.findOneBy({ orgUnitId: dto.orgUnitId });
+    if (!orgUnit) throw new BadRequestException(`org_unit_slug "${dto.orgUnitId}" ไม่มีอยู่จริง`);
+
+    await this.keycloak.setUserRealmRole(userId, dto.roleLevel, TIER_ROLES);
+    await this.departments.setUserDepartment(userId, dto.department, dto.position, changedBy, changedByDisplayName);
+    await this.userOrgUnitRepo.save(
+      this.userOrgUnitRepo.create({ userId, orgUnitId: dto.orgUnitId, position: dto.position || undefined })
+    );
+
+    return { userId, roleLevel: dto.roleLevel, department: dto.department, position: dto.position, orgUnitId: dto.orgUnitId };
+  }
+
   // Real Keycloak enabled/disabled flag for one user — used by the admin
   // user-detail page to render the correct "ปิดใช้งานบัญชี" vs
   // "เปิดใช้งานอีกครั้ง" button without guessing from local state.
-  async getEmployeeStatus(userId: string): Promise<{ userId: string; enabled: boolean }> {
-    const user = await this.keycloak.getUser(userId);
+  async getEmployeeStatus(userId: string): Promise<{
+    userId: string;
+    enabled: boolean;
+    deletionStatus?: "pending" | "processing";
+    deletionScheduledFor?: Date;
+  }> {
+    const [user, deletion] = await Promise.all([this.keycloak.getUser(userId), this.deletions.getPending(userId)]);
     if (!user) throw new NotFoundException(`ไม่พบผู้ใช้นี้ใน Keycloak (userId: ${userId})`);
-    return { userId, enabled: user.enabled ?? true };
+    return {
+      userId,
+      enabled: user.enabled ?? true,
+      deletionStatus: deletion?.status as "pending" | "processing" | undefined,
+      deletionScheduledFor: deletion?.scheduledFor,
+    };
   }
 
   // Safe "remove an employee" default — see keycloak-admin.client.ts's
@@ -287,6 +403,9 @@ export class BulkImportService {
     changedByDisplayName?: string,
     targetUserDisplayName?: string
   ): Promise<{ userId: string; enabled: boolean }> {
+    if (await this.deletions.getPending(userId)) {
+      throw new BadRequestException("บัญชีนี้อยู่ในสถานะรอลบ กรุณายกเลิกการลบก่อนเปิดใช้งาน");
+    }
     const user = await this.keycloak.getUser(userId);
     if (!user) throw new NotFoundException(`ไม่พบผู้ใช้นี้ใน Keycloak (userId: ${userId})`);
     await this.keycloak.setUserEnabled(userId, true);
@@ -313,6 +432,12 @@ export class BulkImportService {
 // POST /org-units/employees/:userId/deactivate — "ลบ/ปิดใช้งาน" พนักงาน (safe default — ดู
 //   BulkImportService.deactivateEmployee: ปิดล็อกอินเท่านั้น ไม่แตะประวัติการเรียน/audit log)
 // POST /org-units/employees/:userId/reactivate — เปิดใช้งานอีกครั้ง
+// GET  /org-units/employees/pending-sso   — รายชื่อบัญชี Keycloak ที่ Microsoft Entra ID SSO broker
+//   สร้างอัตโนมัติตอน login ครั้งแรก แต่ยังไม่มีแถวใน user_department (แอดมินยังไม่ได้ตั้งค่า
+//   บทบาท/แผนก/หน่วยงาน) — ดู BulkImportService.listPendingSsoUsers
+// POST /org-units/employees/:userId/claim — แอดมิน "รับรอง" บัญชี pending-SSO ข้างต้น กำหนด
+//   บทบาท/แผนก/หน่วยงานให้ครบ โดยไม่สร้างบัญชี Keycloak ใหม่ (มีอยู่แล้วจาก SSO) — ดู
+//   BulkImportService.claimPendingSsoUser
 @Controller("org-units/employees")
 export class BulkImportController {
   constructor(private readonly service: BulkImportService) {}
@@ -321,6 +446,16 @@ export class BulkImportController {
   @Roles("admin")
   createEmployee(@Body() dto: CreateEmployeeDto, @Req() req: any) {
     return this.service.createEmployee(dto, req.user?.sub, dto.createdByDisplayName);
+  }
+
+  // Static "pending-sso" segment is declared before any single-segment
+  // ":userId" route would be (there isn't one on this controller, but this
+  // keeps the ordering safe if one's ever added) — Nest matches routes in
+  // declaration order, so a literal segment always needs to come first.
+  @Get("pending-sso")
+  @Roles("admin")
+  pendingSso() {
+    return this.service.listPendingSsoUsers();
   }
 
   @Get("import-template")
@@ -369,11 +504,20 @@ export class BulkImportController {
   reactivate(@Param("userId") userId: string, @Body() dto: SetAccountStatusDto, @Req() req: any) {
     return this.service.reactivateEmployee(userId, req.user?.sub, dto.changedByDisplayName, dto.targetUserDisplayName);
   }
+
+  // Turns one pending-SSO row from GET pending-sso above into a fully
+  // provisioned employee — see BulkImportService.claimPendingSsoUser.
+  @Post(":userId/claim")
+  @Roles("admin")
+  @LogsPiiAccess()
+  claim(@Param("userId") userId: string, @Body() dto: ClaimPendingSsoUserDto, @Req() req: any) {
+    return this.service.claimPendingSsoUser(userId, dto, req.user?.sub, dto.changedByDisplayName);
+  }
 }
 
 @Module({
-  imports: [TypeOrmModule.forFeature([OrgUnit, UserOrgUnit, ImportJob]), DepartmentModule, AuditModule],
-  controllers: [BulkImportController],
-  providers: [BulkImportService, KeycloakAdminClient],
+  imports: [TypeOrmModule.forFeature([OrgUnit, UserOrgUnit, ImportJob, UserDeletionRequest]), DepartmentModule, AuditModule],
+  controllers: [BulkImportController, UserDeletionController],
+  providers: [BulkImportService, UserDeletionService, KeycloakAdminClient],
 })
 export class BulkImportModule {}
