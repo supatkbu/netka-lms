@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, Req } from "@nestjs/common";
 import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Min } from "class-validator";
 import { TrainingSessionsService } from "./training-sessions.service";
 import { Roles } from "../auth/roles.guard";
@@ -6,7 +6,13 @@ import { Roles } from "../auth/roles.guard";
 // §6 API table (ONSITE_TRAINING_SESSION_DESIGN.md):
 //   POST   /training-sessions                                admin
 //   PATCH  /training-sessions/:id                             admin
+//   DELETE /training-sessions/:id                             admin (already-cancelled rounds only)
 //   GET    /training-sessions?lessonId=                       any logged-in user
+//   GET    /training-sessions?courseId=                       any logged-in user
+//   GET    /training-sessions/admin/open                      admin
+//     (courseId added so the course detail page can show every Workshop
+//     Lesson's rounds at once, not just one Lesson's — see
+//     TrainingSessionsService.listForCourse)
 //   POST   /training-sessions/:id/book                        employee
 //   DELETE /training-sessions/:id/book                        employee (own booking only)
 //   GET    /training-sessions/:id/bookings                    admin
@@ -114,12 +120,32 @@ export class TrainingSessionsController {
     return this.service.update(id, dto);
   }
 
+  // True hard delete — only for rounds already cancelled (service enforces
+  // this); use PATCH .../:id {status:"cancelled"} first for a live round.
+  @Delete(":id")
+  @Roles("admin")
+  deleteSession(@Param("id") id: string) {
+    return this.service.deleteSession(id);
+  }
+
+  @Get("admin/open")
+  @Roles("admin")
+  listScheduledForAdmin(@Req() req: any) {
+    return this.service.listScheduledForAdmin(req.user?.sub);
+  }
+
   // Open to any logged-in user (no @Roles(...) — matches §6's "ทุกคนที่
   // login") since every role needs to be able to see open rounds for a
-  // Workshop Lesson they're taking, not just employees.
+  // Workshop Lesson they're taking, not just employees. Accepts EITHER
+  // lessonId (single Lesson's rounds, used by the in-lesson-player
+  // TrainingSessionPicker) OR courseId (every Workshop Lesson's rounds
+  // under that course at once, used by the course detail page) — exactly
+  // one of the two is expected per call.
   @Get()
-  listForLesson(@Query("lessonId") lessonId: string, @Req() req: any) {
-    return this.service.listForLesson(lessonId, req.user?.sub);
+  list(@Query("lessonId") lessonId: string, @Query("courseId") courseId: string, @Req() req: any) {
+    if (lessonId) return this.service.listForLesson(lessonId, req.user?.sub);
+    if (courseId) return this.service.listForCourse(courseId, req.user?.sub);
+    throw new BadRequestException("ต้องระบุ lessonId หรือ courseId");
   }
 
   // No @Roles(...) — open to any logged-in user, same convention as

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Controller, Get, Post, Patch, Param, Body, Module, UseGuards, Req, Query, ForbiddenException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, Controller, Delete, Get, Post, Patch, Param, Body, Module, UseGuards, Req, Query, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
 import { In, Repository } from "typeorm";
 import { IsArray, IsDateString, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, Max, Min } from "class-validator";
@@ -442,9 +442,26 @@ export class CoursesService {
   // for anyone not in one of those departments — no department on file means
   // no access to a department-restricted course, same "no fabricated
   // enforcement without real data" rule as mandatory-course auto-enrollment.
-  async list(userId?: string) {
+  async list(userId?: string, isAdmin = false) {
     const all = await this.mapAll();
     const published = all.filter((c) => c.status === "published");
+    if (isAdmin) {
+      // Admin bypass for both lock mechanisms, own-access only —
+      // CoursesController.list() only passes isAdmin=true here when there's
+      // no ?userId= impersonation target (isAdmin && !requestedUserId), so
+      // this never fires while an admin is previewing "as" an employee.
+      // Skips the department-visibility filter entirely and reports every
+      // published course as unlocked, same response shape as the non-admin
+      // branches below so the frontend needs no admin-specific case.
+      return published.map((course) => ({
+        ...course,
+        prerequisites: course.prerequisiteCourseId
+          ? [{ courseId: course.prerequisiteCourseId, code: course.prerequisiteCourseCode, title: course.prerequisiteCourseTitle, satisfied: true }]
+          : [],
+        locked: false,
+        lockReason: undefined,
+      }));
+    }
     const userDept = userId ? await this.departments.getUserDepartment(userId) : null;
     const visible = published.filter(
       (c) => c.visibility !== "department" || (userDept && c.visibleDepartments?.includes(userDept.department))
@@ -857,7 +874,13 @@ export class CoursesService {
 
   async getVisibleCourse(courseId: string, userId?: string, isAdmin = false) {
     const course = await this.get(courseId);
-    if (isAdmin) return course;
+    if (isAdmin) {
+      // Same own-access-only bypass as list() (see comment there) — still
+      // skips the published-status/department-visibility gates below, plus
+      // now explicitly reports an unlocked state for a consistent response
+      // shape with the non-admin path.
+      return { ...course, locked: false, lockReason: undefined };
+    }
     if (course.status !== "published") throw new NotFoundException("Course not found");
     if (course.visibility === "department") {
       const userDepartment = userId ? await this.departments.getUserDepartment(userId) : null;
@@ -865,7 +888,18 @@ export class CoursesService {
         throw new NotFoundException("Course not found");
       }
     }
-    return course;
+    // Authoritative locked/lockReason field — GET /courses (list(), above)
+    // already computes this via the same checkPrerequisite call; GET
+    // /courses/:id previously returned no such field at all, forcing the
+    // frontend course-detail page to independently recompute it client-side.
+    if (!course.prerequisiteCourseId) {
+      return { ...course, locked: false, lockReason: undefined };
+    }
+    if (!userId) {
+      return { ...course, locked: true, lockReason: "ต้องเข้าสู่ระบบเพื่อยืนยัน prerequisite" };
+    }
+    const gate = await this.enrollments.checkPrerequisite(userId, course.courseId);
+    return { ...course, locked: !gate.satisfied, lockReason: gate.satisfied ? undefined : gate.message };
   }
 
   /**
@@ -907,32 +941,42 @@ export class CoursesService {
     );
 
     let affectedUsers = 0;
+    const skipped: { userId: string; reason: string }[] = [];
     for (const userId of userIds) {
       const existing = await this.enrollments.findAllForUser(userId);
-      if (existing.some((e) => e.courseId === courseId)) continue;
+      if (existing.some((e) => e.courseId === courseId)) {
+        skipped.push({ userId, reason: "ลงทะเบียนรายวิชานี้ไว้แล้ว" });
+        continue;
+      }
       try {
-        await this.enrollments.create({
-          userId,
-          courseId,
-          type: "assigned",
-          assignedBy: dto.assignedBy,
-          assignedByDisplayName: dto.assignedByDisplayName,
-          assignmentType: dto.assignmentType,
-          dueDate: dto.dueDate,
-          reason: dto.reason,
-          assignmentId: assignment.assignmentId,
-        });
+        await this.enrollments.create(
+          {
+            userId,
+            courseId,
+            type: "assigned",
+            assignedBy: dto.assignedBy,
+            assignedByDisplayName: dto.assignedByDisplayName,
+            assignmentType: dto.assignmentType,
+            dueDate: dto.dueDate,
+            reason: dto.reason,
+            assignmentId: assignment.assignmentId,
+          },
+          // Admin-directed assignment is a deliberate override — unlike
+          // self-enroll, it should not be blocked by the prerequisite/
+          // visibility gates (checkPrerequisite/isVisibleToUser) a learner
+          // enrolling themselves still respects. Any remaining failure here
+          // (e.g. Moodle enrolment error) is still surfaced via `skipped`.
+          true
+        );
         affectedUsers++;
-      } catch {
-        // Prerequisite not met or course not visible to this department —
-        // same real gates self-enroll respects, so this user is skipped
-        // rather than force-enrolled around them.
+      } catch (err: any) {
+        skipped.push({ userId, reason: err?.message ?? "ไม่ทราบสาเหตุ" });
       }
     }
 
     assignment.affectedUsers = affectedUsers;
     await this.assignmentRepo.save(assignment);
-    return { assignmentId: assignment.assignmentId, affectedUsers };
+    return { assignmentId: assignment.assignmentId, affectedUsers, skipped };
   }
 
   // History of past assignment batches for a course — makes the
@@ -940,6 +984,31 @@ export class CoursesService {
   // never read.
   listAssignments(courseId: string): Promise<LearningAssignment[]> {
     return this.assignmentRepo.find({ where: { courseId }, order: { createdAt: "DESC" } });
+  }
+
+  // Admin "ลบ" on a past assignment batch (frontend/app/(app)/admin/
+  // assign-course) — deletes every still-pending Enrollment this batch
+  // created (see EnrollmentsService.adminWithdrawByAssignmentId's own
+  // comment on why "passed" rows are left alone), then removes the
+  // LearningAssignment row itself. A real delete on both, not a soft-cancel,
+  // per the admin's explicit request — the point is that a cancelled
+  // assignment disappears from both this roster and the employee's own
+  // view, not that it lingers as a "withdrawn" row either place.
+  async deleteAssignment(assignmentId: string): Promise<{ revokedEnrollments: number }> {
+    const revokedEnrollments = await this.enrollments.adminWithdrawByAssignmentId(assignmentId);
+    // The Enrollment rows are the actual thing the admin sees and cares
+    // about cancelling — some already existed with an assignmentId before
+    // this LearningAssignment batch record existed at all (a data gap from
+    // before Workflow 22 started persisting it, or a batch row that
+    // otherwise never got written), so the batch row is genuinely optional:
+    // delete it if present, but a missing one must not block revoking the
+    // enrollments themselves.
+    const assignment = await this.assignmentRepo.findOneBy({ assignmentId });
+    if (!assignment && revokedEnrollments === 0) {
+      throw new BadRequestException("ไม่พบรายการมอบหมายนี้ หรือไม่มีพนักงานที่ยังสามารถยกเลิกได้แล้ว");
+    }
+    if (assignment) await this.assignmentRepo.delete({ assignmentId });
+    return { revokedEnrollments };
   }
 
   /**
@@ -1043,7 +1112,7 @@ export class CoursesController {
     if (requestedUserId && requestedUserId !== callerId && !isAdmin) {
       throw new ForbiddenException("ดู Course Catalog ของผู้ใช้อื่นไม่ได้");
     }
-    return this.service.list(requestedUserId ?? callerId);
+    return this.service.list(requestedUserId ?? callerId, isAdmin && (!requestedUserId || requestedUserId === callerId));
   }
 
   @Get("admin")
@@ -1060,7 +1129,11 @@ export class CoursesController {
       throw new ForbiddenException("ดูรายวิชาในบริบทของผู้ใช้อื่นไม่ได้");
     }
     const effectiveUserId = requestedUserId ?? callerId;
-    return this.service.getVisibleCourse(id, effectiveUserId, isAdmin && !requestedUserId);
+    return this.service.getVisibleCourse(
+      id,
+      effectiveUserId,
+      isAdmin && (!requestedUserId || requestedUserId === callerId)
+    );
   }
 
   @Patch(":id/details")
@@ -1134,6 +1207,16 @@ export class CoursesController {
   @Roles("manager", "admin")
   listAssignments(@Param("id") id: string) {
     return this.service.listAssignments(id);
+  }
+
+  // Note the path: not nested under :id (an assignmentId is already globally
+  // unique, no courseId needed to disambiguate it) — same convention as
+  // training-sessions' bookingId routes.
+  @Delete("assignments/:assignmentId")
+  @Roles("admin")
+  @Permission("มอบหมายรายวิชา")
+  deleteAssignment(@Param("assignmentId") assignmentId: string) {
+    return this.service.deleteAssignment(assignmentId);
   }
 
   @Post()

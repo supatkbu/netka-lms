@@ -5,7 +5,6 @@ import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Award, Play, Sparkles } from "lucide-react";
 import { api, Course, CourseLevel, Enrollment, ProfileSummary, RecommendedCourse } from "@/lib/api";
-import { EmployeePreviewBanner } from "@/components/ui/EmployeePreviewBanner";
 import CourseCard, { LEVEL_COLOR, LEVEL_LABEL, getCourseCardCtaLabel, getOverviewDueLabel } from "@/components/CourseCard";
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
 import { buildCatalogIndex, filterAndSortCatalog } from "@/lib/catalog-model";
@@ -30,7 +29,7 @@ export default function CatalogPage() {
 }
 
 function CatalogContent() {
-  const { userId, isPreviewing, employees, selected, setSelected, employeeListLoading, employeeListError, retryEmployeeList } = useEffectiveUserId();
+  const { userId, employeeListLoading, employeeListError, retryEmployeeList } = useEffectiveUserId();
   const searchParams = useSearchParams();
   const initialQ = searchParams.get("q") ?? "";
 
@@ -195,7 +194,6 @@ function CatalogContent() {
   return (
     <div className="p-4 md:p-8 max-w-7xl mx-auto grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-6 items-start">
       <div>
-        {isPreviewing && <EmployeePreviewBanner employees={employees} selected={selected} onChange={setSelected} />}
         <h1 className="font-bold text-2xl text-ink mb-1">เลือกรายวิชา</h1>
         <p className="text-[13px] text-muted mb-5">ค้นหารายวิชาและลงทะเบียนเรียนที่เหมาะกับคุณ</p>
 

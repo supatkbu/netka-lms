@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
-import { UserCog } from "lucide-react";
-import { api, AssignmentTargetType, AssignmentType, Course, DEPARTMENTS, RoleTier, RoleTierDefinition } from "@/lib/api";
+import { UserCog, Users } from "lucide-react";
+import { api, AssignmentTargetType, AssignmentType, Course, DEPARTMENTS, Enrollment, RoleTier, RoleTierDefinition } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
 
 // Course assignment — moved from manager to admin-only at the user's
@@ -36,6 +36,56 @@ export default function AdminAssignCoursePage() {
   const [result, setResult] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  // "รายชื่อพนักงานที่ได้รับมอบหมายไปแล้ว" — was silently missing from this
+  // page: api.enrollments.assignedByMe existed (already used by the Manager
+  // Console "team roster" — GET /enrollments?assignedBy, see
+  // EnrollmentsController) but this page never called it, so a successful
+  // assignment only ever showed the affectedUsers *count*, never the actual
+  // employee list. The bulk-assign path (CoursesService.assignCourse) also
+  // never stamps userDisplayName on the Enrollment rows it creates, so names
+  // are resolved here from the same `users` list already loaded for the
+  // target-type=user dropdown, keyed by userId.
+  const [assignedEnrollments, setAssignedEnrollments] = useState<Enrollment[]>([]);
+  const [loadingAssigned, setLoadingAssigned] = useState(false);
+  const [cancelingAssignmentId, setCancelingAssignmentId] = useState<string | null>(null);
+
+  const loadAssigned = async (adminId: string) => {
+    setLoadingAssigned(true);
+    try {
+      const data = await api.enrollments.assignedByMe(adminId);
+      setAssignedEnrollments(data);
+    } finally {
+      setLoadingAssigned(false);
+    }
+  };
+
+  // One assignmentId is one "batch" (e.g. a whole department assigned at
+  // once), not one row — canceling it revokes every still-pending Enrollment
+  // in that batch (CoursesService.deleteAssignment →
+  // EnrollmentsService.adminWithdrawByAssignmentId), not just the row
+  // clicked. Confirm dialog says so explicitly so a department/role/position
+  // assignment can't be cancelled for everyone by someone thinking they're
+  // only removing one person.
+  const handleCancelAssignment = async (assignmentId: string) => {
+    const batchSize = assignedEnrollments.filter((e) => e.assignmentId === assignmentId).length;
+    const confirmed = window.confirm(
+      batchSize > 1
+        ? `การมอบหมายนี้มีพนักงาน ${batchSize} คนในชุดเดียวกัน ยกเลิกจะกระทบทุกคนที่ยังไม่เรียนจบ/ยังไม่ถูกยกเลิก ยืนยันยกเลิกหรือไม่?`
+        : "ยืนยันยกเลิกการมอบหมายรายวิชานี้หรือไม่?"
+    );
+    if (!confirmed) return;
+    setCancelingAssignmentId(assignmentId);
+    try {
+      const { revokedEnrollments } = await api.manager.deleteAssignment(assignmentId);
+      setResult(`ยกเลิกการมอบหมายสำเร็จ — ถอนพนักงานออก ${revokedEnrollments} คน`);
+      if (session?.userId) await loadAssigned(session.userId);
+    } catch (err: any) {
+      setResult(`ยกเลิกไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setCancelingAssignmentId(null);
+    }
+  };
+
   useEffect(() => {
     api.courses.list().then(setCourses);
     api.permissions.listUsers().then(setUsers);
@@ -43,6 +93,13 @@ export default function AdminAssignCoursePage() {
       setPositions(Array.from(new Set(tiers.flatMap((t: RoleTierDefinition) => t.positions))).sort())
     );
   }, []);
+
+  useEffect(() => {
+    if (session?.userId) loadAssigned(session.userId);
+  }, [session?.userId]);
+
+  const userNameById = new Map(users.map((u) => [u.userId, u.userDisplayName]));
+  const courseTitleById = new Map(courses.map((c) => [c.courseId, `${c.code} — ${c.title}`]));
 
   const handleAssign = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -59,12 +116,19 @@ export default function AdminAssignCoursePage() {
         session?.userId ?? "",
         session?.user?.name ?? undefined
       );
+      const skipLines = (data.skipped ?? []).map(
+        (s) => `- ${userNameById.get(s.userId) ?? s.userId}: ${s.reason}`
+      );
       setResult(
         data.affectedUsers > 0
-          ? `มอบหมายสำเร็จ — กระทบพนักงาน ${data.affectedUsers} คน`
-          : "ไม่มีพนักงานที่ได้รับผลกระทบ (อาจลงทะเบียนไว้แล้วทุกคน หรือกลุ่มเป้าหมายนี้ยังไม่มีคน)"
+          ? `มอบหมายสำเร็จ — กระทบพนักงาน ${data.affectedUsers} คน` +
+              (skipLines.length > 0 ? `\nข้ามไป ${skipLines.length} คน:\n${skipLines.join("\n")}` : "")
+          : skipLines.length > 0
+          ? `ไม่มีพนักงานที่ได้รับผลกระทบ — ข้ามทุกคนด้วยเหตุผลนี้:\n${skipLines.join("\n")}`
+          : "ไม่มีพนักงานที่ได้รับผลกระทบ (กลุ่มเป้าหมายนี้ยังไม่มีคน)"
       );
       setReason("");
+      if (session?.userId) loadAssigned(session.userId);
     } catch (err: any) {
       setResult(`มอบหมายไม่สำเร็จ: ${err.message}`);
     } finally {
@@ -208,8 +272,65 @@ export default function AdminAssignCoursePage() {
         >
           มอบหมายรายวิชา
         </button>
-        {result && <p className="text-xs text-muted">{result}</p>}
+        {result && <p className="text-xs text-muted whitespace-pre-line">{result}</p>}
       </form>
+
+      <div className="mt-6 p-5 rounded-2xl border border-gray-200 bg-white">
+        <div className="flex items-center gap-2 mb-3">
+          <Users size={18} className="text-teal" />
+          <span className="text-[14px] font-bold text-ink">พนักงานที่ได้รับมอบหมายแล้ว</span>
+        </div>
+        {loadingAssigned && <p className="text-xs text-muted">กำลังโหลด...</p>}
+        {!loadingAssigned && assignedEnrollments.length === 0 && (
+          <p className="text-xs text-muted">ยังไม่มีการมอบหมายรายวิชา</p>
+        )}
+        {!loadingAssigned && assignedEnrollments.length > 0 && (
+          <table className="w-full text-[13px]">
+            <thead>
+              <tr className="text-left text-muted border-b border-gray-100">
+                <th className="py-2 pr-2 font-medium">พนักงาน</th>
+                <th className="py-2 pr-2 font-medium">รายวิชา</th>
+                <th className="py-2 pr-2 font-medium">ประเภท</th>
+                <th className="py-2 pr-2 font-medium">กำหนดส่ง</th>
+                <th className="py-2 pr-2 font-medium">มอบหมายเมื่อ</th>
+                <th className="py-2 pr-2 font-medium"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {assignedEnrollments.map((en) => {
+                const cancelable = en.status === "in-progress" || en.status === "overdue";
+                return (
+                  <tr key={en.enrollmentId} className="border-b border-gray-50">
+                    <td className="py-2 pr-2 text-ink">
+                      {en.userDisplayName ?? userNameById.get(en.userId) ?? en.userId}
+                    </td>
+                    <td className="py-2 pr-2 text-ink">{courseTitleById.get(en.courseId) ?? en.courseId}</td>
+                    <td className="py-2 pr-2">
+                      <Pill tone={en.assignmentType === "recommended" ? "teal" : "amber"}>
+                        {en.assignmentType === "recommended" ? "แนะนำ" : "บังคับ"}
+                      </Pill>
+                    </td>
+                    <td className="py-2 pr-2 text-muted">{en.dueDate ? new Date(en.dueDate).toLocaleDateString("th-TH") : "-"}</td>
+                    <td className="py-2 pr-2 text-muted">{en.createdAt ? new Date(en.createdAt).toLocaleDateString("th-TH") : "-"}</td>
+                    <td className="py-2 pr-2 text-right">
+                      {cancelable && en.assignmentId && (
+                        <button
+                          type="button"
+                          onClick={() => handleCancelAssignment(en.assignmentId!)}
+                          disabled={cancelingAssignmentId === en.assignmentId}
+                          className="text-[12px] font-semibold text-red disabled:opacity-50"
+                        >
+                          {cancelingAssignmentId === en.assignmentId ? "กำลังยกเลิก..." : "ยกเลิก"}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
     </div>
   );
 }

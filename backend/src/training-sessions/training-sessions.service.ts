@@ -4,6 +4,13 @@ import { DataSource, In, Repository } from "typeorm";
 import { TrainingSession } from "./training-session.entity";
 import { TrainingSessionBooking } from "./training-session-booking.entity";
 import { NotificationsService } from "../notifications/notifications.service";
+import { displayName, KeycloakAdminClient } from "../common/keycloak/keycloak-admin.client";
+// Real module's service (not entity-only) — see training-sessions.module.ts's
+// comment on why TrainingSessionsModule -> ContentModule is safe (the
+// opposite direction is what's circular, see content.module.ts). Used only
+// by markAttendance below to push a Lesson completion check the moment an
+// admin marks "attended" (§5.4).
+import { ContentService } from "../content/content.service";
 
 export interface TrainingSessionWithCounts extends TrainingSession {
   confirmedCount: number;
@@ -21,7 +28,9 @@ export class TrainingSessionsService {
     @InjectRepository(TrainingSession) private sessionRepo: Repository<TrainingSession>,
     @InjectRepository(TrainingSessionBooking) private bookingRepo: Repository<TrainingSessionBooking>,
     @InjectDataSource() private dataSource: DataSource,
-    private notifications: NotificationsService
+    private notifications: NotificationsService,
+    private keycloakAdmin: KeycloakAdminClient,
+    private contentService: ContentService
   ) {}
 
   async create(input: {
@@ -126,6 +135,39 @@ export class TrainingSessionsService {
     await this.cancelWholeSession(sessionId);
   }
 
+  // Real hard delete — distinct from remove()/cancelWholeSession() above,
+  // which only ever soft-cancel (status:"cancelled", row stays forever).
+  // Admins asked for a way to actually clear a round off the list once it's
+  // already cancelled (see admin/training-sessions/page.tsx's "ยกเลิกทั้ง
+  // รอบแล้ว" rounds that had no way to go away). Deliberately restricted to
+  // already-cancelled rounds only: a round that's still "scheduled" must be
+  // cancelled first (which notifies every affected learner and voids their
+  // bookings) — deleting a live round out from under people with confirmed
+  // seats, with no notification at all, is exactly the kind of destructive
+  // shortcut this guard exists to block. Bookings are deleted along with the
+  // session (a cancelled round's bookings carry no ongoing meaning once the
+  // round itself is gone), same pessimistic-write-then-delete shape as
+  // cancelWholeSession so this can't race a concurrent cancel/book.
+  async deleteSession(sessionId: string): Promise<void> {
+    await this.dataSource.transaction(async (manager) => {
+      const sessionRepo = manager.getRepository(TrainingSession);
+      const bookingRepo = manager.getRepository(TrainingSessionBooking);
+
+      const session = await sessionRepo
+        .createQueryBuilder("s")
+        .setLock("pessimistic_write")
+        .where("s.sessionId = :sessionId", { sessionId })
+        .getOne();
+      if (!session) throw new NotFoundException("ไม่พบรอบอบรมนี้");
+      if (session.status !== "cancelled") {
+        throw new BadRequestException("ลบรอบอบรมได้เฉพาะรอบที่ยกเลิกทั้งรอบแล้วเท่านั้น — กด \"ยกเลิกทั้งรอบ\" ก่อน");
+      }
+
+      await bookingRepo.delete({ sessionId });
+      await sessionRepo.delete({ sessionId });
+    });
+  }
+
   // GET /training-sessions?lessonId= — every scheduled round for a Lesson,
   // seat counts computed live (not a denormalized counter column, so it can
   // never drift out of sync with the real booking rows), plus the caller's
@@ -134,6 +176,33 @@ export class TrainingSessionsService {
   // round just to know "have I already booked this one".
   async listForLesson(lessonId: string, callerId?: string): Promise<TrainingSessionWithCounts[]> {
     const sessions = await this.sessionRepo.find({ where: { lessonId }, order: { startAt: "ASC" } });
+    return this.attachCounts(sessions, callerId);
+  }
+
+  // GET /training-sessions?courseId= — same shape as listForLesson above but
+  // scoped to every round under the whole course (across every Workshop
+  // Lesson it has, not just one), added so the course detail page
+  // (course/[id]/page.tsx) can surface a "จองรอบอบรม" section before the
+  // learner ever drills into a specific Lesson in the player. TrainingSession
+  // already carries its own courseId column (see training-session.entity.ts)
+  // so this is a direct query, no join through Lesson/Chapter needed.
+  async listForCourse(courseId: string, callerId?: string): Promise<TrainingSessionWithCounts[]> {
+    const sessions = await this.sessionRepo.find({ where: { courseId }, order: { startAt: "ASC" } });
+    return this.attachCounts(sessions, callerId);
+  }
+
+  // Admin landing-page helper: return every round that is still open at
+  // the round level. The frontend prefers the nearest future round and uses
+  // its courseId/lessonId to preselect the two filters when the page opens.
+  async listScheduledForAdmin(callerId?: string): Promise<TrainingSessionWithCounts[]> {
+    const sessions = await this.sessionRepo.find({ where: { status: "scheduled" }, order: { startAt: "ASC" } });
+    return this.attachCounts(sessions, callerId);
+  }
+
+  // Shared by listForLesson/listForCourse — folds in live seat counts + the
+  // caller's own booking (never anyone else's, §6 "ไม่โชว์รายชื่อคนอื่น") for
+  // whatever set of sessions the caller already fetched.
+  private async attachCounts(sessions: TrainingSession[], callerId?: string): Promise<TrainingSessionWithCounts[]> {
     if (sessions.length === 0) return [];
     const bookings = await this.bookingRepo.find({ where: { sessionId: In(sessions.map((s) => s.sessionId)) } });
 
@@ -304,8 +373,26 @@ export class TrainingSessionsService {
   // GET /training-sessions/:id/bookings (admin) — full roster, real names,
   // every status (confirmed/waitlisted/cancelled/attended/no_show) so the
   // admin UI can group them (§7.1).
-  async listBookings(sessionId: string): Promise<TrainingSessionBooking[]> {
-    return this.bookingRepo.find({ where: { sessionId }, order: { bookedAt: "ASC" } });
+  async listBookings(sessionId: string): Promise<(TrainingSessionBooking & { userDisplayName?: string })[]> {
+    const bookings = await this.bookingRepo.find({ where: { sessionId }, order: { bookedAt: "ASC" } });
+    if (bookings.length === 0) return bookings;
+
+    // Older bookings may contain only the Keycloak UUID. Resolve the latest
+    // employee name from the directory at read time, while preserving the
+    // name stored at booking time if the directory is temporarily
+    // unavailable or the employee has since been removed.
+    let nameById = new Map<string, string>();
+    try {
+      const users = await this.keycloakAdmin.listAllUsers();
+      nameById = new Map(users.map((user) => [user.id, displayName(user)]));
+    } catch {
+      // The roster itself remains available during a Keycloak Admin outage.
+    }
+
+    return bookings.map((booking) => ({
+      ...booking,
+      userDisplayName: nameById.get(booking.userId) ?? (booking.userDisplayName?.trim() || undefined),
+    }));
   }
 
   // §5.3 / §8 "Mark attendance ก่อนวันงานจริง" — admin-only, only for rows
@@ -328,22 +415,50 @@ export class TrainingSessionsService {
 
     booking.status = status;
     booking.decidedAt = new Date();
-    return this.bookingRepo.save(booking);
+    const saved = await this.bookingRepo.save(booking);
+
+    // §5.4 push side — the moment an admin marks a booking "attended", check
+    // this Lesson's completionRule right now rather than waiting for one to
+    // happen on its own. Unlike quiz_score (learner submits their own quiz,
+    // see LegacyLearningView.tsx's post-submit re-check) or watch_percent
+    // (learner's own video ticks), there is no learner-side client event to
+    // hook a re-check onto here at all — the triggering action happens on
+    // the ADMIN's session, on a completely different page the learner may
+    // never visit again. Without this call, ContentService.updateLessonProgress
+    // (and its "session_attendance" case, which independently re-derives the
+    // same "attended" fact via checkSessionAttendanceSatisfied) would simply
+    // never run for this user+lesson, and the Lesson would never actually
+    // unlock the next one despite the roster correctly showing "attended".
+    // Deliberately one-directional: marking "no_show" does NOT call this, and
+    // correcting an earlier "attended" back to "no_show" does NOT revoke an
+    // already-created LessonProgress row — that admin-error edge case is left
+    // to the existing "รีเซ็ตความคืบหน้า" admin flow (content.controller.ts's
+    // chapters/reset), not handled automatically here (confirmed scope).
+    if (status === "attended") {
+      await this.contentService.updateLessonProgress(booking.userId, session.lessonId, session.courseId);
+    }
+
+    return saved;
   }
 
   // §5.4 — "has this user actually attended a real round of this Lesson".
   // NOT what ContentService.updateLessonProgress's "session_attendance" case
-  // actually calls, despite the design doc's original pseudocode suggesting
-  // `this.trainingSessions.hasAttendedRecord(...)` — injecting
-  // TrainingSessionsService there would make ContentModule depend on
-  // TrainingSessionsModule, which depends on NotificationsModule, which
-  // depends on TeamModule, which already depends on ContentModule: a real
-  // circular module dependency (confirmed at runtime, see
-  // content.module.ts's comment). ContentService instead reimplements this
-  // exact query locally via entity-only repo injection
+  // actually calls for its own PULL-side check, despite the design doc's
+  // original pseudocode suggesting `this.trainingSessions.hasAttendedRecord(...)`
+  // — injecting TrainingSessionsService INTO ContentService would make
+  // ContentModule depend on TrainingSessionsModule, which depends on
+  // NotificationsModule, which depends on TeamModule, which already depends
+  // on ContentModule: a real circular module dependency (confirmed at
+  // runtime, see content.module.ts's comment). ContentService instead
+  // reimplements this exact query locally via entity-only repo injection
   // (checkSessionAttendanceSatisfied), same pattern as its
-  // checkQuizScoreSatisfied. Kept here anyway as the service-level API for
-  // any other caller that isn't inside that same dependency chain.
+  // checkQuizScoreSatisfied. That reimplementation is still what actually
+  // gates a normal `POST /content/lessons/:id/progress` call (e.g. a stale
+  // page reload re-checking every Lesson) — this file only ever calls INTO
+  // ContentService (the safe direction, see markAttendance above and
+  // training-sessions.module.ts's comment), never the reverse. Kept here
+  // anyway as the service-level API for any other caller that isn't inside
+  // that same dependency chain.
   async hasAttendedRecord(userId: string, lessonId: string): Promise<boolean> {
     const sessions = await this.sessionRepo.find({ where: { lessonId } });
     if (sessions.length === 0) return false;

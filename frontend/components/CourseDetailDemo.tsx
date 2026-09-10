@@ -3,6 +3,7 @@ import { useState, type RefObject } from "react";
 import { AlertCircle, Award, CheckCircle2, ClipboardCheck, Clock, Download, FileText, Lock, Play, Send, Star, X } from "lucide-react";
 import { Chapter, ContentFile, Course, CourseRating, CourseRatingSummary, Enrollment, EnrollmentRequest, Lesson, PracticalAssessment } from "@/lib/api";
 import { CertificateGapReasons } from "@/lib/certificateGap";
+import { CourseTrainingSessions } from "@/components/learning/CourseTrainingSessions";
 
 // ---------- Mock Data ----------
 // Used ONLY as the fallback when no `course` prop is passed — i.e. the
@@ -127,6 +128,8 @@ const mockReviews = [
 // (see /course-detail-demo/page.tsx).
 export interface CourseDetailDemoProps {
   course?: Course;
+  /** Admin preview never mutates the selected employee's enrollments. */
+  readOnly?: boolean;
   chapters?: Chapter[];
   // Lessons for each chapter, keyed by chapterId — mirrors how
   // course/[id]/page.tsx fetches api.content.listLessons per chapter.
@@ -365,6 +368,20 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
 
   const sections = real ? realSections : mockSections;
 
+  // จัดการรอบอบรม (Onsite/Blended) — every Lesson under this course that's
+  // type "Workshop" with completionRule "session_attendance" (see
+  // lesson.entity.ts's header comment on that rule), i.e. requires actually
+  // showing up to a real dated/located round rather than just self-marking
+  // complete. There is no course-level Onsite/Blended flag — this is derived
+  // straight from the same real chapters/lessons data the content accordion
+  // above already uses, not a separate fetch.
+  const sessionAttendanceLessons = real
+    ? Object.values(props.lessonsByChapter ?? {})
+        .flat()
+        .filter((l) => l.type === "Workshop" && l.completionRule === "session_attendance")
+        .map((l) => ({ lessonId: l.lessonId, title: l.title }))
+    : [];
+
   // ---- Stat row ----
   const stats: [string, string][] = real
     ? [
@@ -551,6 +568,16 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
         </div>
       )}
 
+      {/* จัดการรอบอบรม (Onsite/Blended) — real mode only, and only when this
+          course actually has at least one Workshop/session_attendance
+          Lesson (see sessionAttendanceLessons above); renders nothing
+          otherwise. Additive entry point onto the same TrainingSessionBooking
+          rows as the in-lesson-player picker (learning/[id]/page.tsx §7.2) —
+          booking/cancelling here reflects there and vice versa. */}
+      {real && sessionAttendanceLessons.length > 0 && (
+        <CourseTrainingSessions courseId={course!.courseId} sessionLessons={sessionAttendanceLessons} />
+      )}
+
       {/* Content accordion */}
       <div className="bg-white rounded-xl p-6 mb-5 shadow-sm">
         <div className="flex justify-between items-center mb-3">
@@ -583,7 +610,9 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
           just renders the state/handlers it's given). enrollError itself is
           shown once, up near the hero (see above), matching where the
           original course/[id]/page.tsx surfaced it. */}
-      {real && (
+      {real && (props.readOnly ? (
+        <div className="bg-slate-50 rounded-xl p-4 mb-5 text-sm text-slate-600">กำลังดูข้อมูลแทนผู้ใช้นี้ — โหมดนี้เป็นแบบอ่านอย่างเดียว</div>
+      ) : (
         <div className="bg-white rounded-xl p-6 mb-5 shadow-sm">
           <div className="flex items-center gap-3">
             <button
@@ -611,7 +640,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
             </div>
           )}
         </div>
-      )}
+      ))}
 
       {/* คุณผ่านแบบทดสอบแล้วแต่ยังไม่ได้ certificate — Workflow 29 ขั้นตอน
           "แสดงสิ่งที่ยังขาด". Previously this explanation only ever showed

@@ -632,8 +632,9 @@ export interface Enrollment {
   type: "self" | "assigned";
   assignedBy?: string;
   assignedByDisplayName?: string;
-  // "เลือกบังคับหรือแนะนำ" (Workflow 22) — undefined for self-enroll and
-  // department-policy auto-sync rows, which have no such decision.
+  // "เลือกบังคับหรือแนะนำ" (Workflow 22) — undefined for self-enrollments.
+  // Legacy department-policy rows may also be undefined; the frontend treats
+  // assignedBy=department-policy as mandatory for backward compatibility.
   assignmentType?: AssignmentType;
   status: "in-progress" | "passed" | "overdue" | "withdrawn";
   progressPercent?: number;
@@ -1990,11 +1991,13 @@ export const api = {
       assignedBy: string,
       assignedByDisplayName?: string
     ) =>
-      request<{ assignmentId: string; affectedUsers: number }>(`/courses/${courseId}/assign`, {
+      request<{ assignmentId: string; affectedUsers: number; skipped: { userId: string; reason: string }[] }>(`/courses/${courseId}/assign`, {
         method: "POST",
         body: JSON.stringify({ targetType, targetValue, assignmentType, dueDate, reason, assignedBy, assignedByDisplayName }),
       }),
     listAssignments: (courseId: string) => request<LearningAssignment[]>(`/courses/${courseId}/assignments`),
+    deleteAssignment: (assignmentId: string) =>
+      request<{ revokedEnrollments: number }>(`/courses/assignments/${assignmentId}`, { method: "DELETE" }),
   },
   team: {
     setMembership: (
@@ -2497,7 +2500,8 @@ export const api = {
     remove: (lessonId: string) => request<void>(`/lessons/${lessonId}/knowledge-check`, { method: "DELETE" }),
   },
   certificates: {
-    forUser: (userId: string) => request<Certificate[]>(`/certificates?userId=${userId}`),
+    mine: () => request<Certificate[]>("/certificates/mine"),
+    forPreview: (userId: string) => request<Certificate[]>(`/certificates/for-user/${encodeURIComponent(userId)}`),
     downloadPdf: (certificateId: string) => requestBlob(`/certificates/${certificateId}/pdf`),
     // Workflow 29 (การออก Certificate) ขั้นตอน "สร้าง Verification Code" —
     // @Public() on the backend, called from the unauthenticated /verify/[code]

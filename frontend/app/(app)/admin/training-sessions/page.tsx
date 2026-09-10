@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
-import { CalendarClock, Users2, MapPin, Plus, X, CheckCircle2, XCircle, Ban, Pencil, UserRound } from "lucide-react";
+import { CalendarClock, Users2, MapPin, Plus, X, CheckCircle2, XCircle, Ban, Pencil, UserRound, Trash2 } from "lucide-react";
 import { api, Course, Chapter, Lesson, TrainingSessionWithCounts, TrainingSessionBooking } from "@/lib/api";
 import { Combobox } from "@/components/ui/Combobox";
 import { Pill } from "@/components/ui/Pill";
@@ -65,6 +65,7 @@ export default function AdminTrainingSessionsPage() {
   const [createError, setCreateError] = useState<string | null>(null);
 
   const [cancellingSessionId, setCancellingSessionId] = useState<string | null>(null);
+  const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Inline edit — plain field edits only (title/startAt/endAt/location/
@@ -85,16 +86,49 @@ export default function AdminTrainingSessionsPage() {
   const [roster, setRoster] = useState<TrainingSessionBooking[]>([]);
   const [rosterLoading, setRosterLoading] = useState(false);
   const [decidingBookingId, setDecidingBookingId] = useState<string | null>(null);
+  const initialSelectionRef = useRef<{ courseId: string; lessonId: string } | null>(null);
 
   useEffect(() => {
-    api.admin.listAllCourses().then(setCourses);
+    let cancelled = false;
+    api.admin
+      .listAllCourses()
+      .then(async (availableCourses) => {
+        if (cancelled) return;
+        setCourses(availableCourses);
+
+        const openSessions = await api.trainingSessions.listOpenForAdmin();
+        if (cancelled) return;
+        const now = Date.now();
+        const availableCourseIds = new Set(availableCourses.map((course) => course.courseId));
+        const selectableSessions = openSessions.filter((item) => availableCourseIds.has(item.courseId));
+        const target = selectableSessions.find((item) => new Date(item.startAt).getTime() >= now) ?? selectableSessions[0];
+        if (!target) return;
+
+        initialSelectionRef.current = { courseId: target.courseId, lessonId: target.lessonId };
+        setSelectedCourseId(target.courseId);
+      })
+      .catch((err: any) => {
+        if (!cancelled) setLoadError(err.message);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Course changed — fetch every Chapter/Lesson under it and keep only
-  // Workshop lessons (the only type this feature applies to). Reset
-  // everything downstream (lesson selection, session list, roster) so stale
-  // data from the previous course never lingers on screen.
+  // lessons this feature actually applies to: type "Workshop" AND
+  // completionRule "session_attendance" (matches CourseDetailDemo.tsx's own
+  // sessionAttendanceLessons filter exactly). Previously this only checked
+  // `type`, which let an admin open a round for a Workshop lesson whose
+  // completionRule was something else (e.g. "submit_required") — the round
+  // would save fine here but the student-facing CourseTrainingSessions never
+  // mounts for that lesson (its stricter filter excludes it), so the round
+  // silently never appeared to any learner. Reset everything downstream
+  // (lesson selection, session list, roster) so stale data from the previous
+  // course never lingers on screen.
   useEffect(() => {
+    let cancelled = false;
     setSelectedLessonId("");
     setSessions([]);
     setRosterSessionId(null);
@@ -105,11 +139,29 @@ export default function AdminTrainingSessionsPage() {
       .listChapters(selectedCourseId)
       .then(async (chapters: Chapter[]) => {
         const perChapter = await Promise.all(chapters.map((c) => api.content.listLessons(c.chapterId)));
-        return perChapter.flat().filter((l) => l.type === "Workshop");
+        return perChapter.flat().filter((l) => l.type === "Workshop" && l.completionRule === "session_attendance");
       })
-      .then(setWorkshopLessons)
-      .catch((err: any) => setLoadError(err.message))
-      .finally(() => setLessonsLoading(false));
+      .then((lessons) => {
+        if (cancelled) return;
+        setWorkshopLessons(lessons);
+        const initialSelection = initialSelectionRef.current;
+        if (initialSelection?.courseId === selectedCourseId) {
+          initialSelectionRef.current = null;
+          if (lessons.some((lesson) => lesson.lessonId === initialSelection.lessonId)) {
+            setSelectedLessonId(initialSelection.lessonId);
+          }
+        }
+      })
+      .catch((err: any) => {
+        if (!cancelled) setLoadError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLessonsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [selectedCourseId]);
 
   const loadSessions = () => {
@@ -224,6 +276,24 @@ export default function AdminTrainingSessionsPage() {
     }
   };
 
+  // Only reachable on an already-cancelled round (button below only renders
+  // then) — backend re-enforces the same restriction, this is just the
+  // matching confirm copy for that case, not a duplicate of the check above.
+  const handleDeleteSession = async (sessionId: string) => {
+    if (!window.confirm("ลบรอบอบรมนี้ถาวร? ประวัติการจองของรอบนี้จะหายไปด้วย กู้คืนไม่ได้")) return;
+    setDeletingSessionId(sessionId);
+    setActionError(null);
+    try {
+      await api.trainingSessions.deleteSession(sessionId);
+      if (rosterSessionId === sessionId) setRosterSessionId(null);
+      loadSessions();
+    } catch (err: any) {
+      setActionError(err.message);
+    } finally {
+      setDeletingSessionId(null);
+    }
+  };
+
   const handleMarkAttendance = async (sessionId: string, bookingId: string, status: "attended" | "no_show") => {
     setDecidingBookingId(bookingId);
     setActionError(null);
@@ -273,7 +343,7 @@ export default function AdminTrainingSessionsPage() {
           <div>
             <label className="text-xs font-semibold text-ink block mb-1">Workshop Lesson</label>
             {selectedCourseId && !lessonsLoading && workshopLessons.length === 0 ? (
-              <div className="text-[12px] text-muted py-2">รายวิชานี้ยังไม่มี Lesson ประเภท Workshop</div>
+              <div className="text-[12px] text-muted py-2">รายวิชานี้ยังไม่มี Lesson ประเภท Workshop ที่ตั้งเงื่อนไขผ่านด้วยการเข้าร่วมรอบอบรม (session attendance)</div>
             ) : (
               <Combobox
                 items={workshopLessons.map((l) => ({ key: l.lessonId, label: l.title }))}
@@ -433,6 +503,15 @@ export default function AdminTrainingSessionsPage() {
                           <Ban size={12} /> ยกเลิกทั้งรอบ
                         </button>
                       )}
+                      {s.status === "cancelled" && (
+                        <button
+                          onClick={() => handleDeleteSession(s.sessionId)}
+                          disabled={deletingSessionId === s.sessionId}
+                          className="flex items-center gap-1 rounded-lg px-3 py-1.5 bg-white border border-red text-red text-xs font-semibold disabled:opacity-50"
+                        >
+                          <Trash2 size={12} /> {deletingSessionId === s.sessionId ? "กำลังลบ..." : "ลบรอบนี้"}
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -542,7 +621,7 @@ export default function AdminTrainingSessionsPage() {
                                         {g.key === "waitlisted" && (
                                           <span className="text-[10.5px] font-bold text-amber shrink-0">#{i + 1}</span>
                                         )}
-                                        <span className="text-[12.5px] text-ink truncate">{b.userDisplayName ?? b.userId}</span>
+                                        <span className="text-[12.5px] text-ink truncate">{b.userDisplayName?.trim() || "ไม่พบชื่อพนักงาน"}</span>
                                         <Pill tone={BOOKING_STATUS_TONE[b.status]}>{BOOKING_STATUS_LABEL[b.status]}</Pill>
                                       </div>
                                       {b.status === "confirmed" && (

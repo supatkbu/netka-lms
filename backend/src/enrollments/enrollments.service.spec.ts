@@ -1,4 +1,4 @@
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, ServiceUnavailableException } from "@nestjs/common";
 import { EnrollmentsService } from "./enrollments.service";
 
 describe("EnrollmentsService", () => {
@@ -8,12 +8,28 @@ describe("EnrollmentsService", () => {
       create: jest.fn((value) => ({ enrollmentId: "enrollment-1", ...value })),
       save: jest.fn(async (value) => value),
       findOneBy: jest.fn(),
+      find: jest.fn(),
     } as any;
     const courseMetaRepo = { findOneBy: jest.fn().mockResolvedValue({ courseId: "course-1", visibility: "all" }) } as any;
+    const practicalAttemptRepo = { delete: jest.fn().mockResolvedValue({ affected: 0 }) } as any;
+    const teamMembershipRepo = { findOneBy: jest.fn() } as any;
     const moodle = { enrolUser: jest.fn().mockResolvedValue(undefined) } as any;
     const moodleUsers = { getOrCreateMoodleUserId: jest.fn().mockResolvedValue(77) } as any;
-    const departments = { getUserDepartment: jest.fn() } as any;
-    return { service: new EnrollmentsService(repo, courseMetaRepo, moodle, moodleUsers, departments), repo, courseMetaRepo, moodle, moodleUsers };
+    const departments = {
+      getUserDepartment: jest.fn(),
+      getMandatoryCourseIds: jest.fn(),
+      getRuleCourseTargets: jest.fn(),
+    } as any;
+    return {
+      service: new EnrollmentsService(repo, courseMetaRepo, practicalAttemptRepo, teamMembershipRepo, moodle, moodleUsers, departments),
+      repo,
+      courseMetaRepo,
+      practicalAttemptRepo,
+      teamMembershipRepo,
+      moodle,
+      moodleUsers,
+      departments,
+    };
   };
 
   it("rejects an enrollment when the course does not exist", async () => {
@@ -32,11 +48,39 @@ describe("EnrollmentsService", () => {
     expect(result.enrollmentId).toBe("enrollment-1");
   });
 
-  it("keeps the local enrollment when Moodle is temporarily unavailable", async () => {
+  it("rejects and does not persist locally when Moodle is temporarily unavailable", async () => {
     const { service, repo, moodle } = makeService();
     moodle.enrolUser.mockRejectedValueOnce(new Error("offline"));
-    await expect(service.create(dto)).resolves.toEqual(expect.objectContaining({ enrollmentId: "enrollment-1" }));
-    expect(repo.save).toHaveBeenCalled();
+    await expect(service.create(dto)).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(repo.save).not.toHaveBeenCalled();
+  });
+
+  it("withdrawing clears this learner's practical-assessment history for the course", async () => {
+    const { service, repo, practicalAttemptRepo } = makeService();
+    const enrollment = { enrollmentId: "enrollment-1", userId: "user-1", courseId: "course-1", status: "in-progress" };
+    repo.findOneBy.mockResolvedValueOnce(enrollment);
+
+    await service.withdraw("enrollment-1", "user-1");
+
+    expect(repo.save).toHaveBeenCalledWith(expect.objectContaining({ status: "withdrawn" }));
+    expect(practicalAttemptRepo.delete).toHaveBeenCalledWith({ userId: "user-1", courseId: "course-1" });
+  });
+
+  it("persists department-policy auto-enrollments as mandatory", async () => {
+    const { service, repo, departments } = makeService();
+    departments.getUserDepartment.mockResolvedValue({ department: "Finance" });
+    departments.getMandatoryCourseIds.mockResolvedValue([]);
+    departments.getRuleCourseTargets.mockResolvedValue([{ courseId: "course-1", deadlineDays: 7 }]);
+    repo.find.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+
+    await service.findAllForUser("user-1");
+
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({
+      courseId: "course-1",
+      type: "assigned",
+      assignedBy: "department-policy",
+      assignmentType: "mandatory",
+    }));
   });
 
   // Prerequisite gate (isPrerequisiteSatisfied / checkPrerequisite) — the
@@ -101,6 +145,83 @@ describe("EnrollmentsService", () => {
       const result = await service.checkPrerequisite("user-1", "course-1");
       expect(result.satisfied).toBe(false);
       expect(result.message).toEqual(expect.stringContaining("course-0"));
+    });
+  });
+
+  // Admin own-access bypass (EnrollmentsController.create computes
+  // bypassLocks = isAdmin && targetUserId === callerId — true only when a
+  // real admin enrolls THEMSELVES, never when assigning someone else).
+  describe("bypassLocks (admin own-access enrollment)", () => {
+    it("skips both the department-visibility and prerequisite gates when bypassLocks is true", async () => {
+      const { service, courseMetaRepo, repo, departments } = makeService();
+      courseMetaRepo.findOneBy.mockResolvedValue({
+        courseId: "course-1",
+        visibility: "department",
+        visibleDepartments: ["Finance"],
+        prerequisiteCourseId: "course-0",
+      });
+      departments.getUserDepartment.mockResolvedValue(null); // no department on file — would normally fail isVisibleToUser
+      repo.findOneBy.mockResolvedValue(null); // prerequisite not passed — would normally fail checkPrerequisite
+
+      await expect(service.create(dto, true)).resolves.toEqual(expect.objectContaining({ enrollmentId: "enrollment-1" }));
+      expect(repo.save).toHaveBeenCalled();
+    });
+
+    it("still enforces both gates when an admin enrolls another employee (bypassLocks defaults to false)", async () => {
+      const { service, courseMetaRepo, repo } = makeService();
+      courseMetaRepo.findOneBy.mockResolvedValue({
+        courseId: "course-1",
+        visibility: "all",
+        prerequisiteCourseId: "course-0",
+      });
+      repo.findOneBy.mockResolvedValue(null); // prerequisite not passed
+
+      // No bypassLocks argument passed — mirrors EnrollmentsController.create
+      // when targetUserId !== callerId (admin assigning someone else).
+      await expect(service.create(dto)).rejects.toBeInstanceOf(BadRequestException);
+      expect(repo.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("updateDueDate authorization", () => {
+    const enrollment = {
+      enrollmentId: "enrollment-1",
+      userId: "employee-1",
+      courseId: "course-1",
+      dueDate: "2026-09-30",
+    };
+
+    it("allows a manager to update a direct report's enrollment", async () => {
+      const { service, repo, teamMembershipRepo } = makeService();
+      repo.findOneBy.mockResolvedValueOnce({ ...enrollment });
+      teamMembershipRepo.findOneBy.mockResolvedValueOnce({ userId: "employee-1", managerId: "manager-1" });
+
+      await expect(service.updateDueDate("enrollment-1", "2026-10-15", "manager-1")).resolves.toMatchObject({
+        dueDate: "2026-10-15",
+      });
+      expect(teamMembershipRepo.findOneBy).toHaveBeenCalledWith({ userId: "employee-1", managerId: "manager-1" });
+      expect(repo.save).toHaveBeenCalledWith(expect.objectContaining({ dueDate: "2026-10-15" }));
+    });
+
+    it("rejects a manager updating an enrollment outside their team", async () => {
+      const { service, repo, teamMembershipRepo } = makeService();
+      repo.findOneBy.mockResolvedValueOnce({ ...enrollment });
+      teamMembershipRepo.findOneBy.mockResolvedValueOnce(null);
+
+      await expect(service.updateDueDate("enrollment-1", "2026-10-15", "manager-2")).rejects.toBeInstanceOf(
+        ForbiddenException
+      );
+      expect(repo.save).not.toHaveBeenCalled();
+    });
+
+    it("allows an Admin override without requiring team membership", async () => {
+      const { service, repo, teamMembershipRepo } = makeService();
+      repo.findOneBy.mockResolvedValueOnce({ ...enrollment });
+
+      await service.updateDueDate("enrollment-1", "2026-10-15", "admin-1", true);
+
+      expect(teamMembershipRepo.findOneBy).not.toHaveBeenCalled();
+      expect(repo.save).toHaveBeenCalledWith(expect.objectContaining({ dueDate: "2026-10-15" }));
     });
   });
 });

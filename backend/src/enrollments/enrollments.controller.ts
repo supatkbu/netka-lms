@@ -39,17 +39,25 @@ export class EnrollmentsController {
     if (!callerId) throw new ForbiddenException("ไม่พบตัวตนผู้ใช้งาน");
     const isAdmin = !!req.user?.roles?.includes("admin");
     const targetUserId = isAdmin && dto.userId ? dto.userId : callerId;
-    return this.service.create({
-      ...dto,
-      userId: targetUserId,
-      type: "self",
-      assignedBy: undefined,
-      assignedByDisplayName: undefined,
-      assignmentType: undefined,
-      assignmentId: undefined,
-      dueDate: undefined,
-      reason: undefined,
-    });
+    // Only bypasses when an admin is enrolling THEMSELVES (no dto.userId, or
+    // dto.userId === their own id) — an admin enrolling another employee via
+    // this same endpoint still gets targetUserId !== callerId, so that path
+    // keeps enforcing both locks exactly as today.
+    const bypassLocks = isAdmin && targetUserId === callerId;
+    return this.service.create(
+      {
+        ...dto,
+        userId: targetUserId,
+        type: "self",
+        assignedBy: undefined,
+        assignedByDisplayName: undefined,
+        assignmentType: undefined,
+        assignmentId: undefined,
+        dueDate: undefined,
+        reason: undefined,
+      },
+      bypassLocks
+    );
   }
 
   // Previously neither branch checked ownership at all — any logged-in user
@@ -94,8 +102,11 @@ export class EnrollmentsController {
 
   @Patch(":id/due-date")
   @Roles("manager", "admin")
-  updateDueDate(@Param("id") id: string, @Body() dto: UpdateDueDateDto) {
-    return this.service.updateDueDate(id, dto.dueDate);
+  updateDueDate(@Param("id") id: string, @Body() dto: UpdateDueDateDto, @Req() req: any) {
+    const callerId = req?.user?.sub;
+    if (!callerId) throw new ForbiddenException("ไม่พบตัวตนผู้ใช้งาน");
+    const isAdmin = !!req.user?.roles?.includes("admin");
+    return this.service.updateDueDate(id, dto.dueDate, callerId, isAdmin);
   }
 
   // ผู้เรียนยกเลิกการลงทะเบียนของตัวเอง (ปิด gap: เดิมมีแต่ enroll ไม่มี unenroll)

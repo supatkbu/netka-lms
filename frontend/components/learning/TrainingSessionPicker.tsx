@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CalendarClock, MapPin, UserRound } from "lucide-react";
+import { CalendarClock } from "lucide-react";
 import { api, TrainingSessionWithCounts } from "@/lib/api";
+import { TrainingSessionRoundCard } from "./TrainingSessionRoundCard";
 
 // Onsite Training Sessions (ONSITE_TRAINING_SESSION_DESIGN.md §7.2) —
 // replaces the normal lesson content area (video/placeholder) whenever the
@@ -12,9 +13,12 @@ import { api, TrainingSessionWithCounts } from "@/lib/api";
 // passed drops out of this picker (it's no longer bookable; the learner's
 // fate on it is now in the admin's hands via mark-attended/no_show, see
 // admin/training-sessions/page.tsx).
-function formatDateTime(iso: string): string {
-  return new Date(iso).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" });
-}
+//
+// Also reachable earlier, from the course detail page (see
+// CourseTrainingSessions.tsx), which reuses TrainingSessionRoundCard below
+// for visual consistency — both are additive entry points onto the exact
+// same TrainingSessionBooking rows, so a round booked from one place shows
+// as booked in the other.
 
 export function TrainingSessionPicker({ lessonId }: { lessonId: string }) {
   const [sessions, setSessions] = useState<TrainingSessionWithCounts[]>([]);
@@ -83,59 +87,13 @@ export function TrainingSessionPicker({ lessonId }: { lessonId: string }) {
           <div className="flex flex-col gap-3">
             {actionError && <div className="text-[12px] text-red">{actionError}</div>}
             {openSessions.map((s) => (
-              <div key={s.sessionId} className="rounded-xl border border-gray-200 px-4 py-3">
-                <div className="flex items-center justify-between flex-wrap gap-3">
-                  <div className="min-w-0">
-                    <div className="text-[13px] font-semibold text-ink">{s.title}</div>
-                    <div className="text-[11.5px] text-muted mt-0.5 flex items-center gap-1 flex-wrap">
-                      <CalendarClock size={12} /> {formatDateTime(s.startAt)}
-                      <span className="mx-1">·</span>
-                      <MapPin size={12} /> {s.location}
-                      {s.instructor && (
-                        <>
-                          <span className="mx-1">·</span>
-                          <UserRound size={12} /> {s.instructor}
-                        </>
-                      )}
-                    </div>
-                    <div className="text-[11.5px] mt-1 font-semibold">
-                      {s.seatsRemaining > 0 ? (
-                        <span className="text-teal">
-                          เหลือที่นั่ง {s.seatsRemaining}/{s.capacity}
-                        </span>
-                      ) : (
-                        <span className="text-amber">
-                          เต็มแล้ว — เข้าคิว{s.waitlistCount > 0 ? ` (รอคิวอยู่ ${s.waitlistCount} คน)` : ""}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="shrink-0">
-                    {s.myBooking ? (
-                      <div className="flex items-center gap-2">
-                        <span className={`text-[11.5px] font-semibold ${s.myBooking.status === "confirmed" ? "text-teal" : "text-amber"}`}>
-                          {s.myBooking.status === "confirmed" ? "จองแล้ว — ยืนยันที่นั่ง" : `รอคิวลำดับที่ ${s.myBooking.waitlistPosition ?? "-"}`}
-                        </span>
-                        <button
-                          onClick={() => handleCancel(s.sessionId)}
-                          disabled={actingSessionId === s.sessionId}
-                          className="rounded-lg px-3 py-1.5 bg-white border border-gray-200 text-[11.5px] font-semibold disabled:opacity-50"
-                        >
-                          {actingSessionId === s.sessionId ? "กำลังยกเลิก..." : "ยกเลิก"}
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        onClick={() => handleBook(s.sessionId)}
-                        disabled={actingSessionId === s.sessionId}
-                        className="rounded-lg px-3 py-1.5 bg-teal text-white text-[11.5px] font-semibold disabled:opacity-50"
-                      >
-                        {actingSessionId === s.sessionId ? "กำลังจอง..." : s.seatsRemaining > 0 ? "จองที่นั่ง" : "เข้าคิวรอ"}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
+              <TrainingSessionRoundCard
+                key={s.sessionId}
+                session={s}
+                onBook={handleBook}
+                onCancel={handleCancel}
+                acting={actingSessionId === s.sessionId}
+              />
             ))}
           </div>
         )}

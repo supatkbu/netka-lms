@@ -1,12 +1,14 @@
-import { BadRequestException, Injectable, Logger } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
+import { In, Repository } from "typeorm";
 import { Enrollment } from "./enrollment.entity";
 import { CreateEnrollmentDto } from "./dto/create-enrollment.dto";
 import { MoodleClient } from "../common/moodle/moodle.client";
 import { MoodleUserProvisioningService } from "../common/moodle/moodle-user-provisioning.service";
 import { CourseMeta } from "../courses/course-meta.entity";
 import { DepartmentService } from "../department/department.service";
+import { PracticalAttempt } from "../practical/practical-attempt.entity";
+import { TeamMembership } from "../team/team-membership.entity";
 
 // Sentinel assignedBy value for enrollments auto-created by department
 // policy (see syncMandatoryEnrollments below) — distinguishes them from a
@@ -20,6 +22,8 @@ export class EnrollmentsService {
   constructor(
     @InjectRepository(Enrollment) private repo: Repository<Enrollment>,
     @InjectRepository(CourseMeta) private courseMetaRepo: Repository<CourseMeta>,
+    @InjectRepository(PracticalAttempt) private practicalAttemptRepo: Repository<PracticalAttempt>,
+    @InjectRepository(TeamMembership) private teamMembershipRepo: Repository<TeamMembership>,
     private moodle: MoodleClient,
     private moodleUsers: MoodleUserProvisioningService,
     private departments: DepartmentService
@@ -29,16 +33,18 @@ export class EnrollmentsService {
    * Resolves this Keycloak user to its Moodle-internal integer user id
    * (provisioning a Moodle shadow account on first use — see
    * MoodleUserProvisioningService) before enrolling. Our own `enrollments`
-   * table is still the real source of truth for this app's business logic
-   * (status, progress, assignment tracking), so a Moodle-side failure is
-   * logged and swallowed rather than blocking the enrollment record itself.
+   * table stores the app's business state only after Moodle confirms content
+   * access. This prevents a local enrollment from claiming success while the
+   * learner is still missing from Moodle.
    */
-  private async tryEnrolInMoodle(userId: string, courseId: string): Promise<void> {
+  private async enrolInMoodle(userId: string, courseId: string): Promise<void> {
     try {
       const moodleUserId = await this.moodleUsers.getOrCreateMoodleUserId(userId);
       await this.moodle.enrolUser(moodleUserId, courseId);
-    } catch (err: any) {
-      this.logger.warn(`Moodle enrolUser(${userId}, ${courseId}) failed, continuing anyway: ${err.message}`);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : "unknown Moodle error";
+      this.logger.error(`Moodle enrollment failed; local enrollment was not persisted: ${reason}`);
+      throw new ServiceUnavailableException("Moodle enrollment is temporarily unavailable. Please try again.");
     }
   }
 
@@ -116,7 +122,14 @@ export class EnrollmentsService {
     return !!userDept && !!meta.visibleDepartments?.includes(userDept.department);
   }
 
-  async create(dto: CreateEnrollmentDto): Promise<Enrollment> {
+  // bypassLocks: admin enrolling THEMSELVES only (see
+  // EnrollmentsController.create — computed as isAdmin && targetUserId ===
+  // callerId, so it's false the moment an admin is assigning someone else).
+  // Every other call site (assignCourse's bulk assignment loop above in
+  // courses.module.ts, syncMandatoryEnrollments's direct repo.save below,
+  // TeamService's enrollment-request approval flow) keeps passing the
+  // default false and stays fully gated exactly as before this change.
+  async create(dto: CreateEnrollmentDto, bypassLocks = false): Promise<Enrollment> {
     // Real existence check — nothing below this point (isVisibleToUser,
     // checkPrerequisite) rejects a courseId that simply doesn't exist in
     // course_meta; both treat "no meta found" as "no restriction, allow it".
@@ -129,17 +142,19 @@ export class EnrollmentsService {
     if (!(await this.courseMetaRepo.findOneBy({ courseId: dto.courseId }))) {
       throw new BadRequestException("ไม่พบรายวิชานี้ในระบบ — อาจถูกลบหรือย้ายไปแล้ว กรุณาโหลดหน้าเว็บใหม่แล้วลองอีกครั้ง");
     }
-    if (!(await this.isVisibleToUser(dto.userId, dto.courseId))) {
-      throw new BadRequestException("รายวิชานี้จำกัดการมองเห็นเฉพาะบางแผนก คุณไม่มีสิทธิ์ลงทะเบียนรายวิชานี้");
-    }
-    const prereq = await this.checkPrerequisite(dto.userId, dto.courseId);
-    if (!prereq.satisfied) {
-      throw new BadRequestException(prereq.message);
+    if (!bypassLocks) {
+      if (!(await this.isVisibleToUser(dto.userId, dto.courseId))) {
+        throw new BadRequestException("รายวิชานี้จำกัดการมองเห็นเฉพาะบางแผนก คุณไม่มีสิทธิ์ลงทะเบียนรายวิชานี้");
+      }
+      const prereq = await this.checkPrerequisite(dto.userId, dto.courseId);
+      if (!prereq.satisfied) {
+        throw new BadRequestException(prereq.message);
+      }
     }
 
     // 1. Enrol the user in Moodle itself (source of truth for course content
-    //    access — best-effort, see tryEnrolInMoodle)
-    await this.tryEnrolInMoodle(dto.userId, dto.courseId);
+    //    access). A failure is surfaced and prevents a misleading local row.
+    await this.enrolInMoodle(dto.userId, dto.courseId);
 
     // 2. Record our own enrollment row — this is what powers the
     //    "Assigned by Department Head" vs "Self-Enroll" split, plus
@@ -264,7 +279,7 @@ export class EnrollmentsService {
         ? new Date(Date.now() + deadlineDays * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
         : undefined;
 
-      await this.tryEnrolInMoodle(userId, courseId);
+      await this.enrolInMoodle(userId, courseId);
       try {
         await this.repo.save(
           this.repo.create({
@@ -272,6 +287,7 @@ export class EnrollmentsService {
             courseId,
             type: "assigned",
             assignedBy: DEPARTMENT_POLICY_ASSIGNER,
+            assignmentType: "mandatory",
             status: "in-progress",
             dueDate,
           })
@@ -327,7 +343,49 @@ export class EnrollmentsService {
     enrollment.status = "withdrawn";
     enrollment.withdrawnAt = new Date();
     enrollment.withdrawReason = reason;
-    return this.repo.save(enrollment);
+    const saved = await this.repo.save(enrollment);
+
+    // Policy (system-wide, all courses): withdrawing clears this learner's
+    // practical-assessment submission history for this course, so a later
+    // re-enrollment starts completely fresh — no old submission or a
+    // previous reviewer's score/comment left over from before they left.
+    // This is a deliberate exception to PracticalAttempt's own normal
+    // "kept forever as history" rule (see its entity comment) — that rule
+    // protects a still-enrolled learner's retake history, not someone who
+    // withdrew and is starting over.
+    await this.practicalAttemptRepo.delete({ userId: enrollment.userId, courseId: enrollment.courseId });
+
+    return saved;
+  }
+
+  // Admin-side counterpart to withdraw() above — that one is deliberately
+  // self-only (a learner can only cancel their own enrollment), so revoking
+  // a whole batch assignment (CoursesController's DELETE
+  // .../assignments/:assignmentId, see frontend/app/(app)/admin/
+  // assign-course) needs its own path with no ownership check, since the
+  // caller here is the admin, not the enrolled learner. Only touches
+  // enrollments still "in-progress"/"overdue" — a learner who already
+  // "passed" keeps their result (revoking the assignment shouldn't erase a
+  // real completion), and one already "withdrawn" is a no-op.
+  //
+  // A REAL delete (not withdraw()'s soft "status: withdrawn" row), per the
+  // admin's explicit request: cancelling an assignment from this page must
+  // remove the row from both the admin's roster table and the employee's
+  // own view — a lingering "withdrawn" row would still surface on the
+  // employee side, which defeats the point of "cancel this, they never had
+  // it." Same practicalAttemptRepo cleanup as withdraw() for the ones
+  // actually removed.
+  async adminWithdrawByAssignmentId(assignmentId: string): Promise<number> {
+    const revocable = await this.repo.find({ where: { assignmentId, status: In(["in-progress", "overdue"]) } });
+    if (revocable.length === 0) return 0;
+
+    await this.repo.remove(revocable);
+
+    await Promise.all(
+      revocable.map((e) => this.practicalAttemptRepo.delete({ userId: e.userId, courseId: e.courseId }))
+    );
+
+    return revocable.length;
   }
 
   // extendDueDate is only ever passed true for a manual_admin reset (see
@@ -423,11 +481,27 @@ export class EnrollmentsService {
 
   // "ขยายกำหนดเวลา" (Team Dashboard quick action) — real deadline extension,
   // not a fabricated action button.
-  async updateDueDate(enrollmentId: string, dueDate: string): Promise<Enrollment> {
-    await this.repo.update(enrollmentId, { dueDate });
-    const updated = await this.repo.findOneBy({ enrollmentId });
-    if (!updated) throw new BadRequestException("Enrollment not found");
-    return updated;
+  async updateDueDate(
+    enrollmentId: string,
+    dueDate: string,
+    requestingUserId: string,
+    isAdmin = false
+  ): Promise<Enrollment> {
+    const enrollment = await this.repo.findOneBy({ enrollmentId });
+    if (!enrollment) throw new BadRequestException("Enrollment not found");
+
+    if (!isAdmin) {
+      const membership = await this.teamMembershipRepo.findOneBy({
+        userId: enrollment.userId,
+        managerId: requestingUserId,
+      });
+      if (!membership) {
+        throw new ForbiddenException("ขยายกำหนดเวลาได้เฉพาะรายวิชาของสมาชิกในทีมตนเองเท่านั้น");
+      }
+    }
+
+    enrollment.dueDate = dueDate;
+    return this.repo.save(enrollment);
   }
 
   // "กำหนดวันครบกำหนดของใบรับรอง" widget (lesson-player sidebar) — a

@@ -124,6 +124,80 @@ describe("CoursesService release gates", () => {
     await expect(service.getVisibleCourse("course-1", "admin-1", true)).resolves.toEqual(expect.objectContaining({ status: "draft" }));
   });
 
+  // Admin own-access bypass for both course-lock mechanisms (prerequisite +
+  // department visibility) — CoursesController only sets isAdmin=true here
+  // when there's no ?userId= impersonation target (isAdmin && !requestedUserId),
+  // so this never fires while an admin is previewing "as" an employee.
+  describe("admin lock bypass", () => {
+    it("getVisibleCourse reports an admin's own view as unlocked even with an unmet prerequisite", async () => {
+      const service = makeService({ enrollments: { checkPrerequisite: jest.fn() } });
+      jest.spyOn(service, "get").mockResolvedValue({
+        courseId: "course-1",
+        status: "published",
+        visibility: "department",
+        visibleDepartments: ["Finance"],
+        prerequisiteCourseId: "course-0",
+      } as any);
+      await expect(service.getVisibleCourse("course-1", "admin-1", true)).resolves.toEqual(
+        expect.objectContaining({ locked: false, lockReason: undefined })
+      );
+      expect((service as any).enrollments.checkPrerequisite).not.toHaveBeenCalled();
+    });
+
+    it("getVisibleCourse still computes a real locked field for a non-admin viewer", async () => {
+      const enrollments = { checkPrerequisite: jest.fn().mockResolvedValue({ satisfied: false, message: "ต้องผ่านรายวิชา X ก่อน" }) };
+      const departments = { getUserDepartment: jest.fn().mockResolvedValue(null) };
+      const service = makeService({ enrollments, departments });
+      jest.spyOn(service, "get").mockResolvedValue({
+        courseId: "course-1",
+        status: "published",
+        visibility: "public",
+        prerequisiteCourseId: "course-0",
+      } as any);
+      await expect(service.getVisibleCourse("course-1", "learner-1", false)).resolves.toEqual(
+        expect.objectContaining({ locked: true, lockReason: "ต้องผ่านรายวิชา X ก่อน" })
+      );
+    });
+
+    it("list() bypasses the department-visibility filter and reports every course unlocked for an admin's own view", async () => {
+      const moodle = {
+        getCourses: jest.fn().mockResolvedValue([
+          { id: 1 }, // site front page, filtered out by mapAll
+          { id: 2, shortname: "DEPT201", fullname: "Restricted course" },
+        ]),
+      };
+      const courseMetaRepo = {
+        find: jest.fn().mockResolvedValue([
+          { courseId: "2", status: "published", visibility: "department", visibleDepartments: ["Finance"] },
+        ]),
+      };
+      const departments = { getUserDepartment: jest.fn() };
+      const enrollments = { checkPrerequisite: jest.fn() };
+      const service = makeService({ moodle, courseMetaRepo, departments, enrollments });
+
+      const result = await service.list("admin-1", true);
+      expect(result).toEqual([expect.objectContaining({ courseId: "2", locked: false, lockReason: undefined })]);
+      expect(departments.getUserDepartment).not.toHaveBeenCalled();
+      expect(enrollments.checkPrerequisite).not.toHaveBeenCalled();
+    });
+
+    it("list() still filters department-restricted courses for a non-admin caller", async () => {
+      const moodle = {
+        getCourses: jest.fn().mockResolvedValue([{ id: 2, shortname: "DEPT201", fullname: "Restricted course" }]),
+      };
+      const courseMetaRepo = {
+        find: jest.fn().mockResolvedValue([
+          { courseId: "2", status: "published", visibility: "department", visibleDepartments: ["Finance"] },
+        ]),
+      };
+      const departments = { getUserDepartment: jest.fn().mockResolvedValue(null) };
+      const enrollments = { checkPrerequisite: jest.fn() };
+      const service = makeService({ moodle, courseMetaRepo, departments, enrollments });
+
+      await expect(service.list("learner-1", false)).resolves.toEqual([]);
+    });
+  });
+
   it("fails closed when the exact course release candidate is missing", async () => {
     const releaseControl = { getCurrent: jest.fn(() => { throw new ReleaseControlError("NOT_FOUND", "absent"); }) };
     const service = makeService({ releaseControl });

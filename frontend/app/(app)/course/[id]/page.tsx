@@ -31,7 +31,7 @@ export default function CourseDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const { data: session } = useSession();
-  const { userId, selectedEmployee } = useEffectiveUserId();
+  const { userId, selectedEmployee, isPreviewing } = useEffectiveUserId();
   const effectiveDisplayName = selectedEmployee?.userDisplayName ?? session?.user?.name ?? undefined;
 
   const [course, setCourse] = useState<Course | null>(null);
@@ -110,7 +110,7 @@ export default function CourseDetailPage() {
       // even needs this block depends on `enrollment` which isn't known yet.
       api.practical.myAttempts(params.id).catch(() => []),
       api.progress.courseEvaluations(userId, params.id).catch(() => []),
-      api.certificates.forUser(userId).catch(() => []),
+      (isPreviewing ? api.certificates.forPreview(userId) : api.certificates.mine()).catch(() => []),
       api.progress.overall(userId, params.id).catch(() => null),
     ])
       .then(async ([c, enrollments, member, requests, files, myRatingRes, summary, practical, chapterList, myAttempts, managerEvals, certs, progress]) => {
@@ -142,7 +142,7 @@ export default function CourseDetailPage() {
         setLessonsByChapter(byChapter);
       })
       .finally(() => setLoading(false));
-  }, [params.id, userId]);
+  }, [params.id, userId, isPreviewing]);
 
   const closePreview = () => {
     setPreviewFile(null);
@@ -226,7 +226,13 @@ export default function CourseDetailPage() {
   // prerequisiteCourseId hasn't been "passed" (100% complete) yet is locked.
   // Matches EnrollmentsService.isPrerequisiteSatisfied on the backend.
   const passedCourseIds = new Set(allEnrollments.filter((e) => e.status === "passed").map((e) => e.courseId));
-  const locked = !!course?.prerequisiteCourseId && !passedCourseIds.has(course.prerequisiteCourseId);
+  // Prefer the backend's authoritative `locked` field (now populated by
+  // CoursesService.getVisibleCourse, including the admin own-access bypass)
+  // — same "backend field first, client recompute as fallback" pattern as
+  // the catalog page's isLocked (app/(app)/catalog/page.tsx). Falls back to
+  // the client-side recompute only if the field is missing/undefined, e.g.
+  // an older cached response shape.
+  const locked = course?.locked ?? (!!course?.prerequisiteCourseId && !passedCourseIds.has(course.prerequisiteCourseId));
 
   // Workflow 29 ขั้นตอน "แสดงสิ่งที่ยังขาด" — real answer to "does this
   // course have a certificate for me", + the real per-condition breakdown of
@@ -311,6 +317,7 @@ export default function CourseDetailPage() {
   return (
     <CourseDetailDemo
       course={course}
+      readOnly={isPreviewing}
       chapters={chapters}
       lessonsByChapter={lessonsByChapter}
       ratingSummary={ratingSummary}

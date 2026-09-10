@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
     employees: [],
     selected: null,
     selectedEmployee: null,
+    previewContext: null,
     setSelected: vi.fn(),
     employeeListLoading: false,
     employeeListError: null,
@@ -23,9 +24,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
 vi.mock("next/link", () => ({ default: ({ href, children, ...props }: any) => <a href={href} {...props}>{children}</a> }));
 vi.mock("@/lib/useEffectiveUserId", () => ({ useEffectiveUserId: () => mocks.effective }));
-vi.mock("@/components/ui/EmployeePreviewBanner", () => ({
-  EmployeePreviewBanner: ({ selected }: any) => <div>preview:{selected}</div>,
-}));
 vi.mock("@/components/CourseCard", () => ({
   default: ({ course, statusLabel, locked }: any) => <article data-locked={locked ? "true" : "false"}>{course.code}:{statusLabel}</article>,
   LEVEL_COLOR: {},
@@ -54,7 +52,8 @@ describe("CatalogPage states and effective-user queries", () => {
     vi.clearAllMocks();
     Object.assign(mocks.effective, {
       userId: "employee-1", isPreviewing: false, employees: [], selected: null,
-      selectedEmployee: null, employeeListLoading: false, employeeListError: null,
+      selectedEmployee: null,
+    previewContext: null, employeeListLoading: false, employeeListError: null,
     });
     mocks.coursesList.mockResolvedValue([]);
     mocks.enrollmentsMine.mockResolvedValue([]);
@@ -82,13 +81,16 @@ describe("CatalogPage states and effective-user queries", () => {
       userId: "target-2", isPreviewing: true, selected: "target-2",
       employees: [{ userId: "target-2", userDisplayName: "Target Two" }],
       selectedEmployee: { userId: "target-2", userDisplayName: "Target Two" },
+      previewContext: { viewerName: "Admin Test", subjectName: "Target Two", subjectRoleLabel: "พนักงาน" },
     });
     mocks.coursesList.mockResolvedValue([
       { courseId: "c1", code: "A101", title: "Alpha", hours: 1, tag: "Privacy", level: "101", locked: false },
     ]);
     render(<CatalogPage />);
     expect(await screen.findByText("A101:ยังไม่ได้ลงทะเบียน")).toBeInTheDocument();
-    expect(screen.getByText("preview:target-2")).toBeInTheDocument();
+    // The impersonation banner itself is now rendered once by AppShell, not
+    // per-page (see components/AppShell.test.tsx) — this page only needs to
+    // prove it queries data with the impersonated user's id, below.
     expect(mocks.coursesList).toHaveBeenCalledWith("target-2");
     expect(mocks.enrollmentsMine).toHaveBeenCalledWith("target-2");
     expect(mocks.profileSummary).toHaveBeenCalledWith("target-2");
