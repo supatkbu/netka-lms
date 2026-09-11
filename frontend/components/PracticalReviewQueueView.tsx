@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Download, Paperclip } from "lucide-react";
 import { api, PracticalAssessment, PracticalAttempt, PracticalAttemptAttachment, PracticalRubricScore } from "@/lib/api";
+import { safeDisplayName } from "@/lib/displayName";
 
 // คิวตรวจงานปฏิบัติ (Workflow 19 ฝั่ง Reviewer): Reviewer ตรวจผลงาน → ให้
 // คะแนนตาม Rubric → บันทึก Feedback → อัปเดต Practical Score (สถานะ
@@ -123,7 +124,7 @@ function PendingAttemptCard({
         <b>{assessment?.title ?? "งานปฏิบัติ"}</b> — รายวิชา {attempt.courseId}
       </div>
       <div className="text-[12px] text-muted mt-1">
-        ผู้ส่ง: {attempt.userDisplayName || attempt.userId} · ส่งเมื่อ {new Date(attempt.submittedAt).toLocaleString("th-TH")}
+        ผู้ส่ง: {safeDisplayName(attempt.userDisplayName)} · ส่งเมื่อ {new Date(attempt.submittedAt).toLocaleString("th-TH")}
       </div>
       {attempt.submissionText && <div className="text-[12.5px] text-ink mt-2 whitespace-pre-line">{attempt.submissionText}</div>}
       {attempt.submissionLink && (

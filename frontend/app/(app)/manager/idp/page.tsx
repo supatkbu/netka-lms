@@ -244,7 +244,7 @@ export default function ManagerIdpPage() {
   const mentorOptions = useMemo(() => {
     const map = new Map<string, string>();
     for (const it of items) {
-      if (it.mentorId) map.set(it.mentorId, it.mentorDisplayName ?? it.mentorId);
+      if (it.mentorId) map.set(it.mentorId, safeDisplayName(it.mentorDisplayName));
     }
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
   }, [items]);
