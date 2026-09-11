@@ -14,6 +14,7 @@ describe("PracticalService.review — admin-approval-gated certificate issuance"
   let quizAttemptRepo: any;
   let managerEvalRepo: any;
   let lessonProgressRepo: any;
+  let teamMembershipRepo: any;
   let certificates: any;
   let courses: any;
   let keycloakAdmin: any;
@@ -49,6 +50,12 @@ describe("PracticalService.review — admin-approval-gated certificate issuance"
     // does), but this keeps hasIncompleteRelocatedWorkshop callable without
     // per-test setup for the tests that don't care about it.
     lessonProgressRepo = { findOneBy: jest.fn().mockResolvedValue({ userId: "user-1", lessonId: "lesson-1" }) };
+    // Reviewer "reviewer-1" is user-1's real manager by default, so these
+    // tests (about cert-issuance logic, not authorization) exercise the
+    // authorized path without each call site needing isAdmin:true — the
+    // dedicated team-scoping describe block below covers the ForbiddenException
+    // path itself.
+    teamMembershipRepo = { findOneBy: jest.fn().mockResolvedValue({ userId: "user-1", managerId: "reviewer-1" }), find: jest.fn().mockResolvedValue([]) };
     certificates = {
       hasPendingOrIssued: jest.fn().mockResolvedValue(false),
       recordPendingApproval: jest.fn().mockResolvedValue({ approvalId: "approval-1", status: "pending" }),
@@ -67,6 +74,7 @@ describe("PracticalService.review — admin-approval-gated certificate issuance"
       quizAttemptRepo,
       managerEvalRepo,
       lessonProgressRepo,
+      teamMembershipRepo,
       certificates,
       courses,
       keycloakAdmin,
@@ -110,6 +118,7 @@ describe("PracticalService.hasIncompleteRelocatedWorkshop / review() — relocat
   let quizAttemptRepo: any;
   let managerEvalRepo: any;
   let lessonProgressRepo: any;
+  let teamMembershipRepo: any;
   let certificates: any;
   let courses: any;
   let keycloakAdmin: any;
@@ -139,6 +148,7 @@ describe("PracticalService.hasIncompleteRelocatedWorkshop / review() — relocat
     quizAttemptRepo = { find: jest.fn().mockResolvedValue([{ userId: "user-1", courseId: "72", passed: true }]) };
     managerEvalRepo = { findOneBy: jest.fn() };
     lessonProgressRepo = { findOneBy: jest.fn().mockResolvedValue(undefined) }; // not yet completed
+    teamMembershipRepo = { findOneBy: jest.fn().mockResolvedValue({ userId: "user-1", managerId: "reviewer-1" }), find: jest.fn().mockResolvedValue([]) };
     certificates = {
       hasPendingOrIssued: jest.fn().mockResolvedValue(false),
       recordPendingApproval: jest.fn().mockResolvedValue({ approvalId: "approval-72", status: "pending" }),
@@ -155,6 +165,7 @@ describe("PracticalService.hasIncompleteRelocatedWorkshop / review() — relocat
       quizAttemptRepo,
       managerEvalRepo,
       lessonProgressRepo,
+      teamMembershipRepo,
       certificates,
       courses,
       keycloakAdmin,
@@ -191,5 +202,87 @@ describe("PracticalService.hasIncompleteRelocatedWorkshop / review() — relocat
     await service.review("practical-attempt-72", { status: "passed", comment: "ok" }, "reviewer-1");
 
     expect(certificates.recordPendingApproval).toHaveBeenCalledWith("user-1", "Test User", "72", "01. Privacy Foundation");
+  });
+});
+
+// 2026-09-11 fix: /practical/attempts/pending and .../review previously had
+// no team-boundary check at all — any manager (or admin) could see and
+// decide every employee's submission company-wide, not just their own
+// team's. Found during a manager-role page audit; this is the one endpoint
+// pair in this codebase that had missed the assertIsThisManager/
+// canActOnBehalfOf pattern every other manager-facing route already has.
+describe("PracticalService team-boundary scoping — listPendingAttempts / review", () => {
+  let attemptRepo: any;
+  let teamMembershipRepo: any;
+  let keycloakAdmin: any;
+  let service: PracticalService;
+
+  const teamAttempt = { attemptId: "attempt-team", userId: "report-1", courseId: "course-1", assessmentId: "assessment-1", status: "submitted" };
+  const otherTeamAttempt = { attemptId: "attempt-other", userId: "stranger-1", courseId: "course-1", assessmentId: "assessment-1", status: "submitted" };
+
+  beforeEach(() => {
+    attemptRepo = {
+      find: jest.fn().mockResolvedValue([teamAttempt, otherTeamAttempt]),
+      findOneBy: jest.fn((where: any) => Promise.resolve(where.attemptId === "attempt-team" ? { ...teamAttempt } : { ...otherTeamAttempt })),
+      save: jest.fn((x: any) => Promise.resolve(x)),
+    };
+    // manager-1 manages report-1 only — stranger-1 reports to someone else
+    teamMembershipRepo = {
+      find: jest.fn().mockResolvedValue([{ userId: "report-1", managerId: "manager-1" }]),
+      findOneBy: jest.fn(({ userId, managerId }: any) =>
+        Promise.resolve(userId === "report-1" && managerId === "manager-1" ? { userId: "report-1", managerId: "manager-1" } : null)
+      ),
+    };
+    keycloakAdmin = { listAllUsers: jest.fn().mockResolvedValue([]) };
+    // assessmentRepo/quizRepo just need to no-op safely past the auth check —
+    // findOneBy resolving null/undefined makes maybeIssueCertificate's own
+    // `if (!quiz ...) return;` short-circuit immediately, and assessment?.
+    // maxScore is optional-chained. Not the focus of this describe block.
+    const assessmentRepo = { findOneBy: jest.fn().mockResolvedValue(undefined) };
+    const quizRepo = { findOneBy: jest.fn().mockResolvedValue(undefined) };
+
+    service = new PracticalService(
+      assessmentRepo as any,
+      attemptRepo,
+      {} as any,
+      quizRepo as any,
+      {} as any,
+      { findOneBy: jest.fn() } as any,
+      { findOneBy: jest.fn() } as any,
+      teamMembershipRepo,
+      {} as any,
+      {} as any,
+      keycloakAdmin,
+      {} as any,
+      {} as any
+    );
+  });
+
+  it("listPendingAttempts scopes a manager to only their own real team's submissions", async () => {
+    const result = await service.listPendingAttempts("manager-1", false);
+    expect(result.map((a) => a.attemptId)).toEqual(["attempt-team"]);
+  });
+
+  it("listPendingAttempts returns everything company-wide for admin", async () => {
+    const result = await service.listPendingAttempts("admin-1", true);
+    expect(result.map((a) => a.attemptId).sort()).toEqual(["attempt-other", "attempt-team"]);
+    expect(teamMembershipRepo.find).not.toHaveBeenCalled();
+  });
+
+  it("review() rejects a manager reviewing an attempt from someone NOT on their real team", async () => {
+    await expect(service.review("attempt-other", { status: "passed" }, "manager-1", false)).rejects.toThrow(
+      "ตรวจงานปฏิบัติได้เฉพาะของสมาชิกในทีมตนเองเท่านั้น"
+    );
+    expect(attemptRepo.save).not.toHaveBeenCalled();
+  });
+
+  it("review() allows a manager to review their own real team member's attempt", async () => {
+    await service.review("attempt-team", { status: "passed", comment: "ok" }, "manager-1", false);
+    expect(attemptRepo.save).toHaveBeenCalled();
+  });
+
+  it("review() allows admin to review anyone's attempt regardless of team", async () => {
+    await service.review("attempt-other", { status: "passed" }, "admin-1", true);
+    expect(attemptRepo.save).toHaveBeenCalled();
   });
 });
