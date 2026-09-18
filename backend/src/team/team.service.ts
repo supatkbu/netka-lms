@@ -9,6 +9,7 @@ import { QuizAttempt } from "../quiz/quiz-attempt.entity";
 import { CoursesService } from "../courses/courses.module";
 import { ContentService } from "../content/content.service";
 import { displayName, KeycloakAdminClient } from "../common/keycloak/keycloak-admin.client";
+import { EXCLUDED_ANALYTICS_USER_IDS } from "../common/excluded-analytics-users";
 import { AuditService } from "../audit/audit.service";
 import { DepartmentService } from "../department/department.service";
 import { ProgressService } from "../progress/progress.service";
@@ -507,7 +508,12 @@ export class TeamService {
     product?: string,
     status?: string
   ): Promise<TeamDashboardSummary> {
-    const members = await this.listTeam(managerId);
+    // Filtered here, before anything below is fetched/computed, so an
+    // excluded account (see excluded-analytics-users.ts) never appears in
+    // this manager's roster or any KPI derived from it — even though
+    // listTeam()/the real TeamMembership row for them still exists
+    // untouched.
+    const members = (await this.listTeam(managerId)).filter((m) => !EXCLUDED_ANALYTICS_USER_IDS.has(m.userId));
     const memberIds = members.map((m) => m.userId);
     const memberById = new Map(members.map((m) => [m.userId, m]));
 

@@ -15,6 +15,7 @@ import { DEPARTMENTS } from "../department/user-department.entity";
 import { TeamMembership } from "../team/team-membership.entity";
 import { KeycloakAdminModule } from "../common/keycloak/keycloak-admin.module";
 import { KeycloakAdminClient, KeycloakUser, displayName } from "../common/keycloak/keycloak-admin.client";
+import { EXCLUDED_ANALYTICS_USER_IDS } from "../common/excluded-analytics-users";
 import { ExecutiveAlertSettings } from "./alert-settings.entity";
 import { TeamScoringSettingsModule } from "../team-scoring/team-scoring-settings.module";
 import { TeamScoringSettingsService } from "../team-scoring/team-scoring-settings.service";
@@ -212,13 +213,13 @@ export class DashboardService {
     const prevCutoff = cutoff && windowMs ? new Date(cutoff.getTime() - windowMs) : null;
 
     const [
-      allEnrollments,
-      allAttempts,
-      allCertificates,
+      rawEnrollments,
+      rawAttempts,
+      rawCertificates,
       allCourses,
-      allUserDepts,
+      rawUserDepts,
       alertSettings,
-      allTeamMemberships,
+      rawTeamMemberships,
       keycloakUsers,
       keycloakManagers,
       scoringSettings,
@@ -234,6 +235,15 @@ export class DashboardService {
       this.keycloakAdmin.listUsersWithRole("manager").catch(() => []),
       this.teamScoringSettings.get(),
     ]);
+    // Filtered at the source, before any aggregate below touches them, so
+    // every KPI/completion-rate/roster computation in this summary is
+    // guaranteed to never see an excluded account — see
+    // excluded-analytics-users.ts for who and why.
+    const allEnrollments = rawEnrollments.filter((e) => !EXCLUDED_ANALYTICS_USER_IDS.has(e.userId));
+    const allAttempts = rawAttempts.filter((a) => !EXCLUDED_ANALYTICS_USER_IDS.has(a.userId));
+    const allCertificates = rawCertificates.filter((c) => !EXCLUDED_ANALYTICS_USER_IDS.has(c.userId));
+    const allUserDepts = rawUserDepts.filter((u) => !EXCLUDED_ANALYTICS_USER_IDS.has(u.userId));
+    const allTeamMemberships = rawTeamMemberships.filter((m) => !EXCLUDED_ANALYTICS_USER_IDS.has(m.userId));
     const keycloakUserById = new Map<string, KeycloakUser>(keycloakUsers.map((u): [string, KeycloakUser] => [u.id, u]));
     const managerIdByEmployee = new Map(allTeamMemberships.map((m) => [m.userId, m.managerId]));
 
