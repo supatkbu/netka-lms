@@ -124,6 +124,7 @@ export interface ExecutiveSummary {
     atRiskMembers: AtRiskMemberEntry[];
   }[];
   productReadiness: { tag: string; passedCount: number; completionRate: number }[];
+  departmentProductMatrix: { department: string; product: string; completionRate: number | null; enrollmentCount: number }[];
   availableProducts: string[];
   monthlyCompletion: { month: string; completionRate: number | null }[];
   trends?: {
@@ -580,6 +581,33 @@ export class DashboardService {
       .filter((p) => p.passedCount > 0 || p.completionRate > 0)
       .sort((a, b) => b.completionRate - a.completionRate);
 
+    // --- Department x Product completion matrix (heatmap) ---
+    // Same real enrollment/department/tag data as departmentPerformance and
+    // productReadiness above, just cross-tabulated — so "which department
+    // is behind on which specific product" doesn't require manually
+    // toggling both filters one at a time to find out. Collapses to just
+    // the filtered department/product the same way departmentPerformance
+    // does above when either filter is already set. completionRate is null
+    // (not 0) when a cell has zero enrollments — same "no data" vs "real
+    // zero" distinction used everywhere else in this summary.
+    const departmentProductMatrix = DEPARTMENTS.filter((d) => !department || d === department).flatMap((d) => {
+      const deptUserIds = new Set(allUserDepts.filter((u) => u.department === d).map((u) => u.userId));
+      if (deptUserIds.size === 0) return [];
+      return tags
+        .filter((t) => !product || t === product)
+        .map((tag) => {
+          const tagCourseIds = new Set(allCourses.filter((c) => c.tag === tag).map((c) => c.courseId));
+          const cellEnrollments = enrollments.filter((e) => deptUserIds.has(e.userId) && tagCourseIds.has(e.courseId));
+          const cellPassed = cellEnrollments.filter((e) => e.status === "passed");
+          return {
+            department: d,
+            product: tag,
+            completionRate: cellEnrollments.length > 0 ? pct(cellPassed.length, cellEnrollments.length) : null,
+            enrollmentCount: cellEnrollments.length,
+          };
+        });
+    });
+
     // --- Course Performance table ---
     // Withdrawn enrollments excluded here — includes real self-withdrawals
     // but also rows the system force-withdraws when their courseId no
@@ -654,6 +682,7 @@ export class DashboardService {
       employeeResults,
       managerSummary,
       productReadiness,
+      departmentProductMatrix,
       availableProducts,
       monthlyCompletion,
       trends,

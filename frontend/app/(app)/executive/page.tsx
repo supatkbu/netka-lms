@@ -188,6 +188,9 @@ export default function ExecutivePage() {
       ...summary.departmentPerformance.map((d) => [`Department: ${d.department}`, `${d.completionRate}%`]),
       ...summary.coursePerformance.map((c) => [`Course: ${c.code}`, `${c.completionRate}%`]),
       [],
+      ["แผนก", "Product", "อัตราเรียนจบ", "จำนวน enrollment"],
+      ...summary.departmentProductMatrix.map((c) => [c.department, c.product, c.completionRate === null ? "ไม่มีข้อมูล" : `${c.completionRate}%`, c.enrollmentCount]),
+      [],
       ["หัวหน้างาน", "แผนก", "จำนวนทีม", "อัตราเรียนจบทีม", "ปฏิบัติตามบังคับทีม", "คะแนนเฉลี่ยทีม", "ชั่วโมงเรียนทีม", "เกินกำหนด"],
       ...summary.managerSummary.map((m) => [
         m.name,
@@ -403,6 +406,61 @@ export default function ExecutivePage() {
           </div>
         )}
       </div>
+
+      {/* Department x Product heatmap — same underlying data as the
+          department bar chart and "ความพร้อมของ Product" list below, just
+          cross-tabulated so "which department is behind on which specific
+          product" doesn't need toggling both filters one at a time to find
+          out. Gray dash cell = genuinely no enrollment data yet, never a
+          fabricated 0%. */}
+      {summary.departmentProductMatrix.length > 0 && (() => {
+        const heatmapDepartments = [...new Set(summary.departmentProductMatrix.map((c) => c.department))];
+        const heatmapProducts = [...new Set(summary.departmentProductMatrix.map((c) => c.product))];
+        const cellByKey = new Map(summary.departmentProductMatrix.map((c) => [`${c.department}::${c.product}`, c]));
+        const cellTone = (rate: number): string =>
+          rate >= 80 ? "#0F766E" : rate >= 48 ? "#C88A00" : "#B3261E";
+        return (
+          <div className="rounded-2xl p-5 border border-gray-200 bg-white mb-6 overflow-x-auto">
+            <div className="text-[13.5px] font-bold text-ink mb-3">อัตราเรียนจบ: แผนก × Product</div>
+            <table className="min-w-full text-[11.5px]">
+              <thead>
+                <tr>
+                  <th className="text-left px-2 py-1.5 text-muted font-semibold">แผนก</th>
+                  {heatmapProducts.map((p) => (
+                    <th key={p} className="text-center px-2 py-1.5 text-muted font-semibold whitespace-nowrap">{p}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {heatmapDepartments.map((d) => (
+                  <tr key={d} className="border-t border-[#F0F0EC]">
+                    <td className="px-2 py-1.5 font-semibold text-ink whitespace-nowrap">{d}</td>
+                    {heatmapProducts.map((p) => {
+                      const cell = cellByKey.get(`${d}::${p}`);
+                      const rate = cell?.completionRate ?? null;
+                      return (
+                        <td key={p} className="text-center px-2 py-1.5">
+                          {rate === null ? (
+                            <span className="text-gray-300" title="ยังไม่มีข้อมูล">—</span>
+                          ) : (
+                            <span
+                              className="inline-flex items-center justify-center rounded-lg px-2 py-1 font-semibold text-white min-w-[3rem]"
+                              style={{ background: cellTone(rate) }}
+                              title={`${d} · ${p}: ${cell?.enrollmentCount ?? 0} enrollment`}
+                            >
+                              {rate}%
+                            </span>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      })()}
 
       <div className="grid grid-cols-2 gap-5 mb-6">
         <div className="rounded-2xl p-5 border border-gray-200 bg-white">

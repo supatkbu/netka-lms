@@ -1362,6 +1362,7 @@ export interface ExecutiveSummary {
     atRiskMembers: AtRiskMember[];
   }[];
   productReadiness: { tag: string; passedCount: number; completionRate: number }[];
+  departmentProductMatrix: { department: string; product: string; completionRate: number | null; enrollmentCount: number }[];
   availableProducts: string[];
   monthlyCompletion: { month: string; completionRate: number | null }[];
   trends?: {
