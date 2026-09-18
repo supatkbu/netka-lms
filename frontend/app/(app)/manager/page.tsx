@@ -13,7 +13,6 @@ import { Pill } from "@/components/ui/Pill";
 import { ManagerPreviewBanner } from "@/components/ui/ManagerPreviewBanner";
 import { KebabMenu, KebabMenuItem } from "@/components/ui/KebabMenu";
 import { Combobox } from "@/components/ui/Combobox";
-import { TeamAskBox } from "@/components/ui/TeamAskBox";
 import { useEffectiveManagerId } from "@/lib/useEffectiveManagerId";
 import { statusMeta } from "@/lib/progressStatus";
 import { safeDisplayName } from "@/lib/displayName";
@@ -370,8 +369,6 @@ export default function ManagerPage() {
           </button>
         </div>
       </div>
-
-      {managerId && <TeamAskBox managerId={managerId} />}
 
       <div className="rounded-2xl border border-gray-200 bg-white p-5 mb-6 mt-4">
         <div className="flex items-center justify-between mb-3">

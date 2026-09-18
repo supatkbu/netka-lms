@@ -1,5 +1,5 @@
 import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Put, Query, Req } from "@nestjs/common";
-import { ArrayMinSize, IsArray, IsNotEmpty, IsOptional, IsString, MaxLength } from "class-validator";
+import { ArrayMinSize, IsArray, IsNotEmpty, IsOptional, IsString } from "class-validator";
 import { TeamService } from "./team.service";
 import { Roles } from "../auth/roles.guard";
 import { Permission } from "../permissions/permission.guard";
@@ -49,13 +49,6 @@ class AppointManagerDto {
   changedByDisplayName?: string;
 }
 
-class AskTeamQuestionDto {
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(500, { message: "คำถามยาวเกินไป (ไม่เกิน 500 ตัวอักษร)" })
-  question: string;
-}
-
 class CreateRequestDto {
   @IsString()
   @IsNotEmpty()
@@ -86,7 +79,6 @@ class RejectRequestDto {
 // POST /team/managers/:userId/appoint       — atomic "แต่งตั้งเป็นหัวหน้างาน": sets Keycloak role
 //                                             tier to manager AND assigns >=1 direct report, together
 // GET  /team/dashboard                      — Team Dashboard aggregation
-// POST /team/:managerId/ask                 — grounded natural-language Q&A about own team (see TeamService.askAboutTeam)
 @Controller("team")
 export class TeamController {
   constructor(private readonly service: TeamService) {}
@@ -182,18 +174,6 @@ export class TeamController {
   ) {
     this.assertIsThisManager(managerId, req);
     return this.service.getTeamDashboard(managerId, dateRange, product, status);
-  }
-
-  // Natural-language Q&A grounded ONLY in the caller's own real team data
-  // (see TeamService.askAboutTeam) — reuses the EXACT same
-  // assertIsThisManager guard as GET /team/dashboard above, so a manager
-  // can never see another manager's team through a crafted managerId in
-  // this route param, same as every other manager-scoped endpoint here.
-  @Post(":managerId/ask")
-  @Roles("manager", "admin")
-  async askAboutTeam(@Param("managerId") managerId: string, @Body() dto: AskTeamQuestionDto, @Req() req: any) {
-    this.assertIsThisManager(managerId, req);
-    return this.service.askAboutTeam(managerId, dto.question);
   }
 
   private assertIsThisManager(managerId: string, req: any): void {
