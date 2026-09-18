@@ -59,7 +59,6 @@ const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
         { href: "/manager/discussion", label: "กระดานสนทนา", icon: MessageCircle },
         { href: "/manager/discussion-dashboard", label: "ข้อมูลเชิงลึกกระดานสนทนา", icon: Activity },
         { href: "/manager/reports", label: "รายงานและการวิเคราะห์", icon: FileBarChart },
-        { href: "/manager/practical-review", label: "ตรวจงานปฏิบัติ (Lab/Assignment)", icon: FlaskConical },
         { href: "/manager/announcements", label: "ประกาศถึงทีม", icon: Megaphone },
       ],
     },
