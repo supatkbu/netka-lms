@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import {
-  AlertTriangle, CalendarClock, Download, FileBarChart, Search, ShieldAlert, ThumbsUp, TrendingDown, TrendingUp, X,
+  AlertTriangle, CalendarClock, ClipboardList, Download, FileBarChart, MessageSquare, Search, ShieldAlert, ThumbsUp, TrendingDown, TrendingUp, X,
 } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, Cell, LabelList, CartesianGrid, XAxis, YAxis, Tooltip } from "recharts";
 import { api, MemberHealth, ProfileSummary, TeamDashboardSummary } from "@/lib/api";
@@ -98,16 +98,6 @@ export default function ManagerPage() {
   const [evaluateComment, setEvaluateComment] = useState("");
   const [evaluateSubmitting, setEvaluateSubmitting] = useState(false);
   const [evaluateError, setEvaluateError] = useState<string | null>(null);
-
-  // Real Feedback + Development Plan composer — writes to a real recipient
-  // through the app, not fabricated quotes (see profile.service.ts).
-  const [coachTargetId, setCoachTargetId] = useState("");
-  const [coachMode, setCoachMode] = useState<"feedback" | "goal">("feedback");
-  const [feedbackText, setFeedbackText] = useState("");
-  const [goalTitle, setGoalTitle] = useState("");
-  const [goalDeadline, setGoalDeadline] = useState("");
-  const [coachSaving, setCoachSaving] = useState(false);
-  const [coachResult, setCoachResult] = useState<string | null>(null);
 
   // Same real 3-request aggregation as before, now via the shared
   // useAsyncData hook (NETKA_IMPROVEMENTS.md item 4) instead of a page-local
@@ -206,44 +196,6 @@ export default function ManagerPage() {
       setEvaluateError(err.message);
     } finally {
       setEvaluateSubmitting(false);
-    }
-  };
-
-  const submitCoach = async () => {
-    if (!managerId || !coachTargetId) return;
-    setCoachSaving(true);
-    setCoachResult(null);
-    try {
-      const target = summary?.members.find((m) => m.userId === coachTargetId);
-      if (coachMode === "feedback") {
-        if (!feedbackText.trim()) return;
-        await api.profile.createFeedback({
-          authorId: managerId,
-          authorDisplayName: session?.user?.name ?? undefined,
-          authorRole: "manager",
-          recipientId: coachTargetId,
-          text: feedbackText.trim(),
-        });
-        setFeedbackText("");
-        setCoachResult(`ส่ง Feedback ถึง ${safeDisplayName(target?.userDisplayName)} แล้ว`);
-      } else {
-        if (!goalTitle.trim()) return;
-        await api.profile.createDevelopmentPlanItem({
-          userId: coachTargetId,
-          title: goalTitle.trim(),
-          deadline: goalDeadline || undefined,
-          mentorId: managerId,
-          mentorDisplayName: session?.user?.name ?? undefined,
-          createdBy: managerId,
-        });
-        setGoalTitle("");
-        setGoalDeadline("");
-        setCoachResult(`มอบหมายเป้าหมายพัฒนาให้ ${safeDisplayName(target?.userDisplayName)} แล้ว`);
-      }
-    } catch (err: any) {
-      setCoachResult(`ไม่สำเร็จ: ${err.message}`);
-    } finally {
-      setCoachSaving(false);
     }
   };
 
@@ -838,83 +790,31 @@ export default function ManagerPage() {
         )}
       </div>
 
-      <div className="rounded-2xl border border-gray-200 bg-white p-5 mt-6">
-        <div className="text-[13.5px] font-bold text-ink mb-3">ให้ Feedback / มอบหมายเป้าหมายพัฒนา</div>
-        <div className="flex gap-2 mb-3">
-          <button
-            onClick={() => setCoachMode("feedback")}
-            className={`rounded-full px-3 py-1 text-[11.5px] font-semibold ${coachMode === "feedback" ? "bg-ink text-white" : "bg-gray-100 text-gray-600"}`}
-          >
-            Feedback
-          </button>
-          <button
-            onClick={() => setCoachMode("goal")}
-            className={`rounded-full px-3 py-1 text-[11.5px] font-semibold ${coachMode === "goal" ? "bg-ink text-white" : "bg-gray-100 text-gray-600"}`}
-          >
-            เป้าหมายพัฒนา (Development Plan)
-          </button>
-        </div>
-        <div className="flex gap-2 flex-wrap items-end">
+      {/* เดิมเป็นฟอร์ม Feedback/Development Plan แบบฝังในหน้านี้ (ไม่มีประวัติย้อนหลัง
+          ให้ดู) — ย้ายไปเป็น /manager/coaching (มีประวัติ Feedback ที่เคยส่ง) และ
+          /manager/idp (มีอยู่แล้ว จัดการเป้าหมายพัฒนาเต็มรูปแบบ) ทั้งสองหน้าตอนนี้
+          เข้าถึงได้จาก nav จริงแล้ว จึงเหลือไว้แค่ทางลัดที่นี่ ไม่ต้องคงฟอร์มซ้ำ 2 ที่ */}
+      <div className="rounded-2xl border border-gray-200 bg-white p-5 mt-6 flex flex-col sm:flex-row gap-3">
+        <Link
+          href="/manager/coaching"
+          className="flex-1 flex items-center gap-3 rounded-xl border border-gray-100 px-4 py-3 hover:border-teal transition-colors"
+        >
+          <MessageSquare size={18} className="text-teal shrink-0" />
           <div>
-            <label htmlFor="coach-target" className="text-[11px] font-semibold text-ink block mb-1">พนักงาน</label>
-            <select
-              id="coach-target"
-              value={coachTargetId}
-              onChange={(e) => setCoachTargetId(e.target.value)}
-              className="w-full sm:w-[200px] rounded-lg border border-gray-200 px-2 py-1.5 text-[12.5px]"
-            >
-              <option value="">เลือกพนักงาน...</option>
-              {summary.members.map((m) => (
-                <option key={m.userId} value={m.userId}>
-                  {safeDisplayName(m.userDisplayName)}
-                </option>
-              ))}
-            </select>
+            <div className="text-[12.5px] font-semibold text-ink">ให้ Feedback พนักงาน</div>
+            <div className="text-[11px] text-muted">ส่งข้อความใหม่ + ดูประวัติ Feedback ที่เคยส่งไปแล้ว</div>
           </div>
-          {coachMode === "feedback" ? (
-            <div className="flex-1" style={{ minWidth: 240 }}>
-              <label htmlFor="coach-feedback" className="text-[11px] font-semibold text-ink block mb-1">ข้อความ Feedback</label>
-              <input
-                id="coach-feedback"
-                value={feedbackText}
-                onChange={(e) => setFeedbackText(e.target.value)}
-                placeholder="เช่น ทำงานได้ดีในโปรเจกต์ล่าสุด ควรพัฒนาด้าน..."
-                className="w-full rounded-lg border border-gray-200 px-3 py-1.5 text-[12.5px]"
-              />
-            </div>
-          ) : (
-            <>
-              <div className="flex-1" style={{ minWidth: 200 }}>
-                <label htmlFor="coach-goal" className="text-[11px] font-semibold text-ink block mb-1">เป้าหมาย</label>
-                <input
-                  id="coach-goal"
-                  value={goalTitle}
-                  onChange={(e) => setGoalTitle(e.target.value)}
-                  placeholder="เช่น พัฒนาทักษะ Solution Design"
-                  className="w-full rounded-lg border border-gray-200 px-3 py-1.5 text-[12.5px]"
-                />
-              </div>
-              <div>
-                <label htmlFor="coach-deadline" className="text-[11px] font-semibold text-ink block mb-1">กำหนดเวลา</label>
-                <input
-                  id="coach-deadline"
-                  type="date"
-                  value={goalDeadline}
-                  onChange={(e) => setGoalDeadline(e.target.value)}
-                  className="rounded-lg border border-gray-200 px-3 py-1.5 text-[12.5px]"
-                />
-              </div>
-            </>
-          )}
-          <button
-            onClick={submitCoach}
-            disabled={coachSaving || !coachTargetId || (coachMode === "feedback" ? !feedbackText.trim() : !goalTitle.trim())}
-            className="rounded-lg px-4 py-2 bg-teal text-white text-[12.5px] font-bold disabled:opacity-50"
-          >
-            {coachSaving ? "กำลังบันทึก..." : "บันทึก"}
-          </button>
-        </div>
-        {coachResult && <p className="text-[12px] text-muted mt-2">{coachResult}</p>}
+        </Link>
+        <Link
+          href="/manager/idp"
+          className="flex-1 flex items-center gap-3 rounded-xl border border-gray-100 px-4 py-3 hover:border-teal transition-colors"
+        >
+          <ClipboardList size={18} className="text-teal shrink-0" />
+          <div>
+            <div className="text-[12.5px] font-semibold text-ink">มอบหมายเป้าหมายพัฒนา</div>
+            <div className="text-[11px] text-muted">จัดการแผนพัฒนา (IDP) ของพนักงานในทีม</div>
+          </div>
+        </Link>
       </div>
     </div>
   );

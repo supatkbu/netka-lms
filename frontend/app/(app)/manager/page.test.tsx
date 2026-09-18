@@ -66,8 +66,12 @@ describe("ManagerPage", () => {
     expect(screen.getByRole("combobox", { name: "เลือกช่วงเวลา" })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "เลือก Product" })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "เลือกสถานะการเรียน" })).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "พนักงาน" })).toBeInTheDocument();
     expect(screen.getByText("ยังไม่มีข้อมูลการเรียนรายเดือนในช่วงเวลาที่เลือก")).toBeInTheDocument();
+    // Feedback/Development Plan composer moved to its own pages
+    // (/manager/coaching, /manager/idp) instead of a duplicate inline form —
+    // this dashboard now just links out to them.
+    expect(screen.getByRole("link", { name: /ให้ Feedback พนักงาน/ })).toHaveAttribute("href", "/manager/coaching");
+    expect(screen.getByRole("link", { name: /มอบหมายเป้าหมายพัฒนา/ })).toHaveAttribute("href", "/manager/idp");
   });
 
   it("has no detectable accessibility violations in the empty-data state", async () => {
