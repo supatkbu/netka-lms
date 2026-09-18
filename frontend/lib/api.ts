@@ -2122,6 +2122,15 @@ export const api = {
       if (status) params.set("status", status);
       return request<TeamDashboardSummary>(`/team/dashboard?${params.toString()}`);
     },
+    // Grounded natural-language Q&A about the manager's OWN team — see
+    // backend/src/team/team.service.ts's askAboutTeam. Backend re-checks
+    // managerId === the caller's own JWT sub (or admin view-as) the same
+    // way GET /team/dashboard does; this is not a client-side-only guard.
+    askAboutTeam: (managerId: string, question: string) =>
+      request<{ answer: string }>(`/team/${managerId}/ask`, {
+        method: "POST",
+        body: JSON.stringify({ question }),
+      }),
   },
   profile: {
     getSummary: (userId: string) => request<ProfileSummary>(`/profile/${userId}/summary`),

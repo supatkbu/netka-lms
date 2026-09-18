@@ -6,13 +6,14 @@ import Link from "next/link";
 import {
   AlertTriangle, CalendarClock, Download, FileBarChart, Search, ShieldAlert, ThumbsUp, TrendingDown, TrendingUp, X,
 } from "lucide-react";
-import { ResponsiveContainer, LineChart, Line, CartesianGrid, XAxis, YAxis, Tooltip } from "recharts";
+import { ResponsiveContainer, BarChart, Bar, Cell, LabelList, CartesianGrid, XAxis, YAxis, Tooltip } from "recharts";
 import { api, MemberHealth, ProfileSummary, TeamDashboardSummary } from "@/lib/api";
 import { AtRiskMembersList, GroupScoreDisplay } from "@/components/ui/GroupScorePanel";
 import { Pill } from "@/components/ui/Pill";
 import { ManagerPreviewBanner } from "@/components/ui/ManagerPreviewBanner";
 import { KebabMenu, KebabMenuItem } from "@/components/ui/KebabMenu";
 import { Combobox } from "@/components/ui/Combobox";
+import { TeamAskBox } from "@/components/ui/TeamAskBox";
 import { useEffectiveManagerId } from "@/lib/useEffectiveManagerId";
 import { statusMeta } from "@/lib/progressStatus";
 import { safeDisplayName } from "@/lib/displayName";
@@ -370,6 +371,8 @@ export default function ManagerPage() {
         </div>
       </div>
 
+      {managerId && <TeamAskBox managerId={managerId} />}
+
       <div className="rounded-2xl border border-gray-200 bg-white p-5 mb-6 mt-4">
         <div className="flex items-center justify-between mb-3">
           <span className="text-[13.5px] font-bold text-ink">รายชื่อทีม</span>
@@ -525,19 +528,68 @@ export default function ManagerPage() {
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 mb-6">
         <div className="rounded-2xl border border-gray-200 bg-white p-5">
-          <div className="text-[13.5px] font-bold text-ink mb-3">แนวโน้มการเรียนรายเดือน</div>
+          <div className="text-[13.5px] font-bold text-ink mb-1">แนวโน้มการเรียนรายเดือน</div>
+          {/* Redesigned from a LineChart (connectNulls=false, no fixed 0-100
+              scale, default tooltip showing the raw "completionRate" key
+              name) to a bar chart — easier to compare 6 separate monthly
+              rates as bars than as a line that visually implies continuous
+              motion between sparse points. Explains what's actually being
+              measured, since this is cohort-maturity ("% of people who
+              STARTED that month who have finished as of today"), the same
+              real bucketing as the Executive Dashboard's own monthly trend
+              (dashboard.module.ts) — NOT a completion-event-per-month
+              count, so a manager doesn't misread a low recent-month bar as
+              declining performance when it's really just too early for
+              that cohort to have finished yet. */}
+          <div className="text-[10.5px] text-muted mb-3 leading-snug">
+            % ของคนที่เริ่มเรียนเดือนนั้นที่เรียนจบแล้ว (คำนวณ ณ ปัจจุบัน) — เดือนล่าสุดมักต่ำเพราะยังเรียนไม่จบ ไม่ใช่ผลงานแย่ลง
+          </div>
           {summary.monthlyCompletion.some((point) => point.completionRate !== null) ? (
-            <ResponsiveContainer width="100%" height={180}>
-              <LineChart data={summary.monthlyCompletion}>
-                <CartesianGrid stroke="#F0F0EC" />
-                <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-                <YAxis tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Line type="monotone" dataKey="completionRate" stroke="#C88A00" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
-              </LineChart>
+            <ResponsiveContainer width="100%" height={190}>
+              <BarChart data={summary.monthlyCompletion.map((p) => ({ ...p, barValue: p.completionRate ?? 0 }))} margin={{ top: 18, right: 4, left: -20, bottom: 0 }}>
+                <CartesianGrid stroke="#F0F0EC" vertical={false} />
+                <XAxis dataKey="month" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
+                <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} axisLine={false} tickLine={false} width={34} unit="%" />
+                <Tooltip
+                  cursor={{ fill: "rgba(0,0,0,0.03)" }}
+                  labelFormatter={(label) => `เดือน ${label}`}
+                  formatter={(_value: any, _name: any, item: any) => {
+                    const rate = item?.payload?.completionRate;
+                    return [rate === null ? "ไม่มีข้อมูล" : `${rate}%`, "อัตราเรียนจบของผู้เริ่มเรียนเดือนนี้"];
+                  }}
+                />
+                <Bar dataKey="barValue" radius={[4, 4, 0, 0]} maxBarSize={36}>
+                  {summary.monthlyCompletion.map((p, i) => (
+                    <Cell key={i} fill={p.completionRate === null ? "#F0F0EC" : "#C88A00"} />
+                  ))}
+                  {/* Explicit "ไม่มีข้อมูล" label for null months instead of a
+                      silent gap/zero-height bar — a real 0% and "no one
+                      started this course this month" previously looked
+                      identical. */}
+                  <LabelList
+                    dataKey="completionRate"
+                    position="top"
+                    content={(props: any) => {
+                      const { x, y, width, value } = props;
+                      if (value === null || value === undefined) {
+                        return (
+                          <text x={x + width / 2} y={y - 4} textAnchor="middle" fontSize={9} fill="#9CA3AF">
+                            ไม่มีข้อมูล
+                          </text>
+                        );
+                      }
+                      return (
+                        <text x={x + width / 2} y={y - 6} textAnchor="middle" fontSize={10} fontWeight={600} fill="#7A4A12">
+                          {value}%
+                        </text>
+                      );
+                    }}
+                  />
+                </Bar>
+              </BarChart>
             </ResponsiveContainer>
           ) : (
-            <div className="h-[180px] flex items-center justify-center text-center text-[12px] text-muted">
+            <div className="h-[190px] flex items-center justify-center text-center text-[12px] text-muted">
               ยังไม่มีข้อมูลการเรียนรายเดือนในช่วงเวลาที่เลือก
             </div>
           )}

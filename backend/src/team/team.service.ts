@@ -14,6 +14,7 @@ import { DepartmentService } from "../department/department.service";
 import { ProgressService } from "../progress/progress.service";
 import { TeamScoringSettingsService } from "../team-scoring/team-scoring-settings.service";
 import { PermissionsService } from "../permissions/permissions.service";
+import { AiProviderFactory } from "../ai/ai-provider.factory";
 import {
   AtRiskMemberEntry,
   HEALTH_RANK,
@@ -888,5 +889,116 @@ export class TeamService {
         requestedAt: r.requestedAt,
       })),
     };
+  }
+
+  /**
+   * Natural-language Q&A for a manager about their OWN team, grounded ONLY
+   * in real data — same discipline as the removed student-facing
+   * ai-assistant.service.ts (backend/_removed/ai-assistant): the LLM never
+   * queries the DB itself, it only ever sees a JSON snapshot this method
+   * assembles server-side from getTeamDashboard() (the exact same
+   * aggregation /manager's dashboard already computes for this managerId),
+   * and the system prompt explicitly forbids guessing or naming anyone not
+   * in that snapshot.
+   *
+   * Cross-manager data leak is NOT this method's job to prevent — it always
+   * scopes strictly to whatever `managerId` it's called with, the same as
+   * every other TeamService method. The actual boundary ("manager A can't
+   * ask about manager B's team via a crafted managerId") is enforced one
+   * layer up, by TeamController.askAboutTeam reusing the same
+   * assertIsThisManager guard as GET /team/dashboard — never trust a
+   * client-supplied managerId without it.
+   */
+  async askAboutTeam(managerId: string, question: string): Promise<{ answer: string }> {
+    const q = (question ?? "").trim();
+    if (!q) {
+      throw new BadRequestException("กรุณาพิมพ์คำถามก่อนส่ง");
+    }
+
+    // "all" (no dateRange/product/status filter) — the assistant should see
+    // the manager's whole real team, not whatever slice the dashboard's
+    // filter dropdowns happen to be set to when they opened the ask box.
+    const summary = await this.getTeamDashboard(managerId, "all");
+
+    if (summary.teamSize === 0) {
+      return { answer: "ยังไม่มีสมาชิกในทีมของคุณในระบบ กรุณาติดต่อ Admin เพื่อกำหนดโครงสร้างทีมก่อน จึงจะถามคำถามเกี่ยวกับทีมได้" };
+    }
+
+    // Real JSON snapshot — every field here is copied straight from the
+    // same TeamDashboardSummary the /manager page itself renders, just
+    // reshaped with Thai keys so the model doesn't have to guess what an
+    // English camelCase field means. Deliberately does NOT include a
+    // per-member numeric skill-gap score — that data (SkillGapService,
+    // verificationStatus) isn't computed by getTeamDashboard, so it's left
+    // out rather than fabricated; the system prompt below tells the model
+    // to say so plainly if asked for something this snapshot doesn't have.
+    const groundingData = {
+      สรุปภาพรวมทีม: {
+        จำนวนสมาชิกทั้งหมด: summary.teamSize,
+        กำลังเรียนอยู่: summary.activeLearners,
+        อัตราเรียนจบเปอร์เซ็นต์: summary.completionRate,
+        เกินกำหนดจำนวนคน: summary.overdueCount,
+        ปฏิบัติตามรายวิชาบังคับ: summary.mandatoryCompliance,
+        คะแนนเฉลี่ยแบบทดสอบ: summary.avgScore,
+        ชั่วโมงการเรียนสะสม: summary.learningHours,
+        GroupScoreของทีม: summary.groupScore,
+      },
+      รายชื่อสมาชิกในทีม: summary.members.map((m) => ({ ชื่อ: m.userDisplayName ?? m.userId, ตำแหน่ง: m.position ?? null })),
+      สรุปสุขภาพทีม_จำนวนคนต่อระดับ: summary.healthSummary,
+      สมาชิกที่มีความเสี่ยงสูงสุด: summary.atRiskMembers,
+      การแจ้งเตือนปัจจุบันของทีม: summary.alerts.map((a) => a.message),
+      คำขอลงทะเบียนที่รออนุมัติ: summary.pendingRequests.map((r) => ({
+        ชื่อ: r.userDisplayName ?? r.userId,
+        วิชา: r.courseTitle,
+        ขอเมื่อ: r.requestedAt,
+      })),
+      ความครอบคลุมทักษะของทีม_เปอร์เซ็นต์คนที่ผ่านวิชาแท็กทักษะนี้: summary.skillCoverage,
+      ความพร้อมของProduct: summary.productReadiness,
+      แนวโน้มการเรียนรายเดือน_6เดือนล่าสุด: summary.monthlyCompletion,
+      // Capped — a very large team could otherwise blow the prompt's token
+      // budget; 300 rows comfortably covers any real team size in this org.
+      ความคืบหน้ารายบุคคลต่อรายวิชา: summary.individualProgress.slice(0, 300).map((r) => ({
+        ชื่อ: r.userDisplayName ?? r.userId,
+        วิชา: `${r.courseCode} — ${r.courseTitle}`,
+        สถานะ: r.status,
+        ความคืบหน้าเปอร์เซ็นต์: r.progressPercent,
+        คะแนนล่าสุด: r.latestScore ?? null,
+        กำหนดส่ง: r.dueDate ?? null,
+        สุขภาพ: r.health,
+        จำนวนครั้งที่สอบทั้งหมด: r.totalAttempts,
+      })),
+    };
+
+    const systemPrompt =
+      "คุณคือผู้ช่วยตอบคำถามสำหรับหัวหน้างาน (manager) หนึ่งคนในระบบ Netka Academy LMS " +
+      'ให้ตอบคำถามเกี่ยวกับ "ทีมของหัวหน้างานคนนี้" โดยอ้างอิงจาก "ข้อมูลทีมจริง" ที่แนบมาด้านล่างเท่านั้น ' +
+      "ห้ามเดา ห้ามสร้างชื่อคน ตัวเลข หรือข้อมูลใดๆ ขึ้นเองที่ไม่ปรากฏในข้อมูลที่ให้มา " +
+      "ถ้าคำถามต้องการข้อมูลที่ไม่มีอยู่ในข้อมูลที่ให้มา (เช่น รายละเอียดที่ไม่ได้ถูกบันทึกไว้) " +
+      "ให้ตอบตรงๆ ว่าไม่มีข้อมูลนี้ในระบบ ณ ตอนนี้ อย่าคาดเดาคำตอบ " +
+      "ห้ามอ้างถึงพนักงาน ทีม หรือหัวหน้างานคนอื่นที่ไม่ปรากฏในข้อมูลนี้โดยเด็ดขาด " +
+      "ตอบเป็นภาษาไทย กระชับ ตรงประเด็น ไม่เกินประมาณ 5-6 บรรทัด ระบุชื่อจริงจากข้อมูลเมื่อถูกถามถึงบุคคล";
+
+    const provider = AiProviderFactory.create();
+    try {
+      const answer = await provider.chat({
+        system: systemPrompt,
+        messages: [
+          {
+            role: "user",
+            content: `ข้อมูลทีมจริง ณ ปัจจุบัน (JSON):\n${JSON.stringify(groundingData)}\n\nคำถามจากหัวหน้างาน: ${q}`,
+          },
+        ],
+        maxTokens: 600,
+      });
+      return { answer: answer.trim() || "ขออภัย ไม่สามารถสร้างคำตอบได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง" };
+    } catch (err) {
+      // Fails gracefully with a clear Thai reason (e.g. missing API key —
+      // see AiProviderFactory's ensureApiKey) rather than a generic 500, so
+      // the frontend's ask-box error state can show something actionable
+      // instead of breaking the rest of the dashboard.
+      throw new BadRequestException(
+        `ผู้ช่วยตอบคำถาม AI ใช้งานไม่ได้ในขณะนี้: ${err instanceof Error ? err.message : String(err)} — กรุณาติดต่อ Admin เพื่อตรวจสอบการตั้งค่า AI provider`
+      );
+    }
   }
 }
