@@ -9,6 +9,7 @@ import {
   TrendingUp, Building2, FileBarChart, ClipboardList, RefreshCw, ShieldCheck,
   MessageCircle, Activity, ShieldAlert, Plus, Menu, X, UserPlus,
   UserCog, Settings, Layers, Route as RouteIcon, FileQuestion, FlaskConical, Target, Sliders, Eye, CalendarClock, Sparkles,
+  Megaphone, MessageSquare,
 } from "lucide-react";
 import { NavItem } from "@/components/ui/NavItem";
 import { NetkaLogo } from "@/components/ui/NetkaLogo";
@@ -53,11 +54,13 @@ const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
       items: [
         { href: "/manager", label: "แดชบอร์ดทีม", icon: LayoutGrid },
         { href: "/manager/members", label: "พนักงานในทีม", icon: Users },
+        { href: "/manager/coaching", label: "โค้ชชิ่งและฟีดแบ็ก", icon: MessageSquare },
         { href: "/manager/idp", label: "แผนพัฒนา", icon: ClipboardList },
         { href: "/manager/discussion", label: "กระดานสนทนา", icon: MessageCircle },
         { href: "/manager/discussion-dashboard", label: "ข้อมูลเชิงลึกกระดานสนทนา", icon: Activity },
         { href: "/manager/reports", label: "รายงานและการวิเคราะห์", icon: FileBarChart },
         { href: "/manager/practical-review", label: "ตรวจงานปฏิบัติ (Lab/Assignment)", icon: FlaskConical },
+        { href: "/manager/announcements", label: "ประกาศถึงทีม", icon: Megaphone },
       ],
     },
   ],
