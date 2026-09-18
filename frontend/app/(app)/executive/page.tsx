@@ -73,6 +73,7 @@ export default function ExecutivePage() {
   const [department, setDepartment] = useState("");
   const [product, setProduct] = useState("");
   const [category, setCategory] = useState("");
+  const [showAtRiskManagersOnly, setShowAtRiskManagersOnly] = useState(false);
   const DEFAULT_DATE_RANGE = "last-quarter";
   const hasActiveFilters = dateRange !== DEFAULT_DATE_RANGE || department !== "" || product !== "" || category !== "";
   const clearFilters = () => {
@@ -153,6 +154,20 @@ export default function ExecutivePage() {
       label: "ผู้เรียนที่เกินกำหนด", v: `${summary.overdueLearners} คน`, icon: AlertTriangle, bg: "#FDECEA", color: "#B3261E",
     },
   ];
+
+  // Ranks the worst-off teams first instead of whatever order the backend
+  // happened to return — with 20-30 managers, scanning every card to find
+  // who's actually struggling doesn't scale. Same "ต้องติดตาม" signal the
+  // red pill already uses (atRiskMembers.length), then teamOverdue, then
+  // completion rate as tiebreakers — never a fabricated risk score.
+  const atRiskManagerCount = summary.managerSummary.filter((m) => m.atRiskMembers.length > 0).length;
+  const rankedManagerSummary = [...summary.managerSummary]
+    .filter((m) => !showAtRiskManagersOnly || m.atRiskMembers.length > 0)
+    .sort((a, b) =>
+      b.atRiskMembers.length - a.atRiskMembers.length ||
+      b.teamOverdue - a.teamOverdue ||
+      a.teamCompletionRate - b.teamCompletionRate
+    );
 
   const funnelSteps = [
     { label: "มอบหมายแล้ว", value: summary.learningFunnel.assigned },
@@ -557,16 +572,36 @@ export default function ExecutivePage() {
       </div>
 
       <div className="mb-6">
-        <div className="text-[13.5px] font-bold text-ink mb-3 flex items-center gap-1.5">
-          <Briefcase size={15} className="text-teal" /> Dashboard KPI รายทีม
+        <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
+          <div className="text-[13.5px] font-bold text-ink flex items-center gap-1.5">
+            <Briefcase size={15} className="text-teal" /> Dashboard KPI รายทีม
+            {atRiskManagerCount > 0 && <Pill tone="red">{atRiskManagerCount} จาก {summary.managerSummary.length} ทีมต้องติดตาม</Pill>}
+          </div>
+          {atRiskManagerCount > 0 && (
+            <button
+              onClick={() => setShowAtRiskManagersOnly((v) => !v)}
+              className="rounded-lg px-3 py-1.5 text-[11.5px] font-semibold border"
+              style={{
+                borderColor: showAtRiskManagersOnly ? "#B3261E" : "#E5E7EB",
+                background: showAtRiskManagersOnly ? "#FDECEA" : "#fff",
+                color: showAtRiskManagersOnly ? "#B3261E" : "#6B7280",
+              }}
+            >
+              แสดงเฉพาะทีมที่มีปัญหา
+            </button>
+          )}
         </div>
         {summary.managerSummary.length === 0 ? (
           <div className="rounded-2xl p-5 border border-gray-200 bg-white text-[12px] text-muted py-4 text-center">
             ยังไม่มีหัวหน้างานในระบบ
           </div>
+        ) : rankedManagerSummary.length === 0 ? (
+          <div className="rounded-2xl p-5 border border-gray-200 bg-white text-[12px] text-muted py-4 text-center">
+            ไม่มีทีมที่ต้องติดตามในตัวกรองนี้
+          </div>
         ) : (
           <div className="grid grid-cols-2 gap-4">
-            {summary.managerSummary.map((m) => (
+            {rankedManagerSummary.map((m) => (
               <div key={m.managerId} className="rounded-2xl p-5 border border-gray-200 bg-white">
                 <div className="flex items-center justify-between mb-3">
                   <div>
