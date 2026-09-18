@@ -412,8 +412,12 @@ export default function ExecutivePage() {
           cross-tabulated so "which department is behind on which specific
           product" doesn't need toggling both filters one at a time to find
           out. Gray dash cell = genuinely no enrollment data yet, never a
-          fabricated 0%. */}
-      {summary.departmentProductMatrix.length > 0 && (() => {
+          fabricated 0%. Only worth showing once there are >=2 real products
+          to actually cross-tabulate — with only 1 (e.g. this org today,
+          real data only has "NDPP"), a 1-column "heatmap" adds nothing
+          over the bar chart/product list already below, so hide it rather
+          than show a table that looks broken/pointless. */}
+      {new Set(summary.departmentProductMatrix.map((c) => c.product)).size > 1 && (() => {
         const heatmapDepartments = [...new Set(summary.departmentProductMatrix.map((c) => c.department))];
         const heatmapProducts = [...new Set(summary.departmentProductMatrix.map((c) => c.product))];
         const cellByKey = new Map(summary.departmentProductMatrix.map((c) => [`${c.department}::${c.product}`, c]));
