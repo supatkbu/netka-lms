@@ -251,7 +251,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             ) : <div />}
           </div>
           <div className="flex items-center gap-2 md:gap-4 shrink-0">
-            {isAdmin && activeTab === "employee" && !effectiveUser.isPreviewing && (
+            {effectiveUser.canPreview && activeTab === "employee" && !effectiveUser.isPreviewing && (
               <button
                 type="button"
                 onClick={() => {
@@ -296,16 +296,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 onChange={effectiveUser.setSelected}
                 previewContext={effectiveUser.previewContext}
                 onExit={() => {
-                  // Clearing the selection alone leaves the admin sitting on
+                  // Clearing the selection alone leaves the viewer sitting on
                   // whatever employee-tab page (e.g. /dashboard, /catalog)
                   // they were previewing from — activeTab is derived purely
-                  // from pathname, so without navigating back to /admin the
-                  // "exit view-as" click looked like it did nothing (admin
-                  // stayed stuck in the employee section). Route them back
-                  // to the admin section explicitly, same as clicking the
-                  // "แอดมิน" role tab.
+                  // from pathname, so without navigating back the "exit
+                  // view-as" click looked like it did nothing. Route back to
+                  // wherever this viewer actually came from: admin → /admin
+                  // (same as clicking the "แอดมิน" role tab), manager → their
+                  // own /manager section (a plain manager has no /admin
+                  // access at all, so sending them there would just be wrong).
                   effectiveUser.setSelected(null);
-                  router.push("/admin");
+                  router.push(isAdmin ? "/admin" : "/manager");
                 }}
               />
             </div>

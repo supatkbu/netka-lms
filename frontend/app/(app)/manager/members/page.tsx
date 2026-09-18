@@ -1,11 +1,13 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Eye, RefreshCw, Search } from "lucide-react";
 import { api, ManagerSkillEvaluation, MemberHealth, ResetGate, SkillGap, SkillSummary, TeamDashboardSummary, TeamSkillGapSummary } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
 import { ManagerPreviewBanner } from "@/components/ui/ManagerPreviewBanner";
 import { useEffectiveManagerId } from "@/lib/useEffectiveManagerId";
+import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
 import { statusMeta } from "@/lib/progressStatus";
 import { safeDisplayName } from "@/lib/displayName";
 
@@ -31,7 +33,16 @@ interface MemberRow {
 }
 
 export default function TeamMembersPage() {
+  const router = useRouter();
   const { managerId, isPreviewing, managers: managerOptions, selected: selectedManager, setSelected: setSelectedManager } = useEffectiveManagerId();
+  // "ดูแทนพนักงาน" below — reuses the SAME preview mechanic admin already
+  // has for any employee (see useEffectiveUserId), just scoped to this
+  // manager's own real team (backend-enforced via TeamService.listTeam,
+  // never company-wide). Lands the manager on /dashboard seeing exactly
+  // what that employee sees — real course progress, quiz scores, skill
+  // report, etc. — instead of a second, hand-built summary that could
+  // drift out of sync with the real employee-facing pages.
+  const { setSelected: setPreviewEmployee } = useEffectiveUserId();
 
   const [summary, setSummary] = useState<TeamDashboardSummary | null>(null);
   const [gapByUser, setGapByUser] = useState<Record<string, TeamSkillGapSummary>>({});
@@ -241,8 +252,24 @@ export default function TeamMembersPage() {
             <div className="text-[12.5px] text-muted mt-3">เลือกพนักงานจากตารางเพื่อดูรายละเอียด</div>
           ) : (
             <>
-              <div className="text-[14px] font-semibold text-ink mt-3">{safeDisplayName(selected.userDisplayName)}</div>
-              <div className="text-[11.5px] text-muted mb-3">{selected.position ?? "-"}</div>
+              <div className="flex items-start justify-between gap-2 mt-3">
+                <div>
+                  <div className="text-[14px] font-semibold text-ink">{safeDisplayName(selected.userDisplayName)}</div>
+                  <div className="text-[11.5px] text-muted">{selected.position ?? "-"}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewEmployee(selected.userId);
+                    router.push("/dashboard");
+                  }}
+                  className="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-2.5 py-1.5 text-[11px] font-semibold text-ink hover:bg-gray-50 whitespace-nowrap"
+                  title="ดูข้อมูลการเรียนแบบเดียวกับที่พนักงานคนนี้เห็นเอง"
+                >
+                  <Eye size={13} aria-hidden="true" /> ดูแทนพนักงาน
+                </button>
+              </div>
+              <div className="mb-3" />
 
               <div className="text-[11px] text-muted mb-1">Overall Readiness (เฉลี่ยความคืบหน้าทุกรายวิชา)</div>
               <div className="rounded-full h-2 mb-1" style={{ background: "#EEF0F3" }}>

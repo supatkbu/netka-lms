@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useSession } from "next-auth/react";
 import { usePathname } from "next/navigation";
 import { api } from "./api";
@@ -44,10 +44,15 @@ function selectPreviewUser(userId: string | null) {
   publishPreviewState({ ...previewState, selected: userId });
 }
 
-function loadPreviewEmployees() {
+// `loader` is which real list to fetch — company-wide (`api.team.listEmployees`,
+// admin) or scoped to one manager's own real direct reports
+// (`api.team.listTeam(managerId)`, backend-enforced — see
+// useEffectiveUserId's `isManager` branch below). The caching/pub-sub
+// mechanics here are unchanged from before that branch existed.
+function loadPreviewEmployees(loader: () => Promise<EmployeeOption[]>) {
   if (previewState.employees.length > 0 || employeeRequest) return employeeRequest;
   publishPreviewState({ ...previewState, loading: true, error: null });
-  employeeRequest = api.team.listEmployees()
+  employeeRequest = loader()
     .then((list) => {
       const selected = list.some((item) => item.userId === previewState.selected)
         ? previewState.selected
@@ -70,10 +75,10 @@ function loadPreviewEmployees() {
   return employeeRequest;
 }
 
-function retryPreviewEmployees() {
+function retryPreviewEmployees(loader: () => Promise<EmployeeOption[]>) {
   if (employeeRequest) return;
   publishPreviewState({ ...previewState, error: null });
-  void loadPreviewEmployees();
+  void loadPreviewEmployees(loader);
 }
 
 /**
@@ -81,17 +86,38 @@ function retryPreviewEmployees() {
  * employee-facing page. Admins use their own learner identity by default;
  * selecting an employee explicitly enters the shared read-only preview
  * context used across employee-facing pages.
+ *
+ * A manager (non-admin) gets the same preview mechanic scoped to their own
+ * real direct reports only — `api.team.listTeam(managerId)`, the same
+ * backend-enforced roster every other manager-facing page already uses, so
+ * a manager can never browse into an employee outside their own team.
+ * Purely additive: the `isAdmin` branch below is untouched from before this
+ * existed, so admin/plain-employee behavior is unchanged.
  */
 export function useEffectiveUserId(enabled = true) {
   const { data: session } = useSession();
   const pathname = usePathname();
   const isAdmin = !!session?.roles?.includes("admin");
+  const isManager = !isAdmin && !!session?.roles?.includes("manager");
+  const canPreview = isAdmin || isManager;
   const snapshot = useSyncExternalStore(subscribePreview, () => previewState, () => previewState);
 
+  const employeeLoader = useMemo(() => {
+    if (isAdmin) return () => api.team.listEmployees();
+    if (isManager && session?.userId) {
+      const managerId = session.userId;
+      return () =>
+        api.team.listTeam(managerId).then((rows) =>
+          rows.map((row) => ({ userId: row.userId, userDisplayName: row.userDisplayName, position: row.position }))
+        );
+    }
+    return null;
+  }, [isAdmin, isManager, session?.userId]);
+
   useEffect(() => {
-    if (!enabled || !isAdmin) return;
-    void loadPreviewEmployees();
-  }, [enabled, isAdmin]);
+    if (!enabled || !canPreview || !employeeLoader) return;
+    void loadPreviewEmployees(employeeLoader);
+  }, [enabled, canPreview, employeeLoader]);
 
   useEffect(() => {
     // previewState.selected is a module-level singleton with no ties to auth
@@ -117,7 +143,7 @@ export function useEffectiveUserId(enabled = true) {
   }, []);
 
   useEffect(() => {
-    if (!enabled || !isAdmin || !snapshot.selected || snapshot.selected === lastLoggedTargetUserId) return;
+    if (!enabled || !canPreview || !snapshot.selected || snapshot.selected === lastLoggedTargetUserId) return;
     lastLoggedTargetUserId = snapshot.selected;
     const target = snapshot.employees.find((employee) => employee.userId === snapshot.selected);
     api.audit.logImpersonation({
@@ -128,9 +154,9 @@ export function useEffectiveUserId(enabled = true) {
     }).catch(() => {
       // Audit telemetry must not break the preview itself.
     });
-  }, [enabled, isAdmin, snapshot.selected, snapshot.employees, pathname, session]);
+  }, [enabled, canPreview, snapshot.selected, snapshot.employees, pathname, session]);
 
-  const previewEnabled = enabled && isAdmin;
+  const previewEnabled = enabled && canPreview;
   const userId = previewEnabled ? snapshot.selected ?? session?.userId : session?.userId;
   const selectedEmployee = previewEnabled
     ? snapshot.employees.find((employee) => employee.userId === snapshot.selected) ?? null
@@ -147,12 +173,13 @@ export function useEffectiveUserId(enabled = true) {
     userId,
     isPreviewing: previewEnabled && !!snapshot.selected,
     isAdmin,
+    canPreview,
     employees: snapshot.employees,
     selected: snapshot.selected,
     selectedEmployee,
     previewContext,
     setSelected: selectPreviewUser,
-    retryEmployeeList: retryPreviewEmployees,
+    retryEmployeeList: () => employeeLoader && retryPreviewEmployees(employeeLoader),
     employeeListLoading: previewEnabled && snapshot.loading,
     employeeListError: previewEnabled ? snapshot.error : null,
   };

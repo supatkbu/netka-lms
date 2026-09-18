@@ -20,6 +20,7 @@ vi.mock("@/lib/useEffectiveUserId", () => ({
   useEffectiveUserId: () => ({
     userId: "admin-1",
     isPreviewing: false,
+    canPreview: true,
     employees: [{ userId: "employee-2", userDisplayName: "Employee Two" }],
     selected: null,
     setSelected,
