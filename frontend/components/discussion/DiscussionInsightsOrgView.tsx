@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Eye, MessageSquare, TrendingUp, Users } from "lucide-react";
 import { api, DiscussionExecutiveInsights } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
+import { safeDisplayName } from "@/lib/displayName";
 
 // Shared by executive (/executive/discussion-insights) and admin
 // (/admin/discussion-insights) — same org-wide read-only data and
@@ -111,7 +112,7 @@ export function DiscussionInsightsOrgView({ discussionBasePath }: { discussionBa
             <div className="flex flex-col gap-2">
               {data.topContributors.map((c) => (
                 <div key={c.userId} className="flex justify-between text-[12.5px]">
-                  <span className="text-ink">{c.displayName ?? c.userId}</span>
+                  <span className="text-ink">{safeDisplayName(c.displayName)}</span>
                   <span className="text-muted">{c.count} คำตอบ</span>
                 </div>
               ))}
