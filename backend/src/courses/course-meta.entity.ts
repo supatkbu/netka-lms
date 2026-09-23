@@ -218,4 +218,14 @@ export class CourseMeta {
 
   @Column({ type: "int", default: 10 })
   progressWeightManager: number;
+
+  // "ต้องได้รับมอบหมายจาก admin เท่านั้น ไม่สามารถลงเรียนเองได้" — real
+  // requirement for the PMP program (2026-09-22). false for every existing
+  // course (no change to current self-enroll behavior). When true,
+  // EnrollmentsService.create() rejects the request unless it's going
+  // through CoursesModule.assignCourse's admin-assignment path
+  // (bypassLocks=true, type="assigned") — see EnrollmentsService.create()
+  // for the actual gate.
+  @Column({ default: false })
+  adminAssignOnly: boolean;
 }

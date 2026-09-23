@@ -143,6 +143,15 @@ export class EnrollmentsService {
       throw new BadRequestException("ไม่พบรายวิชานี้ในระบบ — อาจถูกลบหรือย้ายไปแล้ว กรุณาโหลดหน้าเว็บใหม่แล้วลองอีกครั้ง");
     }
     if (!bypassLocks) {
+      // "ต้องได้รับมอบหมายจาก admin เท่านั้น ไม่สามารถลงเรียนเองได้" (PMP,
+      // 2026-09-22) — covers both direct self-enroll (EnrollmentsController.create)
+      // and the employee-request-then-admin-approves path (TeamService.approveRequest),
+      // since neither passes bypassLocks=true. Only CoursesModule.assignCourse's
+      // real admin-assignment path (bypassLocks=true) can enroll into these courses.
+      const meta = await this.courseMetaRepo.findOneBy({ courseId: dto.courseId });
+      if (meta?.adminAssignOnly) {
+        throw new BadRequestException("รายวิชานี้ต้องได้รับมอบหมายจากผู้ดูแลระบบ (admin) เท่านั้น ไม่สามารถลงทะเบียนเรียนเองได้");
+      }
       if (!(await this.isVisibleToUser(dto.userId, dto.courseId))) {
         throw new BadRequestException("รายวิชานี้จำกัดการมองเห็นเฉพาะบางแผนก คุณไม่มีสิทธิ์ลงทะเบียนรายวิชานี้");
       }
