@@ -120,3 +120,94 @@ describe("QuizService — admin-approval-gated certificate issuance", () => {
     expect(certificates.issue).not.toHaveBeenCalled();
   });
 });
+
+// New "ผลการสอบ" (quiz results) card/PDF-export endpoint — a richer
+// companion to getBestScoresForUser (bare courseId->score map), returning
+// course title + the SAME effective pass/fail submit()/correctAttempt()
+// would report + attempt date, per course.
+describe("QuizService.getResultsForUser", () => {
+  let quizRepo: any;
+  let attemptRepo: any;
+  let courses: any;
+  let service: QuizService;
+
+  beforeEach(() => {
+    quizRepo = { find: jest.fn().mockResolvedValue([]), findOneBy: jest.fn() };
+    attemptRepo = { find: jest.fn().mockResolvedValue([]) };
+    courses = { get: jest.fn() };
+
+    service = new QuizService(
+      quizRepo,
+      attemptRepo,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      courses,
+      { listAllUsers: jest.fn().mockResolvedValue([]) } as any,
+      {} as any,
+      {} as any
+    );
+  });
+
+  it("returns an empty list when the user has no quiz attempts at all", async () => {
+    attemptRepo.find.mockResolvedValue([]);
+    expect(await service.getResultsForUser("user-1")).toEqual([]);
+  });
+
+  // Non-keepBestScore course: the LATEST attempt's score/pass state wins —
+  // same "latest attempt counts" semantics as submit()/correctAttempt() use
+  // when keepBestScore is false.
+  it("reports the latest attempt's score/pass state for a non-keepBestScore course", async () => {
+    attemptRepo.find.mockResolvedValue([
+      { userId: "user-1", courseId: "course-1", score: 60, passed: false, attemptedAt: new Date("2026-01-02") },
+      { userId: "user-1", courseId: "course-1", score: 90, passed: true, attemptedAt: new Date("2026-01-01") },
+    ]);
+    quizRepo.find.mockResolvedValue([{ courseId: "course-1", passScore: 80, keepBestScore: false }]);
+    courses.get.mockResolvedValue({ courseId: "course-1", title: "Course One", titleTh: "วิชาที่หนึ่ง", code: "C1" });
+
+    const [row] = await service.getResultsForUser("user-1");
+
+    expect(row).toMatchObject({
+      courseId: "course-1",
+      courseTitle: "วิชาที่หนึ่ง",
+      courseCode: "C1",
+      score: 60,
+      passed: false,
+      attemptsCount: 2,
+    });
+  });
+
+  // keepBestScore course: the BEST-EVER attempt's score wins, and `passed`
+  // is true if ANY attempt ever passed — even though the latest attempt
+  // here failed. Same effectiveScore/effectivePassed semantics as
+  // submit()/correctAttempt().
+  it("reports the best-ever attempt's score and an any-attempt-passed flag for a keepBestScore course", async () => {
+    attemptRepo.find.mockResolvedValue([
+      { userId: "user-1", courseId: "course-2", score: 50, passed: false, attemptedAt: new Date("2026-01-05") },
+      { userId: "user-1", courseId: "course-2", score: 95, passed: true, attemptedAt: new Date("2026-01-04") },
+    ]);
+    quizRepo.find.mockResolvedValue([{ courseId: "course-2", passScore: 80, keepBestScore: true }]);
+    courses.get.mockResolvedValue({ courseId: "course-2", title: "Course Two" });
+
+    const [row] = await service.getResultsForUser("user-1");
+
+    expect(row).toMatchObject({ courseId: "course-2", courseTitle: "Course Two", score: 95, passed: true });
+  });
+
+  // A course whose Moodle shell lookup fails (deleted/renamed) still gets a
+  // real row — falls back to the raw courseId as the title rather than
+  // silently dropping the learner's real attempt history.
+  it("falls back to the raw courseId as the title when the course lookup fails", async () => {
+    attemptRepo.find.mockResolvedValue([
+      { userId: "user-1", courseId: "course-missing", score: 85, passed: true, attemptedAt: new Date("2026-01-01") },
+    ]);
+    quizRepo.find.mockResolvedValue([]);
+    courses.get.mockRejectedValue(new Error("not found"));
+
+    const [row] = await service.getResultsForUser("user-1");
+
+    expect(row).toMatchObject({ courseId: "course-missing", courseTitle: "course-missing", passScore: 80 });
+  });
+});

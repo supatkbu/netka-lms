@@ -1,6 +1,12 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { MoreThan, Repository } from "typeorm";
+import { In, MoreThan, Repository } from "typeorm";
+import { join } from "path";
+// pdfkit's type declarations use `export =` (CommonJS) — see
+// certificates.service.ts's identical comment on generatePdf() for why this
+// needs `import ... = require(...)` rather than a normal ES import under
+// this backend's tsconfig (no esModuleInterop).
+import PDFDocument = require("pdfkit");
 import { Quiz, QuizPublishStatus, QuizQuestion } from "./quiz.entity";
 import { QuizAttempt } from "./quiz-attempt.entity";
 import { PresentedQuestion, QuizAttemptDraft } from "./quiz-attempt-draft.entity";
@@ -18,6 +24,34 @@ import { NotificationsService } from "../notifications/notifications.service";
 // Only needs a read (Workflow 29's "ตรวจ Manager Approval ถ้ากำหนด" gate),
 // not the rest of ProgressService.
 import { ManagerCourseEvaluation } from "../progress/manager-course-evaluation.entity";
+
+// "ผลการสอบ" PDF export — same embedded-Thai-font PDFKit approach as
+// CertificatesService.generatePdf (this backend's node:20-alpine image has
+// no Thai glyphs in any built-in PDF font). Local to this service rather
+// than a shared module since certificates.service.ts's own constants aren't
+// exported anywhere either — this is the second, not the first, use of this
+// pattern in the codebase.
+const PDF_INK = "#252525";
+const PDF_MUTED = "#6B7280";
+const PDF_PASS = "#0F766E";
+const PDF_FAIL = "#B83B3B";
+const PDF_FONT_DIR = join(__dirname, "..", "assets", "fonts");
+const PDF_THAI_REGULAR = join(PDF_FONT_DIR, "IBMPlexSansThai-Regular.ttf");
+const PDF_THAI_BOLD = join(PDF_FONT_DIR, "IBMPlexSansThai-Bold.ttf");
+
+// One row per course this user has ANY quiz attempt in — powers the admin
+// employee-profile "ผลการสอบ" card, the learner's own results widget, and
+// the PDF export of the same data (see QuizService.getResultsForUser).
+export interface QuizResultRow {
+  courseId: string;
+  courseTitle: string;
+  courseCode?: string;
+  score: number;
+  passScore: number;
+  passed: boolean;
+  attemptedAt: Date;
+  attemptsCount: number;
+}
 
 export interface QuizSettings {
   chapterId?: string;
@@ -168,6 +202,148 @@ export class QuizService {
 
   async getForCourse(courseId: string): Promise<Quiz | null> {
     return this.quizRepo.findOneBy({ courseId });
+  }
+
+  // Richer companion to getBestScoresForUser above — one row per course
+  // this user has ANY quiz attempt in, with the course title, the SAME
+  // effective pass/fail submit()/correctAttempt() would report (not just
+  // raw latest-attempt data), and when it was attempted. Kept as a new
+  // method (not a change to getBestScoresForUser's existing bare
+  // courseId->score map) since something else may already depend on that
+  // route's current shape.
+  async getResultsForUser(userId: string): Promise<QuizResultRow[]> {
+    const attempts = await this.attemptRepo.find({ where: { userId }, order: { attemptedAt: "DESC" } });
+    if (attempts.length === 0) return [];
+
+    const courseIds = Array.from(new Set(attempts.map((a) => a.courseId)));
+    const [quizzes, courseResults] = await Promise.all([
+      this.quizRepo.find({ where: { courseId: In(courseIds) } }),
+      // Best-effort — a course whose Moodle shell was since deleted/renamed
+      // still gets a row (falling back to the raw courseId as the title
+      // below) rather than dropping the learner's real attempt history.
+      Promise.all(courseIds.map((id) => this.courses.get(id).catch(() => null))),
+    ]);
+    const quizByCourseId = new Map(quizzes.map((q) => [q.courseId, q]));
+    const courseById = new Map(courseIds.map((id, i) => [id, courseResults[i]]));
+
+    return courseIds
+      .map((courseId) => {
+        // `attempts` is already DESC by attemptedAt from the query above —
+        // filtering preserves that relative order, so courseAttempts[0] is
+        // this course's most recent attempt without a second sort.
+        const courseAttempts = attempts.filter((a) => a.courseId === courseId);
+        const quiz = quizByCourseId.get(courseId);
+        const passScore = quiz?.passScore ?? 80;
+        const keepBest = quiz?.keepBestScore ?? false;
+        // Same keepBestScore semantics as submit()'s effectiveScore /
+        // correctAttempt()'s effectivePassed (see their own comments): a
+        // keepBestScore course reports the best-EVER attempt's score/pass
+        // state, so a learner who passed once and later failed a retake
+        // still shows as passed here — not just whatever their latest
+        // attempt happened to be.
+        const representative = keepBest
+          ? courseAttempts.reduce((best, a) => (a.score > best.score ? a : best), courseAttempts[0])
+          : courseAttempts[0];
+        const passed = keepBest ? courseAttempts.some((a) => a.passed) : representative.passed;
+        const course = courseById.get(courseId) as { title?: string; titleTh?: string; code?: string } | null;
+        return {
+          courseId,
+          courseTitle: course?.titleTh || course?.title || courseId,
+          courseCode: course?.code,
+          score: representative.score,
+          passScore,
+          passed,
+          attemptedAt: representative.attemptedAt,
+          attemptsCount: courseAttempts.length,
+        };
+      })
+      .sort((a, b) => b.attemptedAt.getTime() - a.attemptedAt.getTime());
+  }
+
+  // Renders the exact same rows getResultsForUser returns as a downloadable
+  // table (portrait A4) — pattern-matched from CertificatesService.
+  // generatePdf (same PDFKit + embedded Thai-font approach), but a plain
+  // tabular report rather than a certificate face: no verification code or
+  // branding lockup needed since this PDF is never itself a credential.
+  generateResultsPdf(userDisplayName: string, results: QuizResultRow[]): PDFKit.PDFDocument {
+    const doc = new PDFDocument({ size: "A4", margin: 48 });
+    doc.registerFont("Thai", PDF_THAI_REGULAR);
+    doc.registerFont("ThaiBold", PDF_THAI_BOLD);
+
+    doc.fillColor(PDF_INK).font("ThaiBold").fontSize(20).text("ผลการสอบ (Quiz Results)");
+    doc.moveDown(0.4);
+    doc.fillColor(PDF_MUTED).font("Thai").fontSize(11).text(`ผู้เรียน: ${userDisplayName}`);
+    doc.text(`สร้างเมื่อ: ${this.formatPdfDate(new Date())}`);
+    doc.moveDown(1);
+
+    const left = 48;
+    const colTitle = left;
+    const colScore = 320;
+    const colStatus = 400;
+    const colDate = 470;
+    const right = 547;
+    const rowHeight = 22;
+    let y = doc.y;
+
+    const drawHeader = () => {
+      doc.fillColor(PDF_INK).font("ThaiBold").fontSize(10);
+      doc.text("รายวิชา", colTitle, y, { width: colScore - colTitle - 10 });
+      doc.text("คะแนน", colScore, y, { width: colStatus - colScore - 10 });
+      doc.text("ผลสอบ", colStatus, y, { width: colDate - colStatus - 10 });
+      doc.text("วันที่ทำล่าสุด", colDate, y, { width: right - colDate });
+      y += rowHeight;
+      doc.moveTo(left, y - 6).lineTo(right, y - 6).lineWidth(0.5).stroke(PDF_MUTED);
+    };
+    drawHeader();
+
+    if (results.length === 0) {
+      doc.fillColor(PDF_MUTED).font("Thai").fontSize(11).text("ยังไม่มีประวัติการทำแบบทดสอบ", colTitle, y);
+    }
+
+    for (const r of results) {
+      // Fresh page + header repeat once a row would run past the bottom
+      // margin — same guard certificates/reports elsewhere in this backend
+      // use for a variable-length list on a fixed page size.
+      if (y > 760) {
+        doc.addPage();
+        y = 48;
+        drawHeader();
+      }
+      doc.fillColor(PDF_INK).font("Thai").fontSize(10.5);
+      doc.text(r.courseTitle, colTitle, y, { width: colScore - colTitle - 10 });
+      doc.text(`${r.score} / 100`, colScore, y, { width: colStatus - colScore - 10 });
+      doc
+        .fillColor(r.passed ? PDF_PASS : PDF_FAIL)
+        .font("ThaiBold")
+        .text(r.passed ? "ผ่าน" : "ไม่ผ่าน", colStatus, y, { width: colDate - colStatus - 10 });
+      doc.fillColor(PDF_INK).font("Thai").text(this.formatPdfDate(r.attemptedAt), colDate, y, { width: right - colDate });
+      y += rowHeight;
+    }
+
+    doc.end();
+    return doc;
+  }
+
+  // Looks up the real display name from Keycloak (same source submit()'s
+  // certificate flow already uses) rather than trusting a client-supplied
+  // name for the PDF header — self-or-admin access is enforced by the
+  // controller before this is ever called.
+  async generateResultsPdfForUser(userId: string): Promise<PDFKit.PDFDocument> {
+    const [results, kcUsers] = await Promise.all([
+      this.getResultsForUser(userId),
+      this.keycloakAdmin.listAllUsers().catch(() => []),
+    ]);
+    const kcUser = kcUsers.find((u) => u.id === userId);
+    return this.generateResultsPdf(kcUser ? displayName(kcUser) : userId, results);
+  }
+
+  // Manual day/month/year formatting instead of toLocaleDateString — same
+  // reasoning as CertificatesService.formatDate: the backend's node:20-alpine
+  // image ships with small-icu (en-US locale data only), so a 'th-TH' locale
+  // call would silently fall back to en-US anyway.
+  private formatPdfDate(d: Date): string {
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return `${String(d.getDate()).padStart(2, "0")} ${months[d.getMonth()]} ${d.getFullYear()}`;
   }
 
   // Admin correction tooling — lists one user's real attempt history for one

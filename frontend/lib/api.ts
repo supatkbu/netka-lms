@@ -993,6 +993,22 @@ export interface QuizAttemptRecord {
   attemptedAt: string;
 }
 
+// Mirrors backend/src/quiz/quiz.service.ts's QuizResultRow — one row per
+// course a user has ANY quiz attempt in, with the course title and the SAME
+// effective pass/fail QuizService.submit()/correctAttempt() would report
+// (not just raw latest-attempt data). Powers the admin employee-profile
+// "ผลการสอบ" card and the learner's own results widget on /certificates.
+export interface QuizResultRow {
+  courseId: string;
+  courseTitle: string;
+  courseCode?: string;
+  score: number;
+  passScore: number;
+  passed: boolean;
+  attemptedAt: string;
+  attemptsCount: number;
+}
+
 export type NotificationType =
   | "due_soon"
   | "overdue"
@@ -2194,6 +2210,13 @@ export const api = {
       request<QuizAttemptRecord[]>(`/quiz-attempts?userId=${userId}&courseId=${courseId}`),
     correct: (attemptId: string, data: { score?: number; passed?: boolean }) =>
       request<QuizAttemptRecord>(`/quiz-attempts/${attemptId}`, { method: "PATCH", body: JSON.stringify(data) }),
+    // "ผลการสอบ" — richer companion to forUserCourse/the bare best-score map
+    // (none of that has course titles or a pass/fail flag): one row per
+    // course this user has ANY quiz attempt in. Self-or-admin on the
+    // backend (see QuizAttemptsController.getResults) — a learner can read
+    // their own via this same call, an admin can read anyone's.
+    results: (userId: string) => request<QuizResultRow[]>(`/quiz-attempts/${encodeURIComponent(userId)}/results`),
+    downloadResultsPdf: (userId: string) => requestBlob(`/quiz-attempts/${encodeURIComponent(userId)}/results/pdf`),
   },
   notifications: {
     forUser: (userId: string) =>

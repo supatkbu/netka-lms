@@ -1,4 +1,5 @@
-import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Query, Req } from "@nestjs/common";
+import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Query, Req, Res } from "@nestjs/common";
+import { Response } from "express";
 import { IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, ValidateNested } from "class-validator";
 import { Type } from "class-transformer";
 import { QuizService } from "./quiz.service";
@@ -155,6 +156,35 @@ export class QuizAttemptsController {
       throw new ForbiddenException("ดูคะแนนของผู้อื่นไม่ได้");
     }
     return this.service.getBestScoresForUser(userId);
+  }
+
+  // Richer companion to the bare scores map above — course title + a real
+  // ผ่าน/ไม่ผ่าน pass/fail + attempt date per course, for the admin
+  // employee-profile "ผลการสอบ" card and the learner's own results widget.
+  // Same self-or-admin ownership check as :userId/scores (a learner needs
+  // to see their own results too — this is not admin-only).
+  @Get(":userId/results")
+  getResults(@Param("userId") userId: string, @Req() req: any) {
+    const isAdmin = req.user?.roles?.includes("admin");
+    if (!isAdmin && req.user?.sub !== userId) {
+      throw new ForbiddenException("ดูผลการสอบของผู้อื่นไม่ได้");
+    }
+    return this.service.getResultsForUser(userId);
+  }
+
+  // The same rows as :userId/results, rendered as a downloadable PDF table
+  // — same self-or-admin ownership check, same reasoning as
+  // CertificatesController's ":id/pdf" route.
+  @Get(":userId/results/pdf")
+  async getResultsPdf(@Param("userId") userId: string, @Req() req: any, @Res() res: Response) {
+    const isAdmin = req.user?.roles?.includes("admin");
+    if (!isAdmin && req.user?.sub !== userId) {
+      throw new ForbiddenException("ดาวน์โหลดผลการสอบของผู้อื่นไม่ได้");
+    }
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `inline; filename="quiz-results-${userId}.pdf"`);
+    const doc = await this.service.generateResultsPdfForUser(userId);
+    doc.pipe(res);
   }
 
   // Admin correction tooling — real attempt history for one user+course so
