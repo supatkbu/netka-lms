@@ -1,0 +1,366 @@
+# ============================================================================
+# Netka Academy LMS — Docker Swarm stack (multi-host), adapted from
+# docker-compose.yml for the 4-node topology:
+#   nks-lms-proxy (10.1.1.180) — keycloak, keycloak-db, (nginx separately)
+#   nks-lms-app   (10.1.1.181) — frontend, backend, moodle
+#   nks-lms-data  (10.1.1.182) — moodle-db, reporting-db, minio, vector-db
+#   nks-lms-ops   (10.1.1.183) — schema-baseline-preflight, pdpa-migrate
+#
+# Differences from the source docker-compose.yml (Swarm limitations):
+#   - `build:` is not supported by `docker stack deploy` — images must be
+#     pre-built on the node that will run them (see swarm-build-*.sh) and
+#     referenced here by tag with a hostname placement constraint pinning
+#     the service to that exact node (the image only exists locally there).
+#   - `depends_on: condition: service_healthy` is a plain-Compose-only
+#     feature; Swarm ignores health conditions for startup ordering. Each
+#     service still keeps its own `healthcheck:` (so `docker service ps`
+#     reports real health), but relies on the target service's own
+#     connection-retry-on-boot behavior plus `restart_policy` here instead
+#     of Compose's own ordering — deploy this stack, then confirm services
+#     stabilize with `docker service ls` a comment  before assuming the
+#     stack works end to end.
+#   - `profiles:` (optional/qa/compliance) is a plain-Compose CLI feature,
+#     not read by `docker stack deploy` — vector-db, pdpa-retention, and
+#     keycloak-test-account-expiry are deliberately left OUT of this file;
+#     add them as a second, separate stack once the core path is verified.
+#   - One-shot jobs (schema-baseline-preflight, pdpa-migrate) use
+#     `restart_policy: condition: none` so they run once and stop, matching
+#     the original `restart: "no"`.
+#
+# Deploy with (from nks-lms-proxy, the swarm manager):
+#   docker stack deploy -c swarm-stack.yml netka
+# ============================================================================
+
+networks:
+  netka-network:
+    driver: overlay
+    attachable: true
+
+services:
+  # ---------- Identity (nks-lms-proxy) ----------
+  keycloak-db:
+    image: postgres@sha256:fe03a7605299a34ddf5e4f285dff78c3d7190a576b3c6b46f2fcff69f4bffd54
+    networks: [netka-network]
+    env_file: [/home/netka/proxy-node/keycloak/keycloak.env]
+    volumes:
+      - keycloak_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    deploy:
+      placement:
+        constraints: [node.hostname == nks-lms-data]
+      restart_policy:
+        condition: any
+        delay: 5s
+
+  keycloak:
+    image: quay.io/keycloak/keycloak@sha256:82c5b7a110456dbd42b86ea572e728878549954cc8bd03cd65410d75328095d2
+    networks: [netka-network]
+    command: ["start", "--import-realm"]
+    ports:
+      - "8081:8080"
+    env_file:
+      - /home/netka/proxy-node/keycloak/keycloak.env
+      - /home/netka/proxy-node/keycloak/keycloak-admin.env
+    environment:
+      # PLACEHOLDER pre-cutover value (raw proxy-node IP:port) -- must move
+      # to the real public domain (e.g. https://sso.netka.co.th) once
+      # nginx+TLS is live on nks-lms-proxy. Frontend's build-time
+      # NEXT_PUBLIC_KEYCLOAK_ISSUER must be rebuilt to match whenever this
+      # changes (see swarm-build-frontend.sh) -- one Keycloak instance can
+      # only claim one canonical browser-facing hostname at a time.
+      KC_HOSTNAME: "${KEYCLOAK_PUBLIC_URL:-https://sso.netka.internal}"
+      KC_HOSTNAME_STRICT: "false"
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+      KC_SPI_THEME_STATIC_MAX_AGE: "-1"
+      KC_SPI_THEME_CACHE_THEMES: "false"
+      KC_SPI_THEME_CACHE_TEMPLATES: "false"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000;
+          printf 'GET /health/ready HTTP/1.0\r\n\r\n' >&3;
+          grep -q '200 OK' <&3
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+    volumes:
+      - /home/netka/backups/keycloak-migration-2026-08-06_112843/realm-export:/opt/keycloak/data/import:ro
+      - /home/netka/lms-project/keycloak/themes/netka:/opt/keycloak/themes/netka:ro
+    deploy:
+      placement:
+        constraints: [node.hostname == nks-lms-proxy]
+      restart_policy:
+        condition: any
+        delay: 5s
+
+  # ---------- App (nks-lms-app) ----------
+  backend:
+    image: netka-lms-backend:mandatory-policy-fix-20260901-v2
+    networks: [netka-network]
+    # sso.netka.internal has no real DNS yet (deferred org-wide rollout) --
+    # without this, any server-side call using KEYCLOAK_ISSUER's hostname
+    # fails to resolve inside the container even though browsers reach it
+    # fine through nginx on nks-lms-proxy.
+    extra_hosts:
+      - "sso.netka.internal:10.1.1.180"
+    volumes:
+      - /home/netka/proxy-node/ca/netka-internal-ca.crt:/etc/ssl/certs/netka-internal-ca.crt:ro
+    env_file:
+      - ./.secrets/backend.env
+      - ./.secrets/vector-db.env
+    environment:
+      NODE_ENV: production
+      NODE_EXTRA_CA_CERTS: /etc/ssl/certs/netka-internal-ca.crt
+      TYPEORM_SYNCHRONIZE: "false"
+      # Overrides .secrets/backend.env's leftover localhost default (same
+      # env_file-override pattern as MOODLE_WS_TOKEN below and frontend's
+      # NEXTAUTH_URL) — used for both CORS origin (main.ts) and the
+      # certificate verify-link URL (certificates.service.ts). Shares
+      # FRONTEND_PUBLIC_URL with frontend's NEXTAUTH_URL so both always
+      # point at the same public address.
+      FRONTEND_URL: "${FRONTEND_PUBLIC_URL:-https://learn.netka.internal}"
+      KEYCLOAK_ISSUER: "${KEYCLOAK_PUBLIC_URL:-https://sso.netka.internal}/realms/${KEYCLOAK_REALM:-netka-academy}"
+      KEYCLOAK_INTERNAL_URL: "http://keycloak:8080"
+      KEYCLOAK_AUDIENCE: "${KEYCLOAK_AUDIENCE:?Set KEYCLOAK_AUDIENCE}"
+      KEYCLOAK_JWKS_URI: "${KEYCLOAK_JWKS_URI:?Set KEYCLOAK_JWKS_URI}"
+      # Overrides .secrets/backend.env's own MOODLE_WS_TOKEN (compose
+      # `environment:` wins over `env_file`) so rotating this credential
+      # doesn't require editing that secrets file -- same pattern as
+      # frontend's NEXTAUTH_URL/KEYCLOAK_ISSUER override above. Rotated
+      # 2026-08-27 after the old token was exposed in a debugging session.
+      MOODLE_WS_TOKEN: "${MOODLE_WS_TOKEN_OVERRIDE:?Set MOODLE_WS_TOKEN_OVERRIDE}"
+      PUBLIC_HTTPS: "true"
+      TRUST_PROXY_HOPS: "${TRUST_PROXY_HOPS:-}"
+      VECTOR_DB_HOST: vector-db
+      VECTOR_DB_PORT: "5432"
+      MINIO_PUBLIC_ENDPOINT: "learn.netka.internal"
+      MINIO_PUBLIC_PORT: "443"
+      MINIO_PUBLIC_USE_SSL: "true"
+      # Cross-host DB/storage endpoints -- these three services now live on
+      # nks-lms-data, not on this same overlay-reachable-by-name pattern's
+      # default port, so they're pointed at the Data node directly. Service
+      # names still resolve fine across the overlay network for same-stack
+      # services (keycloak, minio); PG host/port here intentionally use the
+      # real service names too since they're all on netka-network.
+      PG_HOST: reporting-db
+      PG_PORT: "5432"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4000/"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    deploy:
+      placement:
+        constraints: [node.hostname == nks-lms-app]
+      restart_policy:
+        condition: any
+        delay: 5s
+
+  frontend:
+    image: netka-lms-frontend:mandatory-policy-fix-20260901-v5
+    networks: [netka-network]
+    ports:
+      - "3000:3000"
+    # sso.netka.internal has no real DNS yet (deferred org-wide rollout) --
+    # NextAuth's server-side OIDC discovery/token-exchange calls (KEYCLOAK_ISSUER)
+    # need to resolve it directly, unlike the browser which reaches it through
+    # nginx on nks-lms-proxy.
+    extra_hosts:
+      - "sso.netka.internal:10.1.1.180"
+    volumes:
+      - /home/netka/proxy-node/ca/netka-internal-ca.crt:/etc/ssl/certs/netka-internal-ca.crt:ro
+    env_file: [./.secrets/frontend.env]
+    environment:
+      NODE_EXTRA_CA_CERTS: /etc/ssl/certs/netka-internal-ca.crt
+      # Overrides .secrets/frontend.env's own NEXTAUTH_URL/KEYCLOAK_ISSUER
+      # (compose `environment:` wins over `env_file` for the same key) so the
+      # public hostname cutover doesn't require editing that secrets file --
+      # see docker-compose.yml's keycloak service comment for why editing
+      # .env*/.secrets files directly is off-limits here.
+      NEXTAUTH_URL: "${FRONTEND_PUBLIC_URL:-https://learn.netka.internal}"
+      KEYCLOAK_ISSUER: "${KEYCLOAK_PUBLIC_URL:-https://sso.netka.internal}/realms/${KEYCLOAK_REALM:-netka-academy}"
+      KEYCLOAK_AUDIENCE: "${KEYCLOAK_AUDIENCE:?Set KEYCLOAK_AUDIENCE}"
+      MINIO_PUBLIC_ENDPOINT: "learn.netka.internal"
+      MINIO_PUBLIC_PORT: "443"
+      MINIO_PUBLIC_USE_SSL: "true"
+      MEDIA_ORIGINS: "${MEDIA_ORIGINS:-}"
+      ENABLE_HSTS: "true"
+      PUBLIC_HTTPS: "true"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/auth/csrf"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    deploy:
+      placement:
+        constraints: [node.hostname == nks-lms-app]
+      restart_policy:
+        condition: any
+        delay: 5s
+
+  moodle:
+    image: netka-lms-moodle:local
+    networks: [netka-network]
+    ports:
+      - "8080:80"
+    environment:
+      MOODLE_DOCKER_DBTYPE: mariadb
+      MOODLE_DOCKER_DBHOST: moodle-db
+    volumes:
+      - moodle_data:/var/www/html
+      - moodledata_data:/var/www/moodledata
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    deploy:
+      placement:
+        constraints: [node.hostname == nks-lms-app]
+      restart_policy:
+        condition: any
+        delay: 5s
+
+  # ---------- Data (nks-lms-data) ----------
+  moodle-db:
+    image: mariadb@sha256:a794d9eb009e20de605858a11f32f63b4075cbd197c650436f0e3b457e4caed7
+    networks: [netka-network]
+    env_file: [./.secrets/moodle-db.env]
+    volumes:
+      - moodle_db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    deploy:
+      placement:
+        constraints: [node.hostname == nks-lms-data]
+      restart_policy:
+        condition: any
+        delay: 5s
+
+  reporting-db:
+    image: postgres@sha256:fe03a7605299a34ddf5e4f285dff78c3d7190a576b3c6b46f2fcff69f4bffd54
+    networks: [netka-network]
+    env_file: [./.secrets/reporting-db.env]
+    volumes:
+      - reporting_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lms -d lms_reporting"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    deploy:
+      placement:
+        constraints: [node.hostname == nks-lms-data]
+      restart_policy:
+        condition: any
+        delay: 5s
+
+  minio:
+    image: minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+    networks: [netka-network]
+    command: server /data --console-address ":9001"
+    ports:
+      - "9001:9001"
+      - "9000:9000"
+    env_file: [./.secrets/minio.env]
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    deploy:
+      placement:
+        constraints: [node.hostname == nks-lms-data]
+      restart_policy:
+        condition: any
+        delay: 5s
+
+  # ---------- Ops: one-shot deployment gates ----------
+  # Applies pending TypeORM migrations automatically on every stack deploy,
+  # replacing the manual `docker run ... npm run migration:run:prod` that was
+  # previously run by hand against reporting-db (see shell history on
+  # nks-lms-app) -- that step being manual, not part of this file, was the
+  # actual cause of backend/schema-baseline-preflight restart-looping on the
+  # last deploy (schema stayed behind until someone remembered to run it).
+  # Placed on nks-lms-app (not nks-lms-ops) because it needs the
+  # pinned backend image, which -- per this file's own build note --
+  # only exists locally on the node it was built on, same constraint as
+  # schema-baseline-preflight below.
+  schema-migrate-apply:
+    image: netka-lms-backend:high-fixes-20260831-v1
+    networks: [netka-network]
+    env_file: [./.secrets/backend.env]
+    environment:
+      NODE_ENV: production
+      TYPEORM_SYNCHRONIZE: "false"
+      KEYCLOAK_AUDIENCE: "${KEYCLOAK_AUDIENCE:?Set KEYCLOAK_AUDIENCE}"
+      PG_HOST: reporting-db
+      PG_PORT: "5432"
+    command: ["npm", "run", "migration:run:prod"]
+    deploy:
+      placement:
+        constraints: [node.hostname == nks-lms-app]
+      restart_policy:
+        condition: none
+
+  schema-baseline-preflight:
+    image: netka-lms-backend:high-fixes-20260831-v1
+    networks: [netka-network]
+    env_file: [./.secrets/backend.env]
+    environment:
+      NODE_ENV: production
+      TYPEORM_SYNCHRONIZE: "false"
+      KEYCLOAK_AUDIENCE: "${KEYCLOAK_AUDIENCE:?Set KEYCLOAK_AUDIENCE}"
+      PG_HOST: reporting-db
+      PG_PORT: "5432"
+    command: ["npm", "run", "migration:preflight:prod"]
+    deploy:
+      placement:
+        constraints: [node.hostname == nks-lms-app]
+      restart_policy:
+        condition: none
+
+  pdpa-migrate:
+    image: postgres@sha256:fe03a7605299a34ddf5e4f285dff78c3d7190a576b3c6b46f2fcff69f4bffd54
+    networks: [netka-network]
+    env_file: [./.secrets/reporting-db.env]
+    volumes:
+      - /home/netka/lms-project/backend/src/pdpa/migrations/20260821_privacy_notice_acknowledgement_v1.sql:/migrations/20260821_privacy_notice_acknowledgement_v1.sql:ro
+    command:
+      - sh
+      - -ec
+      - >-
+        export PGPASSWORD="$${POSTGRES_PASSWORD}";
+        exec psql -h reporting-db -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+        -v ON_ERROR_STOP=1
+        -f /migrations/20260821_privacy_notice_acknowledgement_v1.sql
+    deploy:
+      placement:
+        constraints: [node.hostname == nks-lms-ops]
+      restart_policy:
+        condition: none
+
+volumes:
+  moodle_data:
+  moodledata_data:
+  moodle_db_data:
+  reporting_db_data:
+  minio_data:
+  keycloak_db_data:

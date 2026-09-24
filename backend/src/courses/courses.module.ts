@@ -463,9 +463,18 @@ export class CoursesService {
       }));
     }
     const userDept = userId ? await this.departments.getUserDepartment(userId) : null;
-    const visible = published.filter(
-      (c) => c.visibility !== "department" || (userDept && c.visibleDepartments?.includes(userDept.department))
+    // Same admin-assignment bypass as getVisibleCourse above — a real
+    // enrollment record outranks the department-visibility catalog filter,
+    // otherwise an admin-assigned employee never even sees the course to
+    // click into.
+    const visibleFlags = await Promise.all(
+      published.map((c) => {
+        if (c.visibility !== "department") return Promise.resolve(true);
+        if (userDept && c.visibleDepartments?.includes(userDept.department)) return Promise.resolve(true);
+        return userId ? this.enrollments.isEnrolled(userId, c.courseId) : Promise.resolve(false);
+      })
     );
+    const visible = published.filter((_, i) => visibleFlags[i]);
     if (!userId) {
       return visible.map((course) => ({ ...course, prerequisites: course.prerequisiteCourseId ? [{ courseId: course.prerequisiteCourseId, code: course.prerequisiteCourseCode, title: course.prerequisiteCourseTitle, satisfied: false }] : [], locked: !!course.prerequisiteCourseId, lockReason: course.prerequisiteCourseId ? "ต้องเข้าสู่ระบบเพื่อยืนยัน prerequisite" : undefined }));
     }
@@ -884,7 +893,15 @@ export class CoursesService {
     if (course.status !== "published") throw new NotFoundException("Course not found");
     if (course.visibility === "department") {
       const userDepartment = userId ? await this.departments.getUserDepartment(userId) : null;
-      if (!userDepartment || !course.visibleDepartments?.includes(userDepartment.department)) {
+      const hasDeptAccess = !!(userDepartment && course.visibleDepartments?.includes(userDepartment.department));
+      // Department-visibility is a catalog *discovery* gate, not the only
+      // valid access grant — an admin-assigned enrollment (Section 4 /
+      // Workflow 22, CoursesController's assign endpoint) is real data
+      // proving access was already granted, so it must bypass this gate the
+      // same way it bypasses list()'s equivalent filter below. Without this,
+      // an employee assigned outside their own department's visibility list
+      // gets a 404 on the very course they were just assigned to.
+      if (!hasDeptAccess && !(userId && (await this.enrollments.isEnrolled(userId, courseId)))) {
         throw new NotFoundException("Course not found");
       }
     }

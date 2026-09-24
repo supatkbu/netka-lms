@@ -191,10 +191,62 @@ describe("CoursesService release gates", () => {
         ]),
       };
       const departments = { getUserDepartment: jest.fn().mockResolvedValue(null) };
-      const enrollments = { checkPrerequisite: jest.fn() };
+      const enrollments = { checkPrerequisite: jest.fn(), isEnrolled: jest.fn().mockResolvedValue(false) };
       const service = makeService({ moodle, courseMetaRepo, departments, enrollments });
 
       await expect(service.list("learner-1", false)).resolves.toEqual([]);
+    });
+
+    it("list() still shows a department-restricted course to a learner who was admin-assigned outside its visible departments", async () => {
+      const moodle = {
+        getCourses: jest.fn().mockResolvedValue([{ id: 2, shortname: "DEPT201", fullname: "Restricted course" }]),
+      };
+      const courseMetaRepo = {
+        find: jest.fn().mockResolvedValue([
+          { courseId: "2", status: "published", visibility: "department", visibleDepartments: ["Finance"] },
+        ]),
+      };
+      const departments = { getUserDepartment: jest.fn().mockResolvedValue(null) };
+      const enrollments = {
+        checkPrerequisite: jest.fn().mockResolvedValue({ satisfied: true }),
+        isEnrolled: jest.fn().mockResolvedValue(true),
+      };
+      const service = makeService({ moodle, courseMetaRepo, departments, enrollments });
+
+      const result = await service.list("learner-1", false);
+      expect(result).toEqual([expect.objectContaining({ courseId: "2" })]);
+      expect(enrollments.isEnrolled).toHaveBeenCalledWith("learner-1", "2");
+    });
+
+    it("getVisibleCourse rejects a department-restricted course for a learner with no enrollment and no department match", async () => {
+      const enrollments = { checkPrerequisite: jest.fn(), isEnrolled: jest.fn().mockResolvedValue(false) };
+      const departments = { getUserDepartment: jest.fn().mockResolvedValue(null) };
+      const service = makeService({ enrollments, departments });
+      jest.spyOn(service, "get").mockResolvedValue({
+        courseId: "course-1",
+        status: "published",
+        visibility: "department",
+        visibleDepartments: ["Finance"],
+      } as any);
+
+      await expect(service.getVisibleCourse("course-1", "learner-1", false)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it("getVisibleCourse lets an admin-assigned learner open a department-restricted course outside their own department", async () => {
+      const enrollments = { checkPrerequisite: jest.fn(), isEnrolled: jest.fn().mockResolvedValue(true) };
+      const departments = { getUserDepartment: jest.fn().mockResolvedValue(null) };
+      const service = makeService({ enrollments, departments });
+      jest.spyOn(service, "get").mockResolvedValue({
+        courseId: "course-1",
+        status: "published",
+        visibility: "department",
+        visibleDepartments: ["Finance"],
+      } as any);
+
+      await expect(service.getVisibleCourse("course-1", "learner-1", false)).resolves.toEqual(
+        expect.objectContaining({ courseId: "course-1" })
+      );
+      expect(enrollments.isEnrolled).toHaveBeenCalledWith("learner-1", "course-1");
     });
   });
 
