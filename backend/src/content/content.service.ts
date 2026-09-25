@@ -1,10 +1,10 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { In, Repository } from "typeorm";
+import { In, Not, Repository } from "typeorm";
 import { randomUUID } from "crypto";
 import { Chapter } from "./chapter.entity";
 import { CompletionRule, Lesson, LessonType } from "./lesson.entity";
-import { ContentFile, ContentStatus, ContentType, DocumentType } from "./content-file.entity";
+import { ContentFile, ContentStatus, ContentType, ContentVisibility, DocumentType } from "./content-file.entity";
 import { ContentAcknowledgment } from "./content-acknowledgment.entity";
 import { VideoWatchProgress } from "./video-watch-progress.entity";
 import { DocumentReadProgress } from "./document-read-progress.entity";
@@ -145,6 +145,7 @@ export interface UploadContentFileInput {
   isFreePreview?: boolean;
   requireReadAcknowledgment?: boolean;
   published?: boolean;
+  visibility?: ContentVisibility;
   uploadedBy?: string;
 }
 
@@ -303,8 +304,16 @@ export class ContentService {
     return this.listLessons(lesson.chapterId);
   }
 
-  listContentFiles(lessonId: string): Promise<ContentFile[]> {
-    return this.fileRepo.find({ where: { lessonId }, order: { uploadedAt: "DESC" } });
+  // includeFacilitatorOnly mirrors listContentFilesForCourse's
+  // includeUnpublished convention below: defaults to false so any caller
+  // that forgets to pass it stays on the safe (learner-visible-only) side.
+  // The controller decides this from the caller's real role — never from
+  // client input — same reasoning as includeUnpublished.
+  listContentFiles(lessonId: string, includeFacilitatorOnly = false): Promise<ContentFile[]> {
+    return this.fileRepo.find({
+      where: { lessonId, ...(includeFacilitatorOnly ? {} : { visibility: Not("facilitator_only" as ContentVisibility) }) },
+      order: { uploadedAt: "DESC" },
+    });
   }
 
   async getLessonProgress(userId: string, courseId: string): Promise<string[]> {
@@ -803,12 +812,26 @@ export class ContentService {
   // which needs to see draft content in order to review it — the controller
   // decides includeUnpublished based on the caller's role, never off client
   // input, so a learner can't just pass a flag to see unpublished content.
-  async listContentFilesForCourse(courseId: string, includeUnpublished = false): Promise<ContentFile[]> {
+  // includeFacilitatorOnly — same "controller decides from real role, never
+  // from client input" rule as includeUnpublished right next to it. A
+  // facilitator_only row (Facilitator Guide debrief/model-answer material,
+  // see ContentFile.visibility) must never reach a plain enrolled learner's
+  // response even if it's published=true, so this is a genuinely separate
+  // gate rather than folded into includeUnpublished.
+  async listContentFilesForCourse(
+    courseId: string,
+    includeUnpublished = false,
+    includeFacilitatorOnly = false
+  ): Promise<ContentFile[]> {
     const chapters = await this.chapterRepo.find({ where: { courseId } });
     const lessons = await this.lessonRepo.find({ where: { chapterId: In(chapters.map((c) => c.chapterId)) } });
     if (lessons.length === 0) return [];
     return this.fileRepo.find({
-      where: { lessonId: In(lessons.map((l) => l.lessonId)), ...(includeUnpublished ? {} : { published: true }) },
+      where: {
+        lessonId: In(lessons.map((l) => l.lessonId)),
+        ...(includeUnpublished ? {} : { published: true }),
+        ...(includeFacilitatorOnly ? {} : { visibility: Not("facilitator_only" as ContentVisibility) }),
+      },
     });
   }
 
@@ -931,6 +954,7 @@ export class ContentService {
         isFreePreview: input.isFreePreview ?? false,
         requireReadAcknowledgment: input.requireReadAcknowledgment ?? false,
         published: input.published ?? true,
+        visibility: input.visibility ?? "learner",
         uploadedBy: input.uploadedBy,
       })
     );
@@ -1167,6 +1191,17 @@ export class ContentService {
   async setPublished(contentFileId: string, published: boolean): Promise<ContentFile> {
     await this.assertContentFileMutable(await this.findOne(contentFileId));
     await this.fileRepo.update(contentFileId, { published });
+    return this.findOne(contentFileId);
+  }
+
+  // Real access-control gate (2026-09-25, see ContentFile.visibility and
+  // ContentController.assertContentAccess) — lets an admin flip an
+  // ALREADY-uploaded row between "learner" and "facilitator_only" (e.g. a
+  // Facilitator Guide document that was uploaded before this field existed,
+  // or one that needs correcting), same shape as setPublished right above.
+  async setVisibility(contentFileId: string, visibility: ContentVisibility): Promise<ContentFile> {
+    await this.assertContentFileMutable(await this.findOne(contentFileId));
+    await this.fileRepo.update(contentFileId, { visibility });
     return this.findOne(contentFileId);
   }
 

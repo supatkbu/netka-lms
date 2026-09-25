@@ -23,7 +23,7 @@ import { IsBoolean, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString } from "cla
 import { Response } from "express";
 import { ContentService } from "./content.service";
 import { Roles } from "../auth/roles.guard";
-import { ContentType, DocumentType } from "./content-file.entity";
+import { ContentType, ContentVisibility, DocumentType } from "./content-file.entity";
 import { COMPLETION_RULES, CompletionRule, LESSON_TYPES, LessonType } from "./lesson.entity";
 // Repository injected directly rather than importing TeamModule/TeamService
 // — TeamModule already imports ContentModule (for the reset-log history on
@@ -286,11 +286,22 @@ class UploadContentFileDto {
   @IsOptional() @IsString() isFreePreview?: string;
   @IsOptional() @IsString() requireReadAcknowledgment?: string;
   @IsOptional() @IsString() published?: string;
+
+  // Workflow "Facilitator Guide" gate (2026-09-25) — see ContentFile.
+  // visibility's comment for the full reasoning. Optional so every existing
+  // upload-form submission (which never sends this field) keeps defaulting
+  // to "learner" exactly as before.
+  @IsOptional() @IsIn(["learner", "facilitator_only"]) visibility?: ContentVisibility;
 }
 
 class SetPublishedDto {
   @IsBoolean()
   published: boolean;
+}
+
+class SetVisibilityDto {
+  @IsIn(["learner", "facilitator_only"])
+  visibility: ContentVisibility;
 }
 
 function splitCsv(v?: string): string[] | undefined {
@@ -362,6 +373,16 @@ export class ContentController {
   private async assertContentAccess(req: any, contentFileId: string): Promise<void> {
     if (req.user?.roles?.includes("admin")) return;
     const file = await this.service.findOne(contentFileId);
+    // Facilitator-only gate (ContentFile.visibility, added 2026-09-25) —
+    // checked before the isFreePreview bypass on purpose: a Facilitator
+    // Guide (debrief notes/model answers) must never be viewable by a plain
+    // learner, including pre-enrollment via isFreePreview. This project has
+    // no separate "facilitator"/"trainer" Keycloak role today, so admin is
+    // deliberately the only bypass — see content-file.entity.ts's
+    // ContentVisibility comment for the full reasoning on that call.
+    if (file.visibility === "facilitator_only") {
+      throw new ForbiddenException("เนื้อหานี้สำหรับวิทยากร/แอดมินเท่านั้น ไม่เปิดให้ผู้เรียนเข้าถึง");
+    }
     if (file.isFreePreview) return;
     const courseId = await this.service.getCourseIdForLesson(file.lessonId);
     if (!courseId || !(await this.enrollments.isEnrolled(req.user?.sub, courseId))) {
@@ -562,8 +583,12 @@ export class ContentController {
   }
 
   @Get("content-files")
-  listContentFiles(@Query("lessonId") lessonId: string) {
-    return this.service.listContentFiles(lessonId);
+  listContentFiles(@Query("lessonId") lessonId: string, @Req() req: any) {
+    // Same "role decides, client never does" rule as listContentFilesForCourse
+    // below — a facilitator_only row (Facilitator Guide debrief/model-answer
+    // material) must not appear in this list for a non-admin caller.
+    const includeFacilitatorOnly = !!req.user?.roles?.includes("admin");
+    return this.service.listContentFiles(lessonId, includeFacilitatorOnly);
   }
 
   // All content files across every chapter/lesson of a course — used by
@@ -584,8 +609,11 @@ export class ContentController {
   @Get("content-files/by-course")
   async listContentFilesForCourse(@Query("courseId") courseId: string, @Query("userId") userId: string | undefined, @Req() req: any) {
     if (userId) await this.assertProgressReadAccess(req, userId, courseId);
-    const includeUnpublished = !!req.user?.roles?.includes("admin");
-    return this.service.listContentFilesForCourse(courseId, includeUnpublished);
+    const isAdmin = !!req.user?.roles?.includes("admin");
+    // Facilitator-only rows (ContentFile.visibility) follow the exact same
+    // admin-only bypass as includeUnpublished — see this method's own
+    // comment in content.service.ts for the full reasoning.
+    return this.service.listContentFilesForCourse(courseId, isAdmin, isAdmin);
   }
 
   @Post("content-files")
@@ -633,6 +661,7 @@ export class ContentController {
         isFreePreview: toBool(dto.isFreePreview),
         requireReadAcknowledgment: toBool(dto.requireReadAcknowledgment),
         published: toBool(dto.published),
+        visibility: dto.visibility,
         uploadedBy: req.user?.sub,
       },
       file,
@@ -684,6 +713,15 @@ export class ContentController {
   @Roles("admin")
   setPublished(@Param("id") id: string, @Body() dto: SetPublishedDto) {
     return this.service.setPublished(id, dto.published);
+  }
+
+  // Facilitator-only gate (2026-09-25) — lets an admin flip an already-
+  // uploaded row's visibility (e.g. correcting a Facilitator Guide that was
+  // uploaded before this field existed) without needing raw SQL.
+  @Patch("content-files/:id/visibility")
+  @Roles("admin")
+  setVisibility(@Param("id") id: string, @Body() dto: SetVisibilityDto) {
+    return this.service.setVisibility(id, dto.visibility);
   }
 
   // Workflow 13 ข้อ 8 — ผู้เรียนกดยืนยันว่าอ่านเอกสารนี้แล้ว
