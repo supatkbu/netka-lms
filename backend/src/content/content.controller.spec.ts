@@ -64,6 +64,26 @@ describe("ContentController#presignedUrl", () => {
     expect(enrollments.isEnrolled).not.toHaveBeenCalled();
     expect(service.getPresignedDownloadUrl).toHaveBeenCalledWith("document-1");
   });
+
+  // Facilitator-only gate (2026-09-25, ContentFile.visibility) — a
+  // facilitator_only row (Facilitator Guide debrief/model-answer material)
+  // must never reach an enrolled, non-admin learner even when the file is
+  // otherwise a perfectly normal published+ready+enrolled case.
+  it("never discloses a facilitator_only row to an enrolled, non-admin learner", async () => {
+    const { controller, service, enrollments } = makeController({ visibility: "facilitator_only" });
+    await expect(controller.presignedUrl("video-1", employeeRequest)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(enrollments.isEnrolled).not.toHaveBeenCalled();
+    expect(service.getPresignedDownloadUrl).not.toHaveBeenCalled();
+  });
+
+  it("keeps admin access to a facilitator_only row", async () => {
+    const { controller, service, enrollments } = makeController({ visibility: "facilitator_only" });
+    await expect(
+      controller.presignedUrl("video-1", { user: { sub: "admin-1", roles: ["admin"] } })
+    ).resolves.toEqual({ url: "https://minio.example/signed" });
+    expect(enrollments.isEnrolled).not.toHaveBeenCalled();
+    expect(service.getPresignedDownloadUrl).toHaveBeenCalledWith("video-1");
+  });
 });
 
 describe("ContentController#listLessons", () => {

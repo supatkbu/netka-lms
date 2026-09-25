@@ -1,4 +1,4 @@
-import { In } from "typeorm";
+import { In, Not } from "typeorm";
 import { ContentService } from "./content.service";
 
 describe("ContentService#listLessons", () => {
@@ -90,5 +90,61 @@ describe("ContentService#areAllChaptersComplete", () => {
     };
 
     await expect(callGate(service)).resolves.toBe(false);
+  });
+});
+
+// Facilitator-only gate (2026-09-25, ContentFile.visibility) — a
+// facilitator_only row (Facilitator Guide debrief/model-answer material)
+// must be provably excluded by default, not just by inspection.
+describe("ContentService#listContentFiles (facilitator-only gate)", () => {
+  const callListContentFiles = (fileRepo: any, lessonId: string, includeFacilitatorOnly?: boolean) =>
+    ContentService.prototype.listContentFiles.call({ fileRepo }, lessonId, includeFacilitatorOnly);
+
+  it("excludes facilitator_only rows for a non-admin/default caller", async () => {
+    const fileRepo = { find: jest.fn().mockResolvedValue([]) };
+    await callListContentFiles(fileRepo, "lesson-1");
+    expect(fileRepo.find).toHaveBeenCalledWith({
+      where: { lessonId: "lesson-1", visibility: Not("facilitator_only") },
+      order: { uploadedAt: "DESC" },
+    });
+  });
+
+  it("includes facilitator_only rows only when explicitly requested (admin)", async () => {
+    const fileRepo = { find: jest.fn().mockResolvedValue([]) };
+    await callListContentFiles(fileRepo, "lesson-1", true);
+    expect(fileRepo.find).toHaveBeenCalledWith({
+      where: { lessonId: "lesson-1" },
+      order: { uploadedAt: "DESC" },
+    });
+  });
+});
+
+describe("ContentService#listContentFilesForCourse (facilitator-only gate)", () => {
+  const callList = (fileRepoFind: jest.Mock, includeUnpublished?: boolean, includeFacilitatorOnly?: boolean) => {
+    const chapterRepo = { find: jest.fn().mockResolvedValue([{ chapterId: "chapter-1" }]) };
+    const lessonRepo = { find: jest.fn().mockResolvedValue([{ lessonId: "lesson-1", chapterId: "chapter-1" }]) };
+    const fileRepo = { find: fileRepoFind };
+    return ContentService.prototype.listContentFilesForCourse.call(
+      { chapterRepo, lessonRepo, fileRepo },
+      "course-1",
+      includeUnpublished,
+      includeFacilitatorOnly
+    );
+  };
+
+  it("hides a facilitator_only row from a plain enrolled learner's course content list", async () => {
+    const fileRepoFind = jest.fn().mockResolvedValue([]);
+    await callList(fileRepoFind);
+    expect(fileRepoFind).toHaveBeenCalledWith({
+      where: { lessonId: In(["lesson-1"]), published: true, visibility: Not("facilitator_only") },
+    });
+  });
+
+  it("includes facilitator_only rows only for the admin caller", async () => {
+    const fileRepoFind = jest.fn().mockResolvedValue([]);
+    await callList(fileRepoFind, true, true);
+    expect(fileRepoFind).toHaveBeenCalledWith({
+      where: { lessonId: In(["lesson-1"]) },
+    });
   });
 });

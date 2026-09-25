@@ -1853,6 +1853,12 @@ export type DocumentType =
   | "Course Slide";
 export type ContentLanguage = "TH" | "EN" | "TH+EN";
 export type ContentStatus = "ready" | "need_review" | "error";
+// "learner" = visible to every enrolled learner once published (the only
+// behavior that existed before this field). "facilitator_only" hides the
+// row from ordinary learners regardless of published/isFreePreview — admin
+// only for now (see backend content-file.entity.ts's ContentVisibility
+// comment for the full reasoning on that call).
+export type ContentVisibility = "learner" | "facilitator_only";
 
 export interface ContentFile {
   contentFileId: string;
@@ -1887,6 +1893,7 @@ export interface ContentFile {
   isFreePreview: boolean;
   requireReadAcknowledgment: boolean;
   published: boolean;
+  visibility: ContentVisibility;
   uploadedBy?: string;
   uploadedAt: string;
 }
@@ -2822,6 +2829,8 @@ export const api = {
     downloadSubtitle: (contentFileId: string) => requestBlob(`/content-files/${contentFileId}/subtitle`),
     setPublished: (contentFileId: string, published: boolean) =>
       request<ContentFile>(`/content-files/${contentFileId}/publish`, { method: "PATCH", body: JSON.stringify({ published }) }),
+    setVisibility: (contentFileId: string, visibility: ContentVisibility) =>
+      request<ContentFile>(`/content-files/${contentFileId}/visibility`, { method: "PATCH", body: JSON.stringify({ visibility }) }),
     acknowledge: (contentFileId: string) =>
       request<{ ackId: string; contentFileId: string; userId: string; acknowledgedAt: string }>(
         `/content-files/${contentFileId}/acknowledge`,
