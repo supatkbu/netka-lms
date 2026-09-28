@@ -93,6 +93,62 @@ describe("ContentService#areAllChaptersComplete", () => {
   });
 });
 
+// วิชาที่ไม่มีแบบทดสอบ (CourseMeta.autoCompleteOnLessons, 2026-09-28) — ต้องคืน
+// true เฉพาะเมื่อเปิด flag + ไม่มี Quiz ที่เผยแพร่ + เรียนครบทุกบท/ทุก Lesson
+// ทุกกรณีอื่นต้องเป็น false เพื่อไม่กระทบวิชาที่มีอยู่แล้ว
+describe("ContentService#isCompletedWithoutAssessment", () => {
+  const makeCtx = (overrides: Record<string, any> = {}) => ({
+    courseMetaRepo: { findOneBy: jest.fn().mockResolvedValue({ courseId: "c1", autoCompleteOnLessons: true }) },
+    quizRepo: { findOneBy: jest.fn().mockResolvedValue(null) },
+    listChapters: jest.fn().mockResolvedValue([{ chapterId: "ch1" }, { chapterId: "ch2" }]),
+    getChapterProgress: jest.fn().mockResolvedValue(["ch1", "ch2"]),
+    areAllChaptersComplete: jest.fn().mockResolvedValue(true),
+    ...overrides,
+  });
+  const call = (ctx: any) => ContentService.prototype.isCompletedWithoutAssessment.call(ctx, "u1", "c1");
+
+  it("is true when the flag is on, there is no quiz, and every chapter and lesson is done", async () => {
+    await expect(call(makeCtx())).resolves.toBe(true);
+  });
+
+  it("is false for a course that has not opted in (every existing course)", async () => {
+    const ctx = makeCtx({ courseMetaRepo: { findOneBy: jest.fn().mockResolvedValue({ courseId: "c1", autoCompleteOnLessons: false }) } });
+    await expect(call(ctx)).resolves.toBe(false);
+    expect(ctx.quizRepo.findOneBy).not.toHaveBeenCalled();
+  });
+
+  it("is false when the course meta row is missing", async () => {
+    const ctx = makeCtx({ courseMetaRepo: { findOneBy: jest.fn().mockResolvedValue(null) } });
+    await expect(call(ctx)).resolves.toBe(false);
+  });
+
+  it("is false when a published quiz exists, even with the flag on (quiz decides the pass)", async () => {
+    const ctx = makeCtx({ quizRepo: { findOneBy: jest.fn().mockResolvedValue({ status: "published" }) } });
+    await expect(call(ctx)).resolves.toBe(false);
+  });
+
+  it("still completes when only an unpublished draft quiz exists", async () => {
+    const ctx = makeCtx({ quizRepo: { findOneBy: jest.fn().mockResolvedValue({ status: "draft" }) } });
+    await expect(call(ctx)).resolves.toBe(true);
+  });
+
+  it("is false while any chapter is not yet marked complete", async () => {
+    const ctx = makeCtx({ getChapterProgress: jest.fn().mockResolvedValue(["ch1"]) });
+    await expect(call(ctx)).resolves.toBe(false);
+    expect(ctx.areAllChaptersComplete).not.toHaveBeenCalled();
+  });
+
+  it("is false when the course has no chapters at all", async () => {
+    const ctx = makeCtx({ listChapters: jest.fn().mockResolvedValue([]) });
+    await expect(call(ctx)).resolves.toBe(false);
+  });
+
+  it("is false while a lesson is still incomplete even if chapters look done", async () => {
+    const ctx = makeCtx({ areAllChaptersComplete: jest.fn().mockResolvedValue(false) });
+    await expect(call(ctx)).resolves.toBe(false);
+  });
+});
+
 // Facilitator-only gate (2026-09-25, ContentFile.visibility) — a
 // facilitator_only row (Facilitator Guide debrief/model-answer material)
 // must be provably excluded by default, not just by inspection.

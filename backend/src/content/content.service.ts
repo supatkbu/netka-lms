@@ -17,6 +17,7 @@ import { LearningResetLog } from "./learning-reset-log.entity";
 import { MinioStorageClient } from "../common/storage/minio.client";
 import { Quiz } from "../quiz/quiz.entity";
 import { QuizAttempt } from "../quiz/quiz-attempt.entity";
+import { CourseMeta } from "../courses/course-meta.entity";
 // Entity-only imports (not TrainingSessionsModule/Service) — see
 // content.module.ts's comment on why importing that module here would be
 // circular (it pulls in NotificationsModule -> TeamModule -> ContentModule).
@@ -165,6 +166,7 @@ export class ContentService {
     @InjectRepository(LearningResetLog) private resetLogRepo: Repository<LearningResetLog>,
     @InjectRepository(Quiz) private quizRepo: Repository<Quiz>,
     @InjectRepository(QuizAttempt) private quizAttemptRepo: Repository<QuizAttempt>,
+    @InjectRepository(CourseMeta) private courseMetaRepo: Repository<CourseMeta>,
     @InjectRepository(TrainingSession) private trainingSessionRepo: Repository<TrainingSession>,
     @InjectRepository(TrainingSessionBooking) private trainingSessionBookingRepo: Repository<TrainingSessionBooking>,
     private storage: MinioStorageClient,
@@ -702,6 +704,25 @@ export class ContentService {
     });
     const completedLessonIds = new Set(completed.map((row) => row.lessonId));
     return requiredLessons.every((lesson) => completedLessonIds.has(lesson.lessonId));
+  }
+
+  // วิชาที่ไม่มีแบบทดสอบ (CourseMeta.autoCompleteOnLessons = true) — true เมื่อ
+  // ผู้เรียนกดจบครบทุกบท และทุก Lesson (ที่ไม่ใช่ Quiz) มี LessonProgress ครบแล้ว.
+  // คืน false เสมอถ้าวิชานั้นไม่ได้เปิด flag หรือมี Quiz ที่เผยแพร่อยู่ — วิชาที่มี
+  // แบบทดสอบยังตัดสิน "ผ่าน" ผ่าน QuizService.submit() เหมือนเดิมทุกอย่าง.
+  async isCompletedWithoutAssessment(userId: string, courseId: string): Promise<boolean> {
+    const meta = await this.courseMetaRepo.findOneBy({ courseId });
+    if (!meta?.autoCompleteOnLessons) return false;
+
+    const quiz = await this.quizRepo.findOneBy({ courseId });
+    if (quiz && quiz.status === "published") return false;
+
+    const chapters = await this.listChapters(courseId);
+    if (chapters.length === 0) return false;
+    const completedChapterIds = new Set(await this.getChapterProgress(userId, courseId));
+    if (!chapters.every((chapter) => completedChapterIds.has(chapter.chapterId))) return false;
+
+    return this.areAllChaptersComplete(userId, courseId);
   }
 
   // Re-locks every chapter for this user in this course and records a real,

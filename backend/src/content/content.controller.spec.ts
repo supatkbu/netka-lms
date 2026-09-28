@@ -86,6 +86,42 @@ describe("ContentController#presignedUrl", () => {
   });
 });
 
+describe("ContentController#markChapterComplete (course completes without a quiz)", () => {
+  const makeController = (completedWithoutAssessment: boolean) => {
+    const service = {
+      markChapterComplete: jest.fn().mockResolvedValue(undefined),
+      isCompletedWithoutAssessment: jest.fn().mockResolvedValue(completedWithoutAssessment),
+    } as any;
+    const enrollments = {
+      isEnrolled: jest.fn().mockResolvedValue(true),
+      markPassedForCourse: jest.fn().mockResolvedValue(true),
+    } as any;
+    return { controller: new ContentController(service, {} as any, enrollments), service, enrollments };
+  };
+  const req = { user: { sub: "employee-1", roles: ["employee"] } };
+  const dto = { userId: "employee-1", courseId: "course-1" } as any;
+
+  it("marks the enrollment passed once the course is complete without an assessment", async () => {
+    const { controller, service, enrollments } = makeController(true);
+    await controller.markChapterComplete("chapter-1", dto, req);
+    expect(service.markChapterComplete).toHaveBeenCalledWith("employee-1", "chapter-1", "course-1");
+    expect(enrollments.markPassedForCourse).toHaveBeenCalledWith("employee-1", "course-1");
+  });
+
+  it("leaves the enrollment alone for every other course (quiz courses, non-opted-in courses, mid-course chapters)", async () => {
+    const { controller, enrollments } = makeController(false);
+    await controller.markChapterComplete("chapter-1", dto, req);
+    expect(enrollments.markPassedForCourse).not.toHaveBeenCalled();
+  });
+
+  it("still enforces learner access and never completes the course for someone else", async () => {
+    const { controller, service, enrollments } = makeController(true);
+    await expect(controller.markChapterComplete("chapter-1", { userId: "someone-else", courseId: "course-1" } as any, req)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(service.markChapterComplete).not.toHaveBeenCalled();
+    expect(enrollments.markPassedForCourse).not.toHaveBeenCalled();
+  });
+});
+
 describe("ContentController#listLessons", () => {
   it("forwards courseId filtering without breaking chapterId compatibility", async () => {
     const service = { listLessons: jest.fn().mockResolvedValue([]) } as any;

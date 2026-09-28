@@ -32,6 +32,47 @@ describe("EnrollmentsService", () => {
     };
   };
 
+  describe("markPassedForCourse (course completes without a quiz)", () => {
+    it("marks an in-progress enrollment passed at 100%", async () => {
+      const { service, repo } = makeService();
+      repo.update = jest.fn().mockResolvedValue({ affected: 1 });
+      repo.findOneBy.mockResolvedValueOnce({ enrollmentId: "enrollment-1", userId: "user-1", courseId: "course-1", status: "in-progress" });
+      await expect(service.markPassedForCourse("user-1", "course-1")).resolves.toBe(true);
+      expect(repo.update).toHaveBeenCalledWith("enrollment-1", { status: "passed", progressPercent: 100 });
+    });
+
+    it("also completes an overdue enrollment", async () => {
+      const { service, repo } = makeService();
+      repo.update = jest.fn().mockResolvedValue({ affected: 1 });
+      repo.findOneBy.mockResolvedValueOnce({ enrollmentId: "enrollment-1", status: "overdue" });
+      await expect(service.markPassedForCourse("user-1", "course-1")).resolves.toBe(true);
+    });
+
+    it("is idempotent for an already-passed enrollment", async () => {
+      const { service, repo } = makeService();
+      repo.update = jest.fn();
+      repo.findOneBy.mockResolvedValueOnce({ enrollmentId: "enrollment-1", status: "passed" });
+      await expect(service.markPassedForCourse("user-1", "course-1")).resolves.toBe(false);
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it("never revives a withdrawn enrollment", async () => {
+      const { service, repo } = makeService();
+      repo.update = jest.fn();
+      repo.findOneBy.mockResolvedValueOnce({ enrollmentId: "enrollment-1", status: "withdrawn" });
+      await expect(service.markPassedForCourse("user-1", "course-1")).resolves.toBe(false);
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it("does nothing when the user has no enrollment (e.g. admin previewing)", async () => {
+      const { service, repo } = makeService();
+      repo.update = jest.fn();
+      repo.findOneBy.mockResolvedValueOnce(null);
+      await expect(service.markPassedForCourse("user-1", "course-1")).resolves.toBe(false);
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+  });
+
   it("rejects an enrollment when the course does not exist", async () => {
     const { service, courseMetaRepo, repo } = makeService();
     courseMetaRepo.findOneBy.mockResolvedValueOnce(null);

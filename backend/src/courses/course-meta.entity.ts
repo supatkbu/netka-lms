@@ -228,4 +228,15 @@ export class CourseMeta {
   // for the actual gate.
   @Column({ default: false })
   adminAssignOnly: boolean;
+
+  // วิชาอบรมที่ไม่มีแบบทดสอบ (เช่น CyberSecurityAwareness — หลักสูตรสร้างความ
+  // ตระหนักรู้ของพนักงานทั้งบริษัท, 2026-09-28) — เดิม enrollment จะกลายเป็น
+  // "passed" ได้จาก QuizService.submit() หรือ admin กดเองเท่านั้น วิชาที่ไม่มี
+  // quiz จึงค้าง "in-progress" ตลอดไป (และถ้าเป็นวิชาบังคับจะขึ้น overdue).
+  // เมื่อเปิดค่านี้ ระบบจะ mark enrollment เป็น "passed" ให้เมื่อผู้เรียนกดจบ
+  // ทุกบทและเรียนครบทุก Lesson แล้ว (ContentService.isCompletedWithoutAssessment)
+  // — เฉพาะวิชาที่ไม่มี Quiz ที่เผยแพร่ และ ไม่ออกใบประกาศนียบัตร (ใบประกาศ
+  // ผูกกับผลสอบ). false สำหรับทุกวิชาที่มีอยู่แล้ว ไม่กระทบพฤติกรรมเดิม
+  @Column({ default: false })
+  autoCompleteOnLessons: boolean;
 }

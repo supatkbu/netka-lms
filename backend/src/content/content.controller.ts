@@ -429,7 +429,13 @@ export class ContentController {
   @Post("chapters/:id/complete")
   async markChapterComplete(@Param("id") chapterId: string, @Body() dto: MarkChapterCompleteDto, @Req() req: any) {
     await this.assertLearnerAccess(req, dto.userId, dto.courseId);
-    return this.service.markChapterComplete(dto.userId, chapterId, dto.courseId);
+    await this.service.markChapterComplete(dto.userId, chapterId, dto.courseId);
+    // วิชาที่ไม่มีแบบทดสอบและเปิด autoCompleteOnLessons — กดจบบทสุดท้ายแล้ว
+    // ถือว่าเรียนจบวิชา (วิชาอื่นทั้งหมดได้ false กลับมา ไม่ทำอะไรเพิ่ม). ทำซ้ำได้
+    // ปลอดภัย: markChapterComplete และ markPassedForCourse ต่างเป็น idempotent
+    if (await this.service.isCompletedWithoutAssessment(dto.userId, dto.courseId)) {
+      await this.enrollments.markPassedForCourse(dto.userId, dto.courseId);
+    }
   }
 
   // Real per-Lesson completion (Workflow 11's Completion Rule), one level

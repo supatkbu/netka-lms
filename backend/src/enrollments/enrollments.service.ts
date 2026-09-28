@@ -355,6 +355,19 @@ export class EnrollmentsService {
     await this.repo.update(enrollmentId, { status: "passed", progressPercent: 100 });
   }
 
+  // วิชาที่ไม่มีแบบทดสอบและเปิด CourseMeta.autoCompleteOnLessons — เรียกจาก
+  // ContentController หลัง ContentService.isCompletedWithoutAssessment ยืนยัน
+  // แล้วว่าเรียนครบทุกบท ผลเหมือน markPassed ที่ QuizService เรียกตอนสอบผ่าน
+  // แต่หาแถวจาก userId+courseId เอง. ไม่แตะ enrollment ที่ยกเลิกแล้ว
+  // (withdrawn) หรือผ่านอยู่แล้ว (idempotent) และไม่ error ถ้าไม่มี enrollment
+  // (เช่น admin ทดลองเรียนโดยไม่ได้ลงทะเบียน). คืน true เมื่อเปลี่ยนสถานะจริง
+  async markPassedForCourse(userId: string, courseId: string): Promise<boolean> {
+    const enrollment = await this.repo.findOneBy({ userId, courseId });
+    if (!enrollment || enrollment.status === "withdrawn" || enrollment.status === "passed") return false;
+    await this.markPassed(enrollment.enrollmentId);
+    return true;
+  }
+
   // ยกเลิกการลงทะเบียนเอง (ปุ่ม "ยกเลิกการลงทะเบียน" ในหน้ารายวิชา) — จำกัดให้
   // ทำได้เฉพาะเจ้าของ enrollment เท่านั้น (เทียบ userId จาก JWT ไม่ใช่จาก body
   // ที่ผู้ใช้ส่งมาเอง), เก็บแถวไว้เป็น "withdrawn" แทนการลบทิ้ง

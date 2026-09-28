@@ -22,6 +22,10 @@ import { TeamMembership } from "../team/team-membership.entity";
 // (see checkQuizScoreSatisfied), not the rest of QuizModule.
 import { Quiz } from "../quiz/quiz.entity";
 import { QuizAttempt } from "../quiz/quiz-attempt.entity";
+// Entity-only import (not a new module dependency) — ContentService only reads
+// CourseMeta.autoCompleteOnLessons to decide whether a course with no Quiz
+// should complete when its last Chapter is marked done.
+import { CourseMeta } from "../courses/course-meta.entity";
 // EnrollmentsModule only imports DepartmentModule (checked to rule out a
 // circular dependency before adding this) — needed so resetChapterProgress
 // can put the enrollment itself back to "in-progress" alongside wiping
@@ -67,6 +71,7 @@ import { CoursesModule } from "../courses/courses.module";
       TeamMembership,
       Quiz,
       QuizAttempt,
+      CourseMeta,
       TrainingSession,
       TrainingSessionBooking,
     ]),
