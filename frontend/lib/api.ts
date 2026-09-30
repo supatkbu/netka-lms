@@ -257,7 +257,8 @@ export type Department =
   | "Accounting"
   | "Finance & Budgeting"
   | "Governance"
-  | "Sustainability";
+  | "Sustainability"
+  | "IT Support";
 
 // Runtime list mirroring the type above — used by the "มอบหมายรายวิชา"
 // (Workflow 22) department dropdown, which previously had no dropdown at
@@ -267,6 +268,7 @@ export type Department =
 export const DEPARTMENTS: Department[] = [
   "Marketing", "Solution", "Sales&Business", "Project Delivery", "Research & Development",
   "Professional Service", "Accounting", "Finance & Budgeting", "Governance", "Sustainability",
+  "IT Support",
 ];
 
 // ---- Content Review ("ตรวจสอบเนื้อหา" step) ----

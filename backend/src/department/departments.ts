@@ -11,6 +11,8 @@
 // mandatory_course_rule, product_training_requirements) had their rows
 // cleared first so TypeORM's synchronize can recreate the enum type cleanly
 // with no incompatible leftover values to migrate.
+// "IT Support" re-added 2026-09-30 at the user's request (appended last —
+// Postgres enum ADD VALUE only appends; see migration 2026093001).
 export const DEPARTMENTS = [
   "Marketing",
   "Solution",
@@ -22,6 +24,7 @@ export const DEPARTMENTS = [
   "Finance & Budgeting",
   "Governance",
   "Sustainability",
+  "IT Support",
 ] as const;
 
 export type Department = (typeof DEPARTMENTS)[number];
