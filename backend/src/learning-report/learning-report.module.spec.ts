@@ -9,6 +9,8 @@ function build(overrides: Partial<Record<string, any[]>> = {}) {
     { userId: "u1", courseId: "20", type: "self", status: "passed", progressPercent: 90, createdAt: new Date("2026-09-15T00:00:00Z") },
     { userId: "u2", courseId: "10", type: "self", status: "in-progress", progressPercent: 10, createdAt: new Date("2026-09-20T00:00:00Z"), userDisplayName: "Fallback Name" },
     { userId: "14ca8ec8-ec4a-4f72-8af2-8691794368c2", courseId: "10", type: "self", status: "passed", createdAt: new Date() },
+    // account since deleted from Keycloak, no stored display name
+    { userId: "61a1dad8-0000-0000-0000-000000000000", courseId: "10", type: "assigned", status: "in-progress", createdAt: new Date("2026-08-20T00:00:00Z") },
   ];
   // DESC by attemptedAt, as the real query orders them
   const attempts = overrides.attempts ?? [
@@ -32,7 +34,10 @@ function build(overrides: Partial<Record<string, any[]>> = {}) {
     { userId: "u1", department: "Project Delivery", position: "Engineer" },
     { userId: "u2", department: "IT Support" },
   ]) };
-  const keycloak = { listAllUsers: jest.fn().mockResolvedValue([{ id: "u1", username: "u1", firstName: "สมชาย", lastName: "ใจดี", email: "u1@example.com" }]) };
+  const keycloak = { listAllUsers: jest.fn().mockResolvedValue(overrides.keycloakUsers ?? [
+    { id: "u1", username: "u1", firstName: "สมชาย", lastName: "ใจดี", email: "u1@example.com" },
+    { id: "u2", username: "somying.k" },
+  ]) };
   return new LearningReportService(
     repo(enrollments) as any,
     repo(attempts) as any,
@@ -55,7 +60,7 @@ describe("LearningReportService", () => {
     expect(byKey["u1:10"]).toMatchObject({ employeeName: "สมชาย ใจดี", email: "u1@example.com", courseTitle: "ความเป็นส่วนตัว", status: "overdue", exam: "not-attempted", attemptsCount: 0 });
     // keepBestScore course: passed once -> still passed after a failed retake
     expect(byKey["u1:20"]).toMatchObject({ status: "passed", progressPercent: 100, exam: "passed", latestScore: 60, bestScore: 90, attemptsCount: 2, certificateNumber: "NKA-1" });
-    expect(byKey["u2:10"]).toMatchObject({ employeeName: "Fallback Name", department: "IT Support", exam: "failed", passScore: 80 });
+    expect(byKey["u2:10"]).toMatchObject({ employeeName: "somying.k", department: "IT Support", exam: "failed", passScore: 80 });
     expect(summary).toMatchObject({ employees: 2, enrollments: 3, passed: 1, overdue: 1, inProgress: 1, examPassed: 1, examFailed: 1 });
   });
 
@@ -67,6 +72,19 @@ describe("LearningReportService", () => {
     expect((await svc.getResults({ exam: "failed" }, NOW)).rows.map((r) => r.userId)).toEqual(["u2"]);
     expect((await svc.getResults({ from: "2026-09-01", to: "2026-09-15" }, NOW)).rows.map((r) => r.courseId)).toEqual(["20"]);
     expect((await svc.getResults({ dateField: "attempted", from: "2026-09-21" }, NOW)).rows.map((r) => r.userId)).toEqual(["u2"]);
+  });
+
+  it("drops enrollments of accounts no longer in Keycloak and never shows a raw userId as the name", async () => {
+    const { rows } = await build().getResults({}, NOW);
+    expect(rows.some((r) => r.userId.startsWith("61a1dad8"))).toBe(false);
+    expect(rows.every((r) => r.employeeName !== r.userId)).toBe(true);
+  });
+
+  it("keeps every row with a stored or placeholder name when the Keycloak lookup returns nothing", async () => {
+    const { rows } = await build({ keycloakUsers: [] }).getResults({}, NOW);
+    expect(rows).toHaveLength(4);
+    expect(rows.find((r) => r.userId === "u2")?.employeeName).toBe("Fallback Name");
+    expect(rows.find((r) => r.userId.startsWith("61a1dad8"))?.employeeName).toBe("(ไม่พบชื่อ)");
   });
 
   it("does not mark an enrollment overdue on its due date itself", async () => {

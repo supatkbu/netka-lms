@@ -110,11 +110,18 @@ export class LearningReportService {
       this.keycloakAdmin.listAllUsers().catch((): KeycloakUser[] => []),
     ]);
 
-    const enrollments = rawEnrollments.filter((e) => !EXCLUDED_ANALYTICS_USER_IDS.has(e.userId));
+    const kcById = new Map(keycloakUsers.map((u) => [u.id, u]));
+    // Enrollments left behind by accounts since deleted from Keycloak (e.g.
+    // auto-enrolled by a department policy, then removed) aren't real
+    // employees any more — drop them, like the executive dashboard does for
+    // non-employees. Only when the Keycloak lookup actually returned users,
+    // so a Keycloak outage doesn't silently empty the report.
+    const enrollments = rawEnrollments.filter(
+      (e) => !EXCLUDED_ANALYTICS_USER_IDS.has(e.userId) && (kcById.size === 0 || kcById.has(e.userId))
+    );
     const courseById = new Map(allCourses.map((c) => [c.courseId, c]));
     const quizByCourseId = new Map(quizzes.map((q) => [q.courseId, q]));
     const deptByUser = new Map(userDepts.map((u) => [u.userId, u]));
-    const kcById = new Map(keycloakUsers.map((u) => [u.id, u]));
     const key = (userId: string, courseId: string) => `${userId}::${courseId}`;
 
     // attempts are DESC by attemptedAt, so [0] of each bucket is the latest
@@ -150,7 +157,7 @@ export class LearningReportService {
       const cert = certByKey.get(key(e.userId, e.courseId));
       return {
         userId: e.userId,
-        employeeName: kc ? displayName(kc) : e.userDisplayName || e.userId,
+        employeeName: kc ? displayName(kc) : e.userDisplayName || "(ไม่พบชื่อ)",
         email: kc?.email,
         department: dept?.department,
         position: dept?.position ?? undefined,
