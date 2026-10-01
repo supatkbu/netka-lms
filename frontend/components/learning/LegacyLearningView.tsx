@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { api, Chapter, ContentFile, Course, DocumentReadProgress, Enrollment, Lesson, QuizQuestion, ResetGate, SkillBreakdownEntry, VideoWatchProgress } from "@/lib/api";
 import { LoopBanner } from "@/components/ui/LoopBanner";
+import { PracticalAssessmentsPanel } from "@/components/learning/PracticalAssessmentsPanel";
 import { KnowledgeCheckPanel } from "@/components/learning/KnowledgeCheckPanel";
 import { TrainingSessionPicker } from "@/components/learning/TrainingSessionPicker";
 import { ProgressRing } from "@/components/learning/ProgressRing";
@@ -270,28 +271,7 @@ export default function LegacyLearningView() {
   const quizModalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!userId) {
-      setQuiz(null);
-      setChapters([]);
-      setAllLessons([]);
-      setCompletedChapterIds([]);
-      setCompletedLessonIds([]);
-      setSelectedChapterId(null);
-      setSelectedLessonId(null);
-      return;
-    }
-    // The effective learner can change without leaving this page when an
-    // admin enters/exits employee preview. Clear user-scoped state before
-    // loading and ignore any slower response from the previous learner;
-    // otherwise old completion ticks can remain visible for the wrong account.
-    let cancelled = false;
-    setQuiz(null);
-    setChapters([]);
-    setAllLessons([]);
-    setCompletedChapterIds([]);
-    setCompletedLessonIds([]);
-    setSelectedChapterId(null);
-    setSelectedLessonId(null);
+    if (!userId) return;
     setLoadError(null);
     setContentFilesError(null);
     let filesFailed = false;
@@ -326,7 +306,6 @@ export default function LegacyLearningView() {
       api.content.getChapterProgress(userId, params.id).catch(() => [] as string[]),
       api.content.getLessonProgress(userId, params.id).catch(() => [] as string[]),
     ]).then(async ([c, courses, enrollments, q, files, chapterList, progress, lessonProgress]) => {
-      if (cancelled) return;
       if (!c) {
         setLoadError("ไม่สามารถโหลดข้อมูลรายวิชาได้ อาจเกิดจากระบบ Moodle ขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง");
         return;
@@ -343,7 +322,6 @@ export default function LegacyLearningView() {
       if (needAck.length > 0) {
         Promise.all(needAck.map((f) => api.content.getAcknowledgment(f.contentFileId).catch(() => null))).then(
           (results) => {
-            if (cancelled) return;
             const ackedIds = needAck.filter((_, i) => !!results[i]).map((f) => f.contentFileId);
             setAcknowledgedFileIds(new Set(ackedIds));
           }
@@ -370,7 +348,6 @@ export default function LegacyLearningView() {
       setCompletedLessonIds(lessonProgress);
 
       const lessonsPerChapter = await Promise.all(sorted.map((ch) => api.content.listLessons(ch.chapterId)));
-      if (cancelled) return;
       const map: Record<string, string> = {};
       const flatLessons: Lesson[] = [];
       sorted.forEach((ch, i) =>
@@ -394,9 +371,6 @@ export default function LegacyLearningView() {
       const firstOpenLesson = lessonsInOpenChapter.find((l) => !lessonProgress.includes(l.lessonId));
       setSelectedLessonId(firstOpenLesson?.lessonId ?? lessonsInOpenChapter[0]?.lessonId ?? null);
     });
-    return () => {
-      cancelled = true;
-    };
   }, [userId, params.id, contentReloadToken]);
 
   // Re-derive the selected Lesson whenever the learner switches Chapter in
@@ -421,11 +395,6 @@ export default function LegacyLearningView() {
 
   const isChapterLocked = (index: number) => index > 0 && !completedChapterIds.includes(chapters[index - 1].chapterId);
   const allChaptersComplete = chapters.length > 0 && chapters.every((ch) => completedChapterIds.includes(ch.chapterId));
-  // A Quiz Lesson is the assessment gateway, not its own prerequisite.
-  const quizPrerequisiteLessons = allLessons.filter((lesson) => lesson.type !== "Quiz");
-  const quizPrerequisitesComplete =
-    quizPrerequisiteLessons.length > 0 &&
-    quizPrerequisiteLessons.every((lesson) => completedLessonIds.includes(lesson.lessonId));
 
   // Real bug report follow-up: the end-of-course exam panel below used to
   // just not render at all while !allChaptersComplete — no message, nothing,
@@ -438,7 +407,7 @@ export default function LegacyLearningView() {
     .map((ch) => ({
       chapter: ch,
       lessons: allLessons
-        .filter((l) => l.chapterId === ch.chapterId && l.type !== "Quiz" && !completedLessonIds.includes(l.lessonId))
+        .filter((l) => l.chapterId === ch.chapterId && !completedLessonIds.includes(l.lessonId))
         .sort((a, b) => a.order - b.order),
     }));
 
@@ -466,11 +435,7 @@ export default function LegacyLearningView() {
     return !completedLessonIds.includes(prev.lessonId);
   };
   const selectedLesson = lessonsInChapter.find((l) => l.lessonId === selectedLessonId) ?? null;
-  // A Quiz Lesson is the assessment gateway, not its own prerequisite — same
-  // reasoning as quizPrerequisitesComplete above, applied per-chapter here.
-  const requiredLessonsInChapter = lessonsInChapter.filter((l) => l.type !== "Quiz");
-  const allLessonsInChapterComplete =
-    requiredLessonsInChapter.length === 0 || requiredLessonsInChapter.every((l) => completedLessonIds.includes(l.lessonId));
+  const allLessonsInChapterComplete = lessonsInChapter.length === 0 || lessonsInChapter.every((l) => completedLessonIds.includes(l.lessonId));
   // Content shown in the main pane is now scoped to the SELECTED LESSON
   // (was the whole chapter before Workflow 11's per-Lesson structure existed).
   const chapterFiles = contentFiles.filter((f) => f.lessonId === selectedLessonId);
@@ -648,20 +613,7 @@ export default function LegacyLearningView() {
     if (watchCompleteFiredRef.current === selectedLessonId) return;
     const video = e.currentTarget;
     if (!video.duration) return;
-    // BUG FIX (2026-09-02): เดิมคำนวณจาก video.currentTime ตรงๆ ซึ่งเป็นค่า
-    // ตำแหน่งปัจจุบันของ <video> เฉยๆ ไม่ว่าจะไปถึงจุดนั้นด้วยการเล่นจริงหรือ
-    // การลาก/seek ข้ามไปก็ตาม — onTimeUpdate ของ native <video> ยิงเหมือนกัน
-    // ทั้งสองกรณี ทำให้ลาก scrubber ไปสุดท้ายวิดีโอแล้ว "ดูจบ 100%" ได้ทันที
-    // ก่อนที่ clampVideoSeek (onSeeking/onSeeked) จะทันดีดตำแหน่งกลับด้วยซ้ำ
-    // (ตัว clampVideoSeek เองก็มีคอมเมนต์ยอมรับว่าดีดกลับไม่ทันจริงในบาง
-    // เบราว์เซอร์/บาง fast-seek path เมื่อเป้าหมายอยู่ไกล — ดูคอมเมนต์ที่
-    // clampVideoSeek ด้านล่าง) ใช้ trustedPosition() แทน ซึ่งตรึงเพดานไว้ที่
-    // maxReachedTimeRef (จุดไกลสุดที่ "เล่นจริง" ต่อเนื่อง อัปเดตเฉพาะ step
-    // ธรรมชาติ 0<step<2 วิ ใน handleVideoProgressTick) เสมอ ไม่ว่า
-    // clampVideoSeek จะตรึง DOM ทันเวลาหรือไม่ก็ตาม — ปิดช่องโหว่นี้จากจุดที่
-    // ตัดสินใจ "ดูจบหรือยัง" โดยตรง ไม่ใช่แค่พยายามกันที่ตัว DOM seek เพียงจุด
-    // เดียว
-    const percent = (trustedPosition(video.currentTime) / video.duration) * 100;
+    const percent = (video.currentTime / video.duration) * 100;
     // นโยบาย 2026-08-31: ต้องดูวิดีโอครบ 100% ก่อนปลดล็อกบทเรียน/บทถัดไป
     // ทุกหมวดทุกบทเรียน — เดิมใช้ selectedLesson.completionThreshold (ค่า
     // เริ่มต้น 90%) ซึ่งไม่สอดคล้องกับ policy "ต้องดูให้ครบตามนาที" ที่ตั้งไว้
@@ -691,19 +643,6 @@ export default function LegacyLearningView() {
   const [watchProgress, setWatchProgress] = useState<VideoWatchProgress | null>(null);
   const [watchProgressLoading, setWatchProgressLoading] = useState(false);
   const resumedLessonRef = useRef<string | null>(null);
-
-  // BUG FIX (2026-09-02): ตำแหน่ง "เชื่อถือได้จริง" — ใช้ทั้งเช็ค completion
-  // (handleVideoTimeUpdate) และก่อนส่งตำแหน่งขึ้น backend ทุกจุดที่เรียก
-  // flushWatchProgress ด้านล่าง กันไม่ให้ตำแหน่งที่มาจากการ "ลาก/seek" ข้าม
-  // ไปข้างหน้า (ซึ่ง clampVideoSeek ควรตรึงไว้อยู่แล้ว แต่ตามคอมเมนต์ของ
-  // clampVideoSeek เอง มีบางเบราว์เซอร์/บาง fast-seek path ที่ดีดกลับไม่ทัน
-  // จริง) หลุดรอดไปนับเป็น "ดูแล้ว" ได้ — เพดานคือ maxReachedTimeRef (จุด
-  // ไกลสุดที่เล่นจริงต่อเนื่อง อัปเดตเฉพาะ step ธรรมชาติ 0<step<2 วิ ใน
-  // handleVideoProgressTick ด้านล่าง) เสมอ ยกเว้น Lesson นี้ดูจบแล้ว (>=100%)
-  // ซึ่งอนุญาตให้ลาก/รายงานตำแหน่งใดก็ได้อย่างอิสระ ตรงกับข้อยกเว้นเดียวกับ
-  // clampVideoSeek เป๊ะ
-  const trustedPosition = (raw: number) =>
-    (watchProgress?.watchPercent ?? 0) >= 100 ? raw : Math.min(raw, maxReachedTimeRef.current);
 
   useEffect(() => {
     // Lesson เปลี่ยน — รีเซ็ต tracker ในตัว แล้วโหลดความคืบหน้าเดิม (ถ้ามี)
@@ -740,11 +679,7 @@ export default function LegacyLearningView() {
         // already defends against a bad value reaching persistence, but
         // fixing it here too keeps the "closes the hole from both ends"
         // comment above actually true for all three call sites.
-        // BUG FIX (2026-09-02): trustedPosition() clamp added here too — see
-        // its own comment near maxReachedTimeRef — so switching Lesson right
-        // after an un-clamped-in-time forward seek can't flush that fake
-        // position either.
-        flushWatchProgress(trustedPosition(video.currentTime), safeDuration(video.duration));
+        flushWatchProgress(video.currentTime, safeDuration(video.duration));
       }
       // สลับ Lesson ระหว่างเอกสารเปิดค้างอยู่ — flush เวลาอ่านที่สะสมไว้แล้ว
       // ปิด viewer (Workflow 26 ใช้ contentFileId/lessonId ของ Lesson เดิม
@@ -942,13 +877,7 @@ export default function LegacyLearningView() {
     if (step > 0 && step < 2 && video.currentTime > maxReachedTimeRef.current) maxReachedTimeRef.current = video.currentTime;
     lastPositionRef.current = video.currentTime;
     if (Date.now() - lastBeaconAtRef.current >= 5000) {
-      // BUG FIX (2026-09-02): trustedPosition() clamp — a fast-seek tick
-      // (step >= 2, so maxReachedTimeRef above is deliberately NOT advanced
-      // for it) landing on the same tick this 5s beacon fires would
-      // otherwise still flush the raw jumped-to video.currentTime straight
-      // to the backend, unclamped, regardless of clampVideoSeek's own
-      // (documented-unreliable-in-some-browsers) DOM-level guard.
-      flushWatchProgress(trustedPosition(video.currentTime), safeDuration(video.duration));
+      flushWatchProgress(video.currentTime, safeDuration(video.duration));
     }
   };
 
@@ -1003,67 +932,8 @@ export default function LegacyLearningView() {
     // is intentionally exact, not a >=99 threshold, per the 2026-08-31
     // policy comment). Reaching "ended" IS finishing the video by definition,
     // so it should always count as the full duration watched.
-    const rawPosition = e.type === "ended" && duration ? duration : video.currentTime;
-    // BUG FIX (2026-09-02): real bypass found — native <video> also fires
-    // "ended" when currentTime reaches duration via a SEEK, not only via
-    // real playback finishing (e.g. a learner drags the scrubber straight to
-    // the very end while paused). clampVideoSeek above is supposed to stop
-    // that, but per its own comment it doesn't always win the race for a
-    // fast/far seek in every browser — so "ended" could fire, forcing
-    // position = duration above, and flush that fabricated 100% position to
-    // the backend completely unrelated to maxReachedTimeRef. Guard here
-    // too: only trust the forced-duration value (or any raw position) when
-    // it's within the SAME 0.5s tolerance clampVideoSeek itself uses of
-    // maxReachedTimeRef — i.e. this is genuinely the video/audio/container
-    // duration-mismatch case above, not a skipped-ahead seek. A real skip
-    // past that tolerance reports the true furthest-reached position
-    // instead, so it can never round up to 100%. Skipped once the Lesson is
-    // already fully watched (>=100%), matching clampVideoSeek's own
-    // exception.
-    const alreadyDone = (watchProgress?.watchPercent ?? 0) >= 100;
-    const position =
-      !alreadyDone && rawPosition > maxReachedTimeRef.current + 0.5 ? maxReachedTimeRef.current : rawPosition;
+    const position = e.type === "ended" && duration ? duration : video.currentTime;
     flushWatchProgress(position, duration);
-
-    // BUG FIX (2026-09-08, "แก้ไขให้ Quiz ขึ้นแสดงข้อสอบหลังจากเรียนบทที่14
-    // จบ"): the position/duration forcing above (and flushWatchProgress's
-    // own recordWatchProgress call) correctly gets watchProgress.watchPercent
-    // — and therefore this Lesson's own currentLessonVideoDone/"next lesson"
-    // button gate, AND the server's lesson_progress row via
-    // ContentService.recordWatchProgress's own watch_percent auto-trigger —
-    // to exactly 100 on a genuine "ended". But completedLessonIds (the array
-    // quizPrerequisitesComplete/the sidebar checkmarks read, NOT
-    // watchProgress) is only ever appended to by handleVideoWatchProgress,
-    // which only handleVideoTimeUpdate calls, off of a PLAIN
-    // currentTime/video.duration ratio on "timeupdate" — a ratio that, per
-    // the same video/audio/container mismatch documented above (confirmed
-    // again here via ffprobe on courseId 72/76's own Lesson-14 files: video
-    // track ~0.04s short of the container/audio duration on both), never
-    // legitimately reaches literal 100 through natural "timeupdate" ticks
-    // alone. Net effect: a learner who watches a watch_percent video
-    // straight through sees "next lesson" unlock fine and can click all the
-    // way to the Quiz Lesson, but the exam panel never renders there
-    // because completedLessonIds was never told this (or any prior) Lesson
-    // finished — only a hard page reload (re-fetching getLessonProgress,
-    // where lesson_progress WAS already correct) fixed it. Reuse the SAME
-    // already-bypass-guarded position/duration this function just computed
-    // (not a blind 100) so a faked "ended" from a scrub-to-end-without-
-    // watching still can't complete the Lesson early — genuinely watching
-    // to the real end always leaves position essentially equal to duration.
-    if (
-      e.type === "ended" &&
-      duration &&
-      selectedLesson?.completionRule === "watch_percent" &&
-      selectedLessonId &&
-      !completedLessonIds.includes(selectedLessonId) &&
-      watchCompleteFiredRef.current !== selectedLessonId
-    ) {
-      const endPercent = Math.min(100, (position / duration) * 100);
-      if (endPercent >= 100) {
-        watchCompleteFiredRef.current = selectedLessonId;
-        handleVideoWatchProgress(endPercent);
-      }
-    }
   };
 
   // Real gap found investigating "วิดีโอไม่ขึ้นเลย, empty dark box, ไม่มี
@@ -1903,6 +1773,38 @@ export default function LegacyLearningView() {
           </div>
         )}
 
+        {/* งานปฏิบัติ (Lab/Assignment) — 2026-09 regression fix: this used to
+            gate on `selectedLesson?.title?.startsWith("01-15")` (the old
+            in-chapter "01-15 Workshop" Lesson courseId 72 had). That Lesson
+            was relocated out to courseId 115 ("NDPP2000 Workshop") as part
+            of the NDPP2000 restructuring, so the title can never match
+            again inside this course — the panel silently stopped rendering
+            for course 72, and (checked: never matched any OTHER course's
+            lesson titles either, e.g. "02-15"/"03-15"/etc — this literal
+            string was only ever course 72's) meaning it never worked for
+            courses 76/77/78/79/80/81/82/84/86, which also have real
+            required practical_assessments rows.
+            PracticalAssessment has no per-Lesson link in the data model
+            (courseId only — see PracticalService.listForCourse), so the
+            correct, non-brittle trigger is the course itself, not any
+            particular Lesson: PracticalAssessmentsPanel already
+            self-hides (returns null) whenever this course has zero
+            assessments, so simply keying off "a Lesson is selected in this
+            course" — not which one — fixes course 72 AND generalizes the
+            fix to every other course with real practical_assessments rows,
+            with no per-course parameterization needed.
+
+            2026-09-08 follow-up: excluding type==="Quiz" specifically —
+            course 72's Workshop Lesson (the one this panel used to anchor
+            to) has since been relocated out entirely, leaving "01-15 Quiz"
+            as the last remaining Lesson in the chapter. Rendering this panel
+            there stacked it visually on top of the end-of-course exam block
+            below (§ allChaptersComplete && selectedLesson?.type==="Quiz"),
+            which is what actually looked "in the wrong place" to the
+            reporting user — the exam page should be exam-only. Still shows
+            on every other Lesson type in the course (unchanged). */}
+        {selectedLesson && selectedLesson.type !== "Quiz" && <PracticalAssessmentsPanel courseId={params.id} />}
+
         {/* แบบทดสอบท้ายรายวิชา — แสดงเฉพาะหลังเรียนครบทุก Lesson ในคอร์สแล้ว
             (allChaptersComplete: ทุก Chapter ถูกกดว่าเรียนจบ ซึ่งกดได้ก็ต่อ
             เมื่อ Lesson ข้างในครบทุกอันแล้วเท่านั้น — ดู allLessonsInChapterComplete
@@ -1911,7 +1813,7 @@ export default function LegacyLearningView() {
             ทุก Lesson ในคอร์ส: allChaptersComplete ค้างเป็น true ตลอดไม่ว่ากำลัง
             ดู Lesson ไหนอยู่ ถ้าไม่เช็ค selectedLesson.type ด้วย บล็อกนี้จะโผล่ซ้ำ
             บนทุกบทหลังเรียนจบ ไม่ใช่แค่บทแบบทดสอบบทเดียว */}
-        {quizPrerequisitesComplete && quiz && selectedLesson?.type === "Quiz" && (
+        {allChaptersComplete && quiz && selectedLesson?.type === "Quiz" && (
           <div className="rounded-2xl border border-gray-200 p-5 mt-4">
             <div className="flex items-center gap-2 mb-1">
               <ClipboardCheck size={16} className="text-teal" />
@@ -1974,7 +1876,7 @@ export default function LegacyLearningView() {
             server's isLessonGateOpen in quiz.service.ts), reusing
             incompleteChapterLessons computed near allChaptersComplete —
             no new fetch, just state already loaded for the sidebar. */}
-        {quiz && selectedLesson?.type === "Quiz" && !quizPrerequisitesComplete && (
+        {quiz && selectedLesson?.type === "Quiz" && !allChaptersComplete && (
           <div className="rounded-2xl border border-dashed border-gray-300 p-5 mt-4 bg-gray-50">
             <div className="flex items-center gap-2 mb-1">
               <Lock size={16} className="text-muted" />

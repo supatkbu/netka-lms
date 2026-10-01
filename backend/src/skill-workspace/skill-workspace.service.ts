@@ -5,7 +5,6 @@ import { SkillEvidence } from "./skill-evidence.entity";
 import { SkillHistory } from "./skill-history.entity";
 import { DepartmentSkillRule } from "./department-skill-rule.entity";
 import { TeamService } from "../team/team.service";
-import { SkillEvaluationService } from "../skill-evaluation/skill-evaluation.service";
 import { assertSkillSemantic, isKpiSemanticSkill } from "../competency/skill-semantics";
 
 @Injectable()
@@ -14,8 +13,7 @@ export class SkillWorkspaceService {
     @InjectRepository(SkillEvidence) private evidenceRepo: Repository<SkillEvidence>,
     @InjectRepository(SkillHistory) private historyRepo: Repository<SkillHistory>,
     @InjectRepository(DepartmentSkillRule) private ruleRepo: Repository<DepartmentSkillRule>,
-    private team: TeamService,
-    private evaluations?: SkillEvaluationService
+    private team: TeamService
   ) {}
 
   // เหมือน SkillEvaluationService.canEvaluate/canView (skill-evaluation/skill-evaluation.service.ts)
@@ -44,28 +42,9 @@ export class SkillWorkspaceService {
     return this.evidenceRepo.save(this.evidenceRepo.create(dto));
   }
 
-  // history จริงจากตาราง skill_history (เขียนผ่าน recordAssessment ด้านล่าง) ยัง
-  // ว่างเปล่าในทางปฏิบัติ เพราะจุดเดียวที่หัวหน้าใช้ประเมินทักษะจริงในระบบ
-  // (/manager/members, Workflow 21) เรียก POST /skill-evaluations ตรง ไม่ผ่าน
-  // skill-workspace controller เลย จึงไม่เคยเขียนเข้าตารางนี้ — ผสม
-  // manager_skill_evaluations เข้ามาที่นี่ตอนอ่าน เพื่อให้ Admin เห็นผลประเมินจริงที่
-  // มีอยู่แล้วในระบบ โดยไม่ต้องรอให้ทุกจุดเขียนย้อนเข้าตารางเดียวกัน
   async listHistory(employeeId: string): Promise<SkillHistory[]> {
-    const [rows, evaluationRows] = await Promise.all([
-      this.historyRepo.find({ where: { employeeId }, order: { changedAt: "DESC" } }),
-      this.evaluations?.listForUser(employeeId) ?? Promise.resolve([]),
-    ]);
-    const fromEvaluations = evaluationRows.map((ev) => ({
-      historyId: ev.evaluationId,
-      employeeId: ev.userId,
-      skillName: ev.skillName,
-      score: Math.round(ev.score),
-      reason: ev.comment ? `manager_assessment: ${ev.comment}` : "manager_assessment",
-      changedAt: ev.evaluatedAt,
-    })) as SkillHistory[];
-    return [...rows, ...fromEvaluations]
-      .filter((row) => !isKpiSemanticSkill(row.skillName))
-      .sort((a, b) => new Date(b.changedAt).getTime() - new Date(a.changedAt).getTime());
+    const rows = await this.historyRepo.find({ where: { employeeId }, order: { changedAt: "DESC" } });
+    return rows.filter((row) => !isKpiSemanticSkill(row.skillName));
   }
 
   recordHistory(employeeId: string, skillName: string, score: number, reason?: string): Promise<SkillHistory> {

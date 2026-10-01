@@ -655,12 +655,9 @@ export class ContentService {
     if (existing) return;
 
     const lessons = await this.listLessons(chapterId);
-    // A Quiz Lesson is the assessment gateway, not its own prerequisite —
-    // same reasoning as areAllChaptersComplete below.
-    const requiredLessons = lessons.filter((l) => l.type !== "Quiz");
-    const done = await this.lessonProgressRepo.find({ where: { userId, lessonId: In(requiredLessons.map((l) => l.lessonId)) } });
+    const done = await this.lessonProgressRepo.find({ where: { userId, lessonId: In(lessons.map((l) => l.lessonId)) } });
     const doneIds = new Set(done.map((d) => d.lessonId));
-    const remaining = requiredLessons.filter((l) => !doneIds.has(l.lessonId));
+    const remaining = lessons.filter((l) => !doneIds.has(l.lessonId));
     if (remaining.length > 0) {
       throw new BadRequestException(
         `ยังเรียนไม่ครบทุก Lesson ในบทนี้ (เหลือ ${remaining.length} Lesson: ${remaining.map((l) => l.title).join(", ")})`

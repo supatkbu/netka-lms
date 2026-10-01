@@ -3,7 +3,6 @@ import {
   Body,
   Controller,
   Delete,
-  ForbiddenException,
   Get,
   Injectable,
   Module,
@@ -64,15 +63,6 @@ import { ManagerCourseEvaluation } from "../progress/manager-course-evaluation.e
 // entity-only keeps this consistent with every other cross-module read in
 // this file rather than pulling in all of ContentService for one query.
 import { LessonProgress } from "../content/lesson-progress.entity";
-// Entity-only import (not TeamModule) — TeamModule imports ProgressModule,
-// which imports THIS module (see the ManagerCourseEvaluation comment above),
-// so TeamModule -> PracticalModule would be circular. Needed to scope the
-// "ตรวจงานปฏิบัติ" reviewer queue/review action to a manager's own real team
-// (see listPendingAttempts/review below) — previously any manager/admin
-// could see and decide every employee's submission company-wide, not just
-// their own team's, the one endpoint in this codebase that had missed the
-// assertIsThisManager/canActOnBehalfOf pattern everywhere else.
-import { TeamMembership } from "../team/team-membership.entity";
 
 const MAX_ATTACHMENT_SIZE = 25 * 1024 * 1024; // 25MB — screenshots/logs/PDFs, same ceiling as discussion attachments
 
@@ -168,7 +158,6 @@ export class PracticalService {
     @InjectRepository(QuizAttempt) private quizAttemptRepo: Repository<QuizAttempt>,
     @InjectRepository(ManagerCourseEvaluation) private managerEvalRepo: Repository<ManagerCourseEvaluation>,
     @InjectRepository(LessonProgress) private lessonProgressRepo: Repository<LessonProgress>,
-    @InjectRepository(TeamMembership) private teamMembershipRepo: Repository<TeamMembership>,
     private certificates: CertificatesService,
     private courses: CoursesService,
     private keycloakAdmin: KeycloakAdminClient,
@@ -256,41 +245,17 @@ export class PracticalService {
   // Keycloak id only (no local users table — see AGENTS.md); the reviewer
   // UI needs an actual name to show next to "ผู้ส่ง" instead of a raw uuid,
   // so resolve it here the same way maybeIssueCertificate() already does.
-  //
-  // isAdmin sees every pending attempt company-wide (matches /admin/
-  // practical-review's own scope); a manager only ever sees their own real
-  // team's submissions (TeamMembership.managerId === callerId) — this was
-  // previously unscoped entirely (any manager saw and could decide anyone's
-  // submission), the one gap in this codebase's otherwise-consistent
-  // assertIsThisManager/canActOnBehalfOf team-boundary pattern.
-  async listPendingAttempts(callerId?: string, isAdmin = false): Promise<(PracticalAttempt & { userDisplayName?: string })[]> {
+  async listPendingAttempts(): Promise<(PracticalAttempt & { userDisplayName?: string })[]> {
     const attempts = await this.attemptRepo.find({ where: { status: "submitted" }, order: { submittedAt: "ASC" } });
     if (attempts.length === 0) return attempts;
-    const scoped = isAdmin || !callerId
-      ? attempts
-      : await (async () => {
-          const team = await this.teamMembershipRepo.find({ where: { managerId: callerId } });
-          const reportIds = new Set(team.map((m) => m.userId));
-          return attempts.filter((a) => reportIds.has(a.userId));
-        })();
-    if (scoped.length === 0) return scoped;
     const users = await this.keycloakAdmin.listAllUsers();
     const nameById = new Map(users.map((u) => [u.id, displayName(u)]));
-    return scoped.map((a) => ({ ...a, userDisplayName: nameById.get(a.userId) }));
+    return attempts.map((a) => ({ ...a, userDisplayName: nameById.get(a.userId) }));
   }
 
-  // isAdmin may review anyone's submission; a manager may only review a
-  // submission from someone on their own real team (same TeamMembership
-  // check as listPendingAttempts above) — previously unchecked entirely.
-  async review(attemptId: string, dto: ReviewAttemptDto, reviewerId?: string, isAdmin = false): Promise<PracticalAttempt> {
+  async review(attemptId: string, dto: ReviewAttemptDto, reviewerId?: string): Promise<PracticalAttempt> {
     const attempt = await this.attemptRepo.findOneBy({ attemptId });
     if (!attempt) throw new NotFoundException("Attempt not found");
-    if (!isAdmin) {
-      const membership = await this.teamMembershipRepo.findOneBy({ userId: attempt.userId, managerId: reviewerId });
-      if (!membership) {
-        throw new ForbiddenException("ตรวจงานปฏิบัติได้เฉพาะของสมาชิกในทีมตนเองเท่านั้น");
-      }
-    }
     const assessment = await this.assessmentRepo.findOneBy({ assessmentId: attempt.assessmentId });
 
     attempt.status = dto.status;
@@ -507,9 +472,8 @@ export class PracticalController {
 
   @Get("attempts/pending")
   @Roles("manager", "admin")
-  pending(@Req() req: any) {
-    const isAdmin = !!req.user?.roles?.includes("admin");
-    return this.service.listPendingAttempts(req.user?.sub, isAdmin);
+  pending() {
+    return this.service.listPendingAttempts();
   }
 
   @Get("score/mine")
@@ -544,8 +508,7 @@ export class PracticalController {
   @Patch("attempts/:id/review")
   @Roles("manager", "admin")
   review(@Param("id") id: string, @Body() dto: ReviewAttemptDto, @Req() req: any) {
-    const isAdmin = !!req.user?.roles?.includes("admin");
-    return this.service.review(id, dto, req.user?.sub, isAdmin);
+    return this.service.review(id, dto, req.user?.sub);
   }
 }
 
@@ -563,7 +526,6 @@ export class PracticalController {
       Certificate,
       ManagerCourseEvaluation,
       LessonProgress,
-      TeamMembership,
     ]),
     CertificatesModule,
     CoursesModule,

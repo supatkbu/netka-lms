@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { Sparkles, FileText, History as HistoryIcon } from "lucide-react";
-import { api, RoleTier, SkillEvidence, SkillGap, SkillHistoryPoint } from "@/lib/api";
+import { api, RoleTier, SkillEvidence, SkillHistoryPoint } from "@/lib/api";
 import { Combobox } from "@/components/ui/Combobox";
+import "@/styles/skill-workspace.css";
 import "@/styles/skill-workspace.css";
 
 const TIER_LABEL: Record<RoleTier, string> = {
@@ -39,12 +40,6 @@ export default function SkillWorkspacePage() {
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [skillOptions, setSkillOptions] = useState<SkillGap[]>([]);
-  const [assessSkill, setAssessSkill] = useState("");
-  const [assessScore, setAssessScore] = useState(70);
-  const [assessComment, setAssessComment] = useState("");
-  const [assessSaving, setAssessSaving] = useState(false);
-  const [assessError, setAssessError] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([api.permissions.listUsers(), api.admin.listAllUserDepartments()])
@@ -65,11 +60,18 @@ export default function SkillWorkspacePage() {
     return { key: u.userId, label: u.userDisplayName, subLabel: subParts.join(" · ") };
   });
 
-  const loadWorkspace = (userId: string) => {
+  useEffect(() => {
+    if (!selectedUser) {
+      setProfileUnavailable(false);
+      setEvidence([]);
+      setHistory([]);
+      setUnavailableReason(null);
+      return;
+    }
     setLoadingProfile(true);
     setProfileUnavailable(false);
-    return api.skillWorkspace
-      .getWorkspace(userId)
+    api.skillWorkspace
+      .getWorkspace(selectedUser.userId)
       .then((data) => {
         setEvidence(data.evidence ?? []);
         setHistory(data.history ?? []);
@@ -83,46 +85,7 @@ export default function SkillWorkspacePage() {
         setError("Skill evidence is currently unavailable.");
       })
       .finally(() => setLoadingProfile(false));
-  };
-
-  useEffect(() => {
-    if (!selectedUser) {
-      setProfileUnavailable(false);
-      setEvidence([]);
-      setHistory([]);
-      setUnavailableReason(null);
-      setSkillOptions([]);
-      return;
-    }
-    loadWorkspace(selectedUser.userId);
-    // ตัวเลือกทักษะสำหรับฟอร์มประเมิน — ใช้ชุดเดียวกับที่หัวหน้าใช้ที่
-    // /manager/members (Workflow 21, api.skillGap.forUser) เพื่อให้ชื่อทักษะตรงกัน
-    // ทั้งระบบ ไม่ต้องพิมพ์ชื่อทักษะเป็น free text เอง
-    api.skillGap.forUser(selectedUser.userId).then(setSkillOptions).catch(() => setSkillOptions([]));
-    setAssessSkill("");
-    setAssessScore(70);
-    setAssessComment("");
-    setAssessError(null);
   }, [selectedUser]);
-
-  const handleAssess = async () => {
-    if (!selectedUser || !assessSkill) return;
-    setAssessSaving(true);
-    setAssessError(null);
-    try {
-      await api.skillWorkspace.recordAssessment(selectedUser.userId, {
-        skillName: assessSkill,
-        score: assessScore,
-        comment: assessComment || undefined,
-      });
-      await loadWorkspace(selectedUser.userId);
-      setAssessComment("");
-    } catch (err: any) {
-      setAssessError(err.message);
-    } finally {
-      setAssessSaving(false);
-    }
-  };
 
   return (
     <div className="sw-root p-8 max-w-5xl mx-auto">
@@ -219,52 +182,6 @@ export default function SkillWorkspacePage() {
           </div>
 
           {unavailableReason && <div className="text-[11px] text-muted mt-3">{unavailableReason}</div>}
-
-          <div className="rounded-xl bg-[#F5F6F8] p-3 mt-4">
-            <div className="text-[11px] font-bold text-ink mb-2">บันทึกผลประเมินทักษะ (Skill Workspace)</div>
-            {skillOptions.length === 0 ? (
-              <div className="text-[11px] text-muted">พนักงานคนนี้ยังไม่มีทักษะในกรอบ Competency Framework ให้ประเมิน</div>
-            ) : (
-              <div className="flex flex-col gap-2">
-                <select
-                  value={assessSkill}
-                  onChange={(e) => setAssessSkill(e.target.value)}
-                  className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-[11.5px]"
-                >
-                  <option value="">— เลือกทักษะที่จะประเมิน —</option>
-                  {skillOptions.map((s) => (
-                    <option key={s.competencyId} value={s.competencyName}>{s.competencyName}</option>
-                  ))}
-                </select>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={assessScore}
-                    onChange={(e) => setAssessScore(Number(e.target.value))}
-                    className="flex-1"
-                  />
-                  <span className="text-[11.5px] font-bold text-ink w-9 text-right">{assessScore}</span>
-                </div>
-                <textarea
-                  value={assessComment}
-                  onChange={(e) => setAssessComment(e.target.value)}
-                  placeholder="ความเห็นประกอบ (ไม่บังคับ)"
-                  rows={2}
-                  className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-[11.5px]"
-                />
-                <button
-                  onClick={handleAssess}
-                  disabled={!assessSkill || assessSaving}
-                  className="rounded-lg px-3 py-1.5 bg-teal text-white text-[11.5px] font-bold disabled:opacity-50 self-start"
-                >
-                  {assessSaving ? "กำลังบันทึก..." : "บันทึกผลประเมิน"}
-                </button>
-                {assessError && <div className="text-[10.5px] text-red">บันทึกไม่สำเร็จ: {assessError}</div>}
-              </div>
-            )}
-          </div>
         </div>
       )}
     </div>

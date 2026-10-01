@@ -2,11 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Award, AlertTriangle, ArrowRight, ClipboardCheck, Download } from "lucide-react";
-import { api, Certificate, QuizResultRow } from "@/lib/api";
+import { Award, AlertTriangle, ArrowRight } from "lucide-react";
+import { api, Certificate } from "@/lib/api";
 import { CertificateGapReasons, computeCertificateGap } from "@/lib/certificateGap";
 import CertificateCard from "@/components/CertificateCard";
-import { Pill } from "@/components/ui/Pill";
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
 
 type ViewMode = "grid" | "list";
@@ -35,17 +34,6 @@ export default function CertificatesPage() {
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [passedNoCert, setPassedNoCert] = useState<PassedNoCertCourse[]>([]);
 
-  // "ผลการสอบ" — one row per course this learner has ANY quiz attempt in
-  // (see api.quizAttempts.results / backend QuizService.getResultsForUser).
-  // Self-or-admin on the backend; when an admin is previewing another
-  // employee (isPreviewing, see useEffectiveUserId), `userId` below is
-  // that employee's real id and the backend's admin check lets it through
-  // the exact same way api.certificates.forPreview already does.
-  const [quizResults, setQuizResults] = useState<QuizResultRow[]>([]);
-  const [quizResultsError, setQuizResultsError] = useState<string | null>(null);
-  const [downloadingResultsPdf, setDownloadingResultsPdf] = useState(false);
-  const [resultsPdfError, setResultsPdfError] = useState<string | null>(null);
-
   // Wrapped in its own try/catch (rather than the previous bare
   // Promise.all(...).then().finally() with no .catch at all) for two
   // reasons: (1) a rejected api.certificates.mine()/forPreview() call used
@@ -60,15 +48,12 @@ export default function CertificatesPage() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [certs, enrollments, courses, quizResultRows] = await Promise.all([
+      const [certs, enrollments, courses] = await Promise.all([
         isPreviewing ? api.certificates.forPreview(userId) : api.certificates.mine(),
         api.enrollments.mine(userId).catch(() => []),
         api.courses.list().catch(() => []),
-        api.quizAttempts.results(userId).catch(() => null),
       ]);
       setCertificates(certs);
-      setQuizResults(quizResultRows ?? []);
-      setQuizResultsError(quizResultRows === null ? "ไม่สามารถโหลดผลการสอบได้ กรุณาลองใหม่" : null);
 
       // "รายวิชาที่เรียนจบแล้วแต่ยังไม่ได้ใบประกาศนียบัตร" — same real gate
       // order as backend's maybeIssueCertificate()/submit() (see
@@ -93,8 +78,6 @@ export default function CertificatesPage() {
     } catch (err: any) {
       setCertificates([]);
       setPassedNoCert([]);
-      setQuizResults([]);
-      setQuizResultsError(null);
       setLoadError(err?.message || "ไม่สามารถโหลดข้อมูลใบประกาศนียบัตรได้ กรุณาลองใหม่");
     } finally {
       setLoading(false);
@@ -133,24 +116,6 @@ export default function CertificatesPage() {
       setDownloadError(err.message);
     } finally {
       setDownloadingId(null);
-    }
-  };
-
-  // Same authenticated-blob pattern as openPdf above — used by the
-  // "ผลการสอบ" section's Export PDF button below.
-  const downloadResultsPdf = async () => {
-    if (!userId) return;
-    setResultsPdfError(null);
-    setDownloadingResultsPdf(true);
-    try {
-      const blob = await api.quizAttempts.downloadResultsPdf(userId);
-      const blobUrl = URL.createObjectURL(blob);
-      window.open(blobUrl, "_blank");
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
-    } catch (err: any) {
-      setResultsPdfError(err.message);
-    } finally {
-      setDownloadingResultsPdf(false);
     }
   };
 
@@ -267,60 +232,6 @@ export default function CertificatesPage() {
           </div>
         </div>
       )}
-
-      {/* "ผลการสอบ" — one row per course this learner has ANY quiz attempt
-          in (see api.quizAttempts.results), same "score / pass-fail /
-          attempt date" info the admin employee-profile page shows, but
-          self-service here. Shown even when the learner has zero
-          certificates yet (e.g. still in-progress or failed so far),
-          which is exactly when this section is most useful. */}
-      <div className="rounded-2xl border border-gray-200 bg-white p-6 mb-4">
-        <div className="flex items-center justify-between gap-3 mb-2 flex-wrap">
-          <div className="flex items-center gap-2">
-            <ClipboardCheck size={18} className="text-teal" />
-            <span className="text-[14px] font-bold text-ink">
-              {subjectName ? `ผลการสอบของ ${subjectName}` : "ผลการสอบของฉัน"}
-            </span>
-          </div>
-          <button
-            onClick={downloadResultsPdf}
-            disabled={downloadingResultsPdf || quizResults.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 border border-gray-200 text-[12px] font-semibold text-ink disabled:opacity-50"
-          >
-            <Download size={13} />
-            {downloadingResultsPdf ? "กำลังสร้าง PDF..." : "Export PDF"}
-          </button>
-        </div>
-        <p className="text-[12px] text-muted mb-4">คะแนนและผลสอบ (ผ่าน/ไม่ผ่าน) ทุกรายวิชาที่ทำแบบทดสอบแล้ว</p>
-        {resultsPdfError && <p className="text-[12px] text-red mb-3">ดาวน์โหลด PDF ไม่สำเร็จ: {resultsPdfError}</p>}
-        {quizResultsError ? (
-          <div className="text-[12px] text-red">{quizResultsError}</div>
-        ) : quizResults.length === 0 ? (
-          <div className="text-[12px] text-muted">
-            {subjectName ? `${subjectName} ยังไม่มีประวัติการทำแบบทดสอบ` : "ยังไม่มีประวัติการทำแบบทดสอบ"}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {quizResults.map((r) => (
-              <div
-                key={r.courseId}
-                className="rounded-lg bg-[#F5F6F8] px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap"
-              >
-                <div className="text-[12.5px] text-ink">
-                  <strong>{r.courseCode ? `${r.courseCode} — ${r.courseTitle}` : r.courseTitle}</strong>
-                  <div className="text-[11px] text-muted mt-0.5">
-                    ทำล่าสุดเมื่อ {new Date(r.attemptedAt).toLocaleString("th-TH")} · ทำไปแล้ว {r.attemptsCount} ครั้ง
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-[12.5px] font-semibold text-ink">{r.score} / 100</span>
-                  <Pill tone={r.passed ? "teal" : "red"}>{r.passed ? "ผ่าน" : "ไม่ผ่าน"}</Pill>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
 
       {certificates.length > 0 && (
         <div className="flex items-center justify-between gap-3 flex-wrap mb-3.5">

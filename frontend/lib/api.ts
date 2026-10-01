@@ -993,22 +993,6 @@ export interface QuizAttemptRecord {
   attemptedAt: string;
 }
 
-// Mirrors backend/src/quiz/quiz.service.ts's QuizResultRow — one row per
-// course a user has ANY quiz attempt in, with the course title and the SAME
-// effective pass/fail QuizService.submit()/correctAttempt() would report
-// (not just raw latest-attempt data). Powers the admin employee-profile
-// "ผลการสอบ" card and the learner's own results widget on /certificates.
-export interface QuizResultRow {
-  courseId: string;
-  courseTitle: string;
-  courseCode?: string;
-  score: number;
-  passScore: number;
-  passed: boolean;
-  attemptedAt: string;
-  attemptsCount: number;
-}
-
 export type NotificationType =
   | "due_soon"
   | "overdue"
@@ -1929,24 +1913,6 @@ export interface CreateQuestionBankItemInput {
   tags?: string[];
 }
 
-// Mirrors backend/src/pdpa/data-subject-request.entity.ts — a PDPA
-// access/erasure/rectification request a person filed for their own data.
-export type PdpaRequestType = "access" | "erasure" | "rectification";
-export type PdpaRequestStatus = "pending" | "in_progress" | "completed" | "rejected";
-
-export interface PdpaDataSubjectRequest {
-  requestId: string;
-  userId: string;
-  requestType: PdpaRequestType;
-  status: PdpaRequestStatus;
-  details?: string;
-  erasureChecklist?: { table: string; done: boolean }[];
-  requestedAt: string;
-  handledBy?: string;
-  handledAt?: string;
-  resolutionNote?: string;
-}
-
 // ---- Endpoints (mirrors LMS_Project_Readiness_Package.docx section 1) ----
 
 export const api = {
@@ -1971,23 +1937,6 @@ export const api = {
           source: `privacy-notice:${noticeVersion}`,
         }),
       }),
-    // ยื่นคำขอใช้สิทธิ PDPA ของตัวเอง — ทุก role ยื่นได้ (backend ไม่มี @Roles
-    // guard บน route นี้ เพราะเป็นสิทธิ์ของทุกคนที่มีข้อมูลอยู่ในระบบ).
-    createRequest: (requestType: PdpaRequestType, details?: string) =>
-      request<PdpaDataSubjectRequest>("/pdpa/requests", { method: "POST", body: JSON.stringify({ requestType, details }) }),
-    listMine: () => request<PdpaDataSubjectRequest[]>("/pdpa/requests/mine"),
-    // Admin-only ด้านล่าง (ดู @Roles("admin") บน backend controller)
-    listRequests: (status?: PdpaRequestStatus) =>
-      request<PdpaDataSubjectRequest[]>(`/pdpa/requests${status ? `?status=${status}` : ""}`),
-    getRequest: (requestId: string) => request<PdpaDataSubjectRequest>(`/pdpa/requests/${requestId}`),
-    updateRequest: (
-      requestId: string,
-      data: { status?: PdpaRequestStatus; resolutionNote?: string; checklistTable?: string }
-    ) => request<PdpaDataSubjectRequest>(`/pdpa/requests/${requestId}`, { method: "PATCH", body: JSON.stringify(data) }),
-    // Access-request export — เฉพาะคำขอ type "access" ที่สถานะ "in_progress"
-    // เท่านั้น (backend enforce ซ้ำ) คืนเป็น JSON ก้อนเดียว ไม่ใช่ไฟล์ที่ backend
-    // สร้างไว้ล่วงหน้า จึงห่อเป็นไฟล์ดาวน์โหลดฝั่ง client เอง
-    exportRequestData: (requestId: string) => request<Record<string, unknown>>(`/pdpa/requests/${requestId}/export`),
   },
   courses: {
     list: (userId?: string) => request<Course[]>(`/courses${userId ? `?userId=${encodeURIComponent(userId)}` : ""}`),
@@ -2210,13 +2159,6 @@ export const api = {
       request<QuizAttemptRecord[]>(`/quiz-attempts?userId=${userId}&courseId=${courseId}`),
     correct: (attemptId: string, data: { score?: number; passed?: boolean }) =>
       request<QuizAttemptRecord>(`/quiz-attempts/${attemptId}`, { method: "PATCH", body: JSON.stringify(data) }),
-    // "ผลการสอบ" — richer companion to forUserCourse/the bare best-score map
-    // (none of that has course titles or a pass/fail flag): one row per
-    // course this user has ANY quiz attempt in. Self-or-admin on the
-    // backend (see QuizAttemptsController.getResults) — a learner can read
-    // their own via this same call, an admin can read anyone's.
-    results: (userId: string) => request<QuizResultRow[]>(`/quiz-attempts/${encodeURIComponent(userId)}/results`),
-    downloadResultsPdf: (userId: string) => requestBlob(`/quiz-attempts/${encodeURIComponent(userId)}/results/pdf`),
   },
   notifications: {
     forUser: (userId: string) =>
@@ -3102,11 +3044,9 @@ export const api = {
   },
   // Skill Workspace (/admin/skill-workspace) — real endpoints backed by
   // skill_evidence/skill_history/department_skill_rules (backend/src/skill-workspace).
-  // skill_evidence stays empty until a real evidence source is wired up, but
-  // getWorkspace's history now also folds in manager_skill_evaluations
-  // (SkillWorkspaceService.listHistory) so admin sees evaluations recorded
-  // either here or from /manager/members. recordAssessment is called from
-  // the admin page's own "บันทึกผลประเมินทักษะ" form.
+  // Tables are empty in practice today (no real evidence source writes to them
+  // yet) — getWorkspace's isMock flag tells the page to fall back to
+  // lib/skills/mock.ts, see that file for why.
   skillWorkspace: {
     getWorkspace: (employeeId: string) => request<SkillWorkspaceData>(`/skill-workspace/${employeeId}`),
     recordAssessment: (employeeId: string, data: { skillName: string; score: number; comment?: string }) =>

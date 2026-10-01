@@ -102,11 +102,8 @@ export class EnrollmentsController {
 
   @Patch(":id/due-date")
   @Roles("manager", "admin")
-  updateDueDate(@Param("id") id: string, @Body() dto: UpdateDueDateDto, @Req() req: any) {
-    const callerId = req?.user?.sub;
-    if (!callerId) throw new ForbiddenException("ไม่พบตัวตนผู้ใช้งาน");
-    const isAdmin = !!req.user?.roles?.includes("admin");
-    return this.service.updateDueDate(id, dto.dueDate, callerId, isAdmin);
+  updateDueDate(@Param("id") id: string, @Body() dto: UpdateDueDateDto) {
+    return this.service.updateDueDate(id, dto.dueDate);
   }
 
   // ผู้เรียนยกเลิกการลงทะเบียนของตัวเอง (ปิด gap: เดิมมีแต่ enroll ไม่มี unenroll)

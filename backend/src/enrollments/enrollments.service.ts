@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { In, Repository } from "typeorm";
 import { Enrollment } from "./enrollment.entity";
@@ -8,7 +8,6 @@ import { MoodleUserProvisioningService } from "../common/moodle/moodle-user-prov
 import { CourseMeta } from "../courses/course-meta.entity";
 import { DepartmentService } from "../department/department.service";
 import { PracticalAttempt } from "../practical/practical-attempt.entity";
-import { TeamMembership } from "../team/team-membership.entity";
 
 // Sentinel assignedBy value for enrollments auto-created by department
 // policy (see syncMandatoryEnrollments below) — distinguishes them from a
@@ -23,7 +22,6 @@ export class EnrollmentsService {
     @InjectRepository(Enrollment) private repo: Repository<Enrollment>,
     @InjectRepository(CourseMeta) private courseMetaRepo: Repository<CourseMeta>,
     @InjectRepository(PracticalAttempt) private practicalAttemptRepo: Repository<PracticalAttempt>,
-    @InjectRepository(TeamMembership) private teamMembershipRepo: Repository<TeamMembership>,
     private moodle: MoodleClient,
     private moodleUsers: MoodleUserProvisioningService,
     private departments: DepartmentService
@@ -143,15 +141,6 @@ export class EnrollmentsService {
       throw new BadRequestException("ไม่พบรายวิชานี้ในระบบ — อาจถูกลบหรือย้ายไปแล้ว กรุณาโหลดหน้าเว็บใหม่แล้วลองอีกครั้ง");
     }
     if (!bypassLocks) {
-      // "ต้องได้รับมอบหมายจาก admin เท่านั้น ไม่สามารถลงเรียนเองได้" (PMP,
-      // 2026-09-22) — covers both direct self-enroll (EnrollmentsController.create)
-      // and the employee-request-then-admin-approves path (TeamService.approveRequest),
-      // since neither passes bypassLocks=true. Only CoursesModule.assignCourse's
-      // real admin-assignment path (bypassLocks=true) can enroll into these courses.
-      const meta = await this.courseMetaRepo.findOneBy({ courseId: dto.courseId });
-      if (meta?.adminAssignOnly) {
-        throw new BadRequestException("รายวิชานี้ต้องได้รับมอบหมายจากผู้ดูแลระบบ (admin) เท่านั้น ไม่สามารถลงทะเบียนเรียนเองได้");
-      }
       if (!(await this.isVisibleToUser(dto.userId, dto.courseId))) {
         throw new BadRequestException("รายวิชานี้จำกัดการมองเห็นเฉพาะบางแผนก คุณไม่มีสิทธิ์ลงทะเบียนรายวิชานี้");
       }
@@ -288,25 +277,7 @@ export class EnrollmentsService {
         ? new Date(Date.now() + deadlineDays * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
         : undefined;
 
-      // Unlike create()'s direct call to enrolInMoodle (a explicit,
-      // retryable user action that should fail loudly), this loop runs in
-      // the background on every dashboard/catalog/discussion/profile/
-      // skill-gap read via findAllForUser — a transient Moodle failure here
-      // must not 503 an otherwise-unrelated page load for every course this
-      // user has mandatory-pending. Skip just this one course and let the
-      // next successful call retry it (same check-then-insert idempotency
-      // the rest of this loop already relies on); log loudly so a
-      // persistent Moodle outage is still visible in ops.
-      try {
-        await this.enrolInMoodle(userId, courseId);
-      } catch (err) {
-        this.logger.error(
-          `Mandatory auto-enrollment skipped for user ${userId}, course ${courseId} — Moodle enrollment failed: ${
-            err instanceof Error ? err.message : "unknown error"
-          }`
-        );
-        continue;
-      }
+      await this.enrolInMoodle(userId, courseId);
       try {
         await this.repo.save(
           this.repo.create({
@@ -508,27 +479,11 @@ export class EnrollmentsService {
 
   // "ขยายกำหนดเวลา" (Team Dashboard quick action) — real deadline extension,
   // not a fabricated action button.
-  async updateDueDate(
-    enrollmentId: string,
-    dueDate: string,
-    requestingUserId: string,
-    isAdmin = false
-  ): Promise<Enrollment> {
-    const enrollment = await this.repo.findOneBy({ enrollmentId });
-    if (!enrollment) throw new BadRequestException("Enrollment not found");
-
-    if (!isAdmin) {
-      const membership = await this.teamMembershipRepo.findOneBy({
-        userId: enrollment.userId,
-        managerId: requestingUserId,
-      });
-      if (!membership) {
-        throw new ForbiddenException("ขยายกำหนดเวลาได้เฉพาะรายวิชาของสมาชิกในทีมตนเองเท่านั้น");
-      }
-    }
-
-    enrollment.dueDate = dueDate;
-    return this.repo.save(enrollment);
+  async updateDueDate(enrollmentId: string, dueDate: string): Promise<Enrollment> {
+    await this.repo.update(enrollmentId, { dueDate });
+    const updated = await this.repo.findOneBy({ enrollmentId });
+    if (!updated) throw new BadRequestException("Enrollment not found");
+    return updated;
   }
 
   // "กำหนดวันครบกำหนดของใบรับรอง" widget (lesson-player sidebar) — a

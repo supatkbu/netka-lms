@@ -13,9 +13,8 @@ import { Certificate } from "./certificate.entity";
 import { CertificateApproval } from "./certificate-approval.entity";
 import { CoursesService } from "../courses/courses.module";
 
-const RED = "#C8102E";
-const RED_DARK = "#8F0B22";
-const INK = "#252525";
+const INK = "#14213D";
+const AMBER = "#C88A00";
 const MUTED = "#6B7280";
 
 // NDPP's 5-tier certification ladder (see course-meta.entity.ts's level
@@ -40,7 +39,6 @@ const NDPP_CERT_TITLE_BY_LEVEL: Record<string, string> = {
 const FONT_DIR = join(__dirname, "..", "assets", "fonts");
 const THAI_REGULAR = join(FONT_DIR, "IBMPlexSansThai-Regular.ttf");
 const THAI_BOLD = join(FONT_DIR, "IBMPlexSansThai-Bold.ttf");
-const BRAND_LOGO = join(__dirname, "..", "assets", "branding", "netka-academy.png");
 
 export type CertificateStatus = "active" | "expiring" | "expired";
 export type CertificateWithStatus = Certificate & { courseCode?: string; status: CertificateStatus };
@@ -275,25 +273,38 @@ export class CertificatesService {
     const { width, height } = doc.page;
     const expiresAt = cert.expiresAt;
 
-    doc.rect(0, 0, width, height).fill("#FFFFFF");
-    doc.polygon([0, 0], [150, 0], [0, 150]).fill(RED);
-    doc.polygon([width, height], [width - 150, height], [width, height - 150]).fill(RED_DARK);
+    doc.rect(0, 0, width, height).fill(INK);
 
     // Double-rule frame — a plain single stroke read as a placeholder box;
     // an outer thin line + inset thicker line is what makes it read as an
     // actual certificate border.
     const outerMargin = 24;
-    doc.rect(outerMargin, outerMargin, width - outerMargin * 2, height - outerMargin * 2).lineWidth(1).stroke(RED);
+    doc.rect(outerMargin, outerMargin, width - outerMargin * 2, height - outerMargin * 2).lineWidth(1).stroke(AMBER);
     const innerMargin = 32;
-    doc.rect(innerMargin, innerMargin, width - innerMargin * 2, height - innerMargin * 2).lineWidth(2).stroke(RED);
+    doc.rect(innerMargin, innerMargin, width - innerMargin * 2, height - innerMargin * 2).lineWidth(2).stroke(AMBER);
 
-    // Official Netka Academy lockup; the white source field blends into
-    // the certificate background and keeps the supplied logo proportions.
-    const logoWidth = 126;
-    doc.image(BRAND_LOGO, (width - logoWidth) / 2, 44, { width: logoWidth });
+    // Brand mark: the same faceted-triangle + circle icon used in the app's
+    // topbar (frontend/components/ui/NetkaLogo.tsx), redrawn here in
+    // PDFKit's vector primitives since that component is React/SVG-only.
+    // The circle is filled with the page's own ink color rather than white
+    // to "cut" the hole against this dark background. Stacked above the
+    // "NETKA ACADEMY" wordmark (rather than beside it) so the two never
+    // overlap regardless of text width.
+    const markCx = width / 2;
+    const markTop = 46;
+    doc
+      .polygon([markCx, markTop], [markCx - 13, markTop + 22], [markCx + 13, markTop + 22])
+      .fill(AMBER);
+    doc.circle(markCx - 4.5, markTop + 15, 4.5).fill(INK);
 
     doc
-      .fillColor(INK)
+      .fillColor(AMBER)
+      .fontSize(13)
+      .font("ThaiBold")
+      .text("NETKA ACADEMY", 0, markTop + 32, { align: "center", characterSpacing: 1.5 });
+
+    doc
+      .fillColor("#fff")
       .fontSize(certTitleFontSize)
       .font("ThaiBold")
       .text(certTitle, 0, 118, { align: "center" });
@@ -304,43 +315,43 @@ export class CertificatesService {
       .moveTo(width / 2 - 60, 160)
       .lineTo(width / 2 + 60, 160)
       .lineWidth(1)
-      .stroke(RED);
+      .stroke(AMBER);
 
     doc
-      .fillColor(MUTED)
+      .fillColor("#B8C0D4")
       .fontSize(12)
       .font("Thai")
       .text("This certifies that", 0, 178, { align: "center" });
 
     doc
-      .fillColor(RED)
+      .fillColor(AMBER)
       .fontSize(26)
       .font("ThaiBold")
       .text(cert.userDisplayName, 0, 206, { align: "center" });
 
     doc
-      .fillColor(MUTED)
+      .fillColor("#B8C0D4")
       .fontSize(12)
       .font("Thai")
       .text("has successfully passed the assessment for", 0, 256, { align: "center" });
 
     if (displayCode) {
       doc
-        .fillColor(RED)
+        .fillColor(AMBER)
         .fontSize(11)
         .font("ThaiBold")
         .text(displayCode, 0, 282, { align: "center", characterSpacing: 1 });
     }
 
     doc
-      .fillColor(INK)
+      .fillColor("#fff")
       .fontSize(18)
       .font("ThaiBold")
       .text(displayTitle, 60, 304, { align: "center", width: width - 120 });
 
     if (displayTitleTh) {
       doc
-        .fillColor(MUTED)
+        .fillColor("#B8C0D4")
         .fontSize(13)
         .font("Thai")
         .text(displayTitleTh, 60, 334, { align: "center", width: width - 120 });
@@ -354,32 +365,32 @@ export class CertificatesService {
     const rightColX = width / 2 + 20;
     const dateY = height - 130;
 
-    doc.moveTo(width / 2, dateY - 6).lineTo(width / 2, dateY + 46).lineWidth(1).stroke("#E5A7B4");
+    doc.moveTo(width / 2, dateY - 6).lineTo(width / 2, dateY + 46).lineWidth(1).stroke("#3A4668");
 
     doc
-      .fillColor(MUTED)
+      .fillColor("#8792AC")
       .fontSize(9.5)
       .font("ThaiBold")
       .text("วันที่ผ่านการทดสอบ / DATE PASSED", leftColX, dateY, { width: colWidth, align: "center" });
     doc
-      .fillColor(INK)
+      .fillColor("#fff")
       .fontSize(14)
       .font("ThaiBold")
       .text(this.formatDate(cert.issuedAt), leftColX, dateY + 16, { width: colWidth, align: "center" });
 
     doc
-      .fillColor(MUTED)
+      .fillColor("#8792AC")
       .fontSize(9.5)
       .font("ThaiBold")
       .text("ใช้ได้ถึง / VALID UNTIL", rightColX, dateY, { width: colWidth, align: "center" });
     doc
-      .fillColor(RED)
+      .fillColor(AMBER)
       .fontSize(14)
       .font("ThaiBold")
       .text(this.formatDate(expiresAt), rightColX, dateY + 16, { width: colWidth, align: "center" });
 
     doc
-      .fillColor(MUTED)
+      .fillColor("#B8C0D4")
       .fontSize(10)
       .font("Thai")
       .text(`Certificate No. ${cert.certificateNumber}`, 0, height - 62, { align: "center" });
@@ -390,7 +401,7 @@ export class CertificatesService {
     // without already knowing this deployment's address.
     const verifyUrl = `${process.env.FRONTEND_URL || "http://localhost:3000"}/verify/${cert.verificationCode}`;
     doc
-      .fillColor(MUTED)
+      .fillColor("#8792AC")
       .fontSize(9)
       .font("Thai")
       .text(`Verify at ${verifyUrl}`, 0, height - 44, { align: "center" });

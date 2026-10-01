@@ -17,7 +17,7 @@ describe("federated logout", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.NEXTAUTH_SECRET = "test-secret";
-    process.env.NEXTAUTH_URL = "https://learn.netka.internal";
+    process.env.NEXTAUTH_URL = "https://lms.netka.internal";
     process.env.KEYCLOAK_ISSUER = "https://sso.netka.internal/realms/netka-academy";
     process.env.KEYCLOAK_CLIENT_ID = "netka-lms";
     redirectMock.mockImplementation((url: string) => ({
@@ -46,7 +46,7 @@ describe("federated logout", () => {
     expect(logoutUrl.searchParams.get("client_id")).toBe("netka-lms");
     expect(logoutUrl.searchParams.get("id_token_hint")).toBe("id-token");
     expect(logoutUrl.searchParams.get("post_logout_redirect_uri")).toBe(
-      "https://learn.netka.internal/login",
+      "https://lms.netka.internal/login",
     );
     expect(cookieSetMock).toHaveBeenCalledTimes(1);
     expect(cookieSetMock).toHaveBeenCalledWith(
@@ -66,7 +66,7 @@ describe("federated logout", () => {
     expect(logoutUrl.searchParams.get("client_id")).toBe("netka-lms");
     expect(logoutUrl.searchParams.has("id_token_hint")).toBe(false);
     expect(logoutUrl.searchParams.get("post_logout_redirect_uri")).toBe(
-      "https://learn.netka.internal/login",
+      "https://lms.netka.internal/login",
     );
   });
 });

@@ -4,12 +4,8 @@ import { buildCatalogIndex, filterAndSortCatalog } from "./catalog-model";
 
 const course = (courseId: string, code: string, overrides: Partial<Course> = {}) =>
   ({ courseId, code, title: code, hours: 1, tag: "Privacy", level: "101", ...overrides }) as Course;
-const enrollment = (
-  courseId: string,
-  status: Enrollment["status"],
-  type: Enrollment["type"] = "self",
-  overrides: Partial<Enrollment> = {},
-) => ({ enrollmentId: `e-${courseId}`, userId: "target-user", courseId, status, type, ...overrides }) as Enrollment;
+const enrollment = (courseId: string, status: Enrollment["status"], type: Enrollment["type"] = "self") =>
+  ({ enrollmentId: `e-${courseId}`, userId: "target-user", courseId, status, type }) as Enrollment;
 const recommendation = (courseId: string) =>
   ({ courseId, competencyName: "Privacy", gapScore: 50 }) as RecommendedCourse;
 
@@ -21,7 +17,7 @@ describe("catalog model", () => {
     course("c4", "D101", { hours: 2 }),
   ];
   const enrollments = [
-    enrollment("c1", "in-progress", "assigned", { assignedBy: "department-policy" }),
+    enrollment("c1", "in-progress", "assigned"),
     enrollment("c2", "passed"),
     enrollment("c3", "withdrawn"),
     enrollment("not-visible", "passed"),

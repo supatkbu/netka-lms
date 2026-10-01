@@ -16,9 +16,8 @@ import {
 import { Pill } from "@/components/ui/Pill";
 import { LoopBanner } from "@/components/ui/LoopBanner";
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
-import { getDueStatus } from "@/lib/dueStatus";
+import { formatDueStatusLabel, getDueStatus } from "@/lib/dueStatus";
 import { averagePathProgress, bangkokDateKey, buildDashboardEnrollments, dashboardCourseHref, deriveDashboardDeadlines, finiteNumber, getAppRoles, POINTS_POLICY_TEXT, profileInitials, safePercent } from "@/lib/dashboard-model";
-import { formatDueDateLabel, formatScoreDisplay, resolveEnrollmentProgress } from "@/lib/dashboard-format";
 
 const MONTH_NAMES_TH = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
 // Same pagination pattern already used by catalog/page.tsx's "รายวิชาทั้งหมด"
@@ -36,6 +35,15 @@ const STATUS_LABEL: Record<DevelopmentPlanItemView["status"], string> = {
 
 function daysBetween(a: Date, b: Date): number {
   return Math.round((a.getTime() - b.getTime()) / (24 * 60 * 60 * 1000));
+}
+
+export function formatDueDateLabel(daysLeft: number, dueDate: string): string {
+  return formatDueStatusLabel(daysLeft, dueDate);
+}
+
+export function formatScoreDisplay(avgScore: number, attemptCount: number): string {
+  if (attemptCount === 0) return "ยังไม่มีคะแนนสอบ";
+  return `${Math.round(avgScore)}%`;
 }
 
 function getDueDateMeta(dueDate: string | null, today = new Date()): { daysLeft: number; overdue: boolean; dueSoon: boolean } | null {
@@ -349,11 +357,10 @@ export default function DashboardPage() {
   // Lesson was completed post-reset.
   const courseProgress = (c: Course) => {
     const e = enrollmentByCourse[c.courseId];
-    return resolveEnrollmentProgress(
-      e,
-      overallProgressByCourse[c.courseId],
-      inProgressPercents[c.courseId],
-    );
+    if (!e) return 0;
+    if (e.status === "passed") return e.progressPercent ?? 100;
+    if (e.status === "in-progress") return overallProgressByCourse[c.courseId] ?? inProgressPercents[c.courseId] ?? 0;
+    return e.progressPercent ?? 0;
   };
 
   // Real "path" grouping: courses sharing the same product tag, ordered by
@@ -798,20 +805,18 @@ export default function DashboardPage() {
                     // generic literal only for rows created before this
                     // field existed, or the silent department-policy sync.
                     const source = e.assignedByDisplayName ?? (e.assignedBy === "department-policy" ? "นโยบายแผนก" : "หัวหน้างาน");
-                    const progress = resolveEnrollmentProgress(
-                      e,
-                      overallProgressByCourse[e.courseId],
-                      inProgressPercents[e.courseId],
-                    );
+                    const progress = e.progressPercent ?? (e.status === "passed" ? 100 : 0);
                     return (
                       <tr key={e.enrollmentId} className="border-b border-gray-50 last:border-0">
                         <td className="px-5 py-2.5 font-semibold text-ink">
                           <div className="flex items-center gap-1.5">
                             {c?.title ?? COURSE_UNRESOLVED}
                             {/* "เลือกบังคับหรือแนะนำ" (Workflow 22) */}
-                            <Pill tone={e.category === "mandatory" ? "amber" : "teal"}>
-                              {e.category === "mandatory" ? "บังคับ" : "แนะนำ"}
-                            </Pill>
+                            {e.assignmentType && (
+                              <Pill tone={e.assignmentType === "mandatory" ? "amber" : "teal"}>
+                                {e.assignmentType === "mandatory" ? "บังคับ" : "แนะนำ"}
+                              </Pill>
+                            )}
                           </div>
                           {/* "ระบุเหตุผลการมอบหมาย" (Workflow 22) — only set for
                               a real one-off manager/admin assignment, not

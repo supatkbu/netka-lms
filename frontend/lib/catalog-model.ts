@@ -1,5 +1,4 @@
 import type { Course, Enrollment, RecommendedCourse } from "./api";
-import { isMandatoryEnrollment } from "./dashboard-model";
 
 export type CatalogQuickFilter = "ทั้งหมด" | "แนะนำสำหรับคุณ" | "ต้องเรียน" | "กำลังเรียน" | "จบแล้ว";
 export type CatalogDuration = "ทั้งหมด" | "ต่ำกว่า 2 ชม." | "2-5 ชม." | "มากกว่า 5 ชม.";
@@ -24,9 +23,8 @@ export function buildCatalogIndex(
     recommendations.map((recommendation) => recommendation.courseId).filter((courseId) => courseIds.has(courseId))
   );
   const mandatoryEnrollments = activeEnrollments.filter(
-    (enrollment) => isMandatoryEnrollment(enrollment) && enrollment.status !== "passed"
+    (enrollment) => enrollment.type === "assigned" && enrollment.status !== "passed"
   );
-  const mandatoryCourseIds = new Set(mandatoryEnrollments.map((enrollment) => enrollment.courseId));
 
   return {
     courseIds,
@@ -35,7 +33,6 @@ export function buildCatalogIndex(
     passedCourseIds,
     recommendedCourseIds,
     mandatoryEnrollments,
-    mandatoryCourseIds,
     stats: {
       recommended: recommendedCourseIds.size,
       mandatory: mandatoryEnrollments.length,
@@ -61,7 +58,7 @@ export function filterAndSortCatalog(
   const matchesQuickFilter = (course: Course) => {
     const enrollment = index.enrollmentByCourse[course.courseId];
     if (filters.quickFilter === "แนะนำสำหรับคุณ") return index.recommendedCourseIds.has(course.courseId);
-    if (filters.quickFilter === "ต้องเรียน") return index.mandatoryCourseIds.has(course.courseId);
+    if (filters.quickFilter === "ต้องเรียน") return enrollment?.type === "assigned" && enrollment.status !== "passed";
     if (filters.quickFilter === "กำลังเรียน") return enrollment?.status === "in-progress";
     if (filters.quickFilter === "จบแล้ว") return enrollment?.status === "passed";
     return true;
@@ -87,7 +84,7 @@ export function filterAndSortCatalog(
     const rank = (course: Course) => {
       if (index.recommendedCourseIds.has(course.courseId)) return 0;
       const enrollment = index.enrollmentByCourse[course.courseId];
-      if (index.mandatoryCourseIds.has(course.courseId)) return 1;
+      if (enrollment?.type === "assigned" && enrollment.status !== "passed") return 1;
       return 2;
     };
     return rank(left) - rank(right);
