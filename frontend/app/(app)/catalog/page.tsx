@@ -8,6 +8,15 @@ import { api, Course, CourseLevel, Enrollment, ProfileSummary, RecommendedCourse
 import CourseCard, { LEVEL_COLOR, LEVEL_LABEL, getCourseCardCtaLabel, getOverviewDueLabel } from "@/components/CourseCard";
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
 import { buildCatalogIndex, filterAndSortCatalog } from "@/lib/catalog-model";
+import {
+  CatalogItemProps,
+  CatalogViewMode,
+  CatalogViewToggle,
+  CourseListItem,
+  CourseTable,
+  loadCatalogViewMode,
+  saveCatalogViewMode,
+} from "@/components/CourseCatalogViews";
 
 const QUICK_FILTERS = ["ทั้งหมด", "แนะนำสำหรับคุณ", "ต้องเรียน", "กำลังเรียน", "จบแล้ว"] as const;
 type QuickFilter = (typeof QUICK_FILTERS)[number];
@@ -59,6 +68,12 @@ function CatalogContent() {
 
   // "รายวิชาทั้งหมด" pagination — 20 per page, page 2+ for the rest.
   const [page, setPage] = useState(1);
+  const [viewMode, setViewMode] = useState<CatalogViewMode>("grid");
+  useEffect(() => setViewMode(loadCatalogViewMode()), []);
+  const changeViewMode = (mode: CatalogViewMode) => {
+    setViewMode(mode);
+    saveCatalogViewMode(mode);
+  };
   const PAGE_SIZE = 20;
   useEffect(() => {
     setPage(1);
@@ -314,9 +329,9 @@ function CatalogContent() {
           </Section>
         )}
 
-        <Section title={`รายวิชาทั้งหมด (${sorted.length})`}>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {sorted.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((c) => {
+        <Section title={`รายวิชาทั้งหมด (${sorted.length})`} right={<CatalogViewToggle value={viewMode} onChange={changeViewMode} />}>
+          {(() => {
+            const items: CatalogItemProps[] = sorted.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((c) => {
               const enrollment = enrollmentByCourse[c.courseId];
               const progress = !enrollment
                 ? 0
@@ -336,24 +351,37 @@ function CatalogContent() {
                   ? "มอบหมายให้เรียน"
                   : "กำลังเรียน"
                 : "ยังไม่ได้ลงทะเบียน";
-              const locked = isLocked(c);
-              const recommended = recommendedCourseIds.has(c.courseId);
-
+              return {
+                course: c,
+                href: `/course/${c.courseId}`,
+                locked: isLocked(c),
+                recommended: recommendedCourseIds.has(c.courseId),
+                progress,
+                statusLabel,
+                dueDate: enrollment?.dueDate,
+              };
+            });
+            if (sorted.length === 0) {
+              return <div className="text-[13px] text-muted py-8 text-center">ไม่พบรายวิชาที่ตรงกับตัวกรอง</div>;
+            }
+            if (viewMode === "table") return <CourseTable items={items} />;
+            if (viewMode === "list") {
               return (
-                <CourseCard
-                  key={c.courseId}
-                  course={c}
-                  href={`/course/${c.courseId}`}
-                  locked={locked}
-                  recommended={recommended}
-                  progress={progress}
-                  statusLabel={statusLabel}
-                  dueDate={enrollment?.dueDate}
-                />
+                <div className="flex flex-col gap-2.5">
+                  {items.map((item) => (
+                    <CourseListItem key={item.course.courseId} {...item} />
+                  ))}
+                </div>
               );
-            })}
-            {sorted.length === 0 && <div className="col-span-3 text-[13px] text-muted py-8 text-center">ไม่พบรายวิชาที่ตรงกับตัวกรอง</div>}
-          </div>
+            }
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                {items.map((item) => (
+                  <CourseCard key={item.course.courseId} {...item} />
+                ))}
+              </div>
+            );
+          })()}
           {sorted.length > PAGE_SIZE && (
             <div className="flex items-center justify-center gap-2 mt-5">
               <button
