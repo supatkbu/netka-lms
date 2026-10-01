@@ -993,6 +993,60 @@ export interface QuizAttemptRecord {
   attemptedAt: string;
 }
 
+// Admin "สรุปผลการเรียน/ผลสอบพนักงาน" — one row per employee x enrolled
+// course (GET /admin/learning-results). exam honors the course quiz's
+// keepBestScore setting.
+export type LearningStatus = "in-progress" | "passed" | "overdue" | "withdrawn";
+export type LearningExamResult = "passed" | "failed" | "not-attempted";
+
+export interface LearningResultRow {
+  userId: string;
+  employeeName: string;
+  email?: string;
+  department?: string;
+  position?: string;
+  courseId: string;
+  courseCode?: string;
+  courseTitle: string;
+  enrollmentType: "self" | "assigned";
+  assignmentType?: string;
+  status: LearningStatus;
+  progressPercent: number;
+  enrolledAt: string;
+  dueDate?: string;
+  attemptsCount: number;
+  latestScore?: number;
+  bestScore?: number;
+  passScore?: number;
+  exam: LearningExamResult;
+  lastAttemptAt?: string;
+  certificateNumber?: string;
+  certificateIssuedAt?: string;
+}
+
+export interface LearningResultsQuery {
+  department?: string;
+  courseId?: string;
+  status?: LearningStatus;
+  exam?: LearningExamResult;
+  dateField?: "enrolled" | "attempted";
+  from?: string;
+  to?: string;
+}
+
+export interface LearningResultsResponse {
+  rows: LearningResultRow[];
+  summary: { employees: number; enrollments: number; passed: number; inProgress: number; overdue: number; examPassed: number; examFailed: number };
+  options: { departments: string[]; courses: { courseId: string; title: string }[] };
+}
+
+function toQueryString(query: object): string {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) if (v) params.set(k, String(v));
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
+}
+
 export type NotificationType =
   | "due_soon"
   | "overdue"
@@ -2159,6 +2213,10 @@ export const api = {
       request<QuizAttemptRecord[]>(`/quiz-attempts?userId=${userId}&courseId=${courseId}`),
     correct: (attemptId: string, data: { score?: number; passed?: boolean }) =>
       request<QuizAttemptRecord>(`/quiz-attempts/${attemptId}`, { method: "PATCH", body: JSON.stringify(data) }),
+  },
+  learningResults: {
+    list: (query: LearningResultsQuery) => request<LearningResultsResponse>(`/admin/learning-results${toQueryString(query)}`),
+    exportXlsx: (query: LearningResultsQuery) => requestBlob(`/admin/learning-results/export${toQueryString(query)}`),
   },
   notifications: {
     forUser: (userId: string) =>
