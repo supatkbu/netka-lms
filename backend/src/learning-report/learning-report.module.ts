@@ -1,0 +1,321 @@
+import { Controller, Get, Injectable, Module, Query, Res } from "@nestjs/common";
+import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
+import { Response } from "express";
+import { Repository } from "typeorm";
+import { IsDateString, IsIn, IsOptional, IsString } from "class-validator";
+import ExcelJS = require("exceljs");
+import { Roles } from "../auth/roles.guard";
+import { Enrollment } from "../enrollments/enrollment.entity";
+import { QuizAttempt } from "../quiz/quiz-attempt.entity";
+import { Quiz } from "../quiz/quiz.entity";
+import { Certificate } from "../certificates/certificate.entity";
+import { CoursesModule, CoursesService } from "../courses/courses.module";
+import { DepartmentModule } from "../department/department.module";
+import { DepartmentService } from "../department/department.service";
+import { KeycloakAdminModule } from "../common/keycloak/keycloak-admin.module";
+import { KeycloakAdminClient, KeycloakUser, displayName } from "../common/keycloak/keycloak-admin.client";
+import { EXCLUDED_ANALYTICS_USER_IDS } from "../common/excluded-analytics-users";
+
+const LEARNING_STATUSES = ["in-progress", "passed", "overdue", "withdrawn"] as const;
+const EXAM_RESULTS = ["passed", "failed", "not-attempted"] as const;
+const DATE_FIELDS = ["enrolled", "attempted"] as const;
+
+type LearningStatus = (typeof LEARNING_STATUSES)[number];
+type ExamResult = (typeof EXAM_RESULTS)[number];
+
+export class LearningResultsQueryDto {
+  @IsOptional() @IsString() department?: string;
+  @IsOptional() @IsString() courseId?: string;
+  @IsOptional() @IsIn(LEARNING_STATUSES) status?: LearningStatus;
+  @IsOptional() @IsIn(EXAM_RESULTS) exam?: ExamResult;
+  @IsOptional() @IsIn(DATE_FIELDS) dateField?: (typeof DATE_FIELDS)[number];
+  @IsOptional() @IsDateString() from?: string;
+  @IsOptional() @IsDateString() to?: string;
+}
+
+export interface LearningResultRow {
+  userId: string;
+  employeeName: string;
+  email?: string;
+  department?: string;
+  position?: string;
+  courseId: string;
+  courseCode?: string;
+  courseTitle: string;
+  enrollmentType: "self" | "assigned";
+  assignmentType?: string;
+  status: LearningStatus;
+  progressPercent: number;
+  enrolledAt: Date;
+  dueDate?: string;
+  attemptsCount: number;
+  latestScore?: number;
+  bestScore?: number;
+  passScore?: number;
+  exam: ExamResult;
+  lastAttemptAt?: Date;
+  certificateNumber?: string;
+  certificateIssuedAt?: Date;
+}
+
+export interface LearningResultsResponse {
+  rows: LearningResultRow[];
+  summary: { employees: number; enrollments: number; passed: number; inProgress: number; overdue: number; examPassed: number; examFailed: number };
+  options: { departments: string[]; courses: { courseId: string; title: string }[] };
+}
+
+const STATUS_LABEL: Record<LearningStatus, string> = {
+  "in-progress": "กำลังเรียน",
+  passed: "ผ่าน",
+  overdue: "เกินกำหนด",
+  withdrawn: "ถอนตัว",
+};
+const EXAM_LABEL: Record<ExamResult, string> = { passed: "ผ่าน", failed: "ไม่ผ่าน", "not-attempted": "ยังไม่สอบ" };
+
+// The date-only "to" filter means "through the end of that day", so a
+// row stamped 2026-10-01T15:00 still matches to=2026-10-01.
+function endOfDay(value: string): Date {
+  const d = new Date(value);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) d.setUTCHours(23, 59, 59, 999);
+  return d;
+}
+
+@Injectable()
+export class LearningReportService {
+  constructor(
+    @InjectRepository(Enrollment) private enrollmentRepo: Repository<Enrollment>,
+    @InjectRepository(QuizAttempt) private attemptRepo: Repository<QuizAttempt>,
+    @InjectRepository(Quiz) private quizRepo: Repository<Quiz>,
+    @InjectRepository(Certificate) private certificateRepo: Repository<Certificate>,
+    private courses: CoursesService,
+    private departments: DepartmentService,
+    private keycloakAdmin: KeycloakAdminClient
+  ) {}
+
+  /**
+   * One row per employee x enrolled course, with learning status and the
+   * effective exam result. Exam pass/fail follows the same keepBestScore
+   * semantics as QuizService.getResultsForUser, so this report can never
+   * disagree with the per-employee "ผลการสอบ" card. Same analytics
+   * exclusion list as the executive/manager dashboards.
+   */
+  async getResults(query: LearningResultsQueryDto, now = new Date()): Promise<LearningResultsResponse> {
+    const [rawEnrollments, rawAttempts, quizzes, rawCertificates, allCourses, userDepts, keycloakUsers] = await Promise.all([
+      this.enrollmentRepo.find(),
+      this.attemptRepo.find({ order: { attemptedAt: "DESC" } }),
+      this.quizRepo.find(),
+      this.certificateRepo.find(),
+      this.courses.listAll(),
+      this.departments.listAllUserDepartments(),
+      this.keycloakAdmin.listAllUsers().catch((): KeycloakUser[] => []),
+    ]);
+
+    const enrollments = rawEnrollments.filter((e) => !EXCLUDED_ANALYTICS_USER_IDS.has(e.userId));
+    const courseById = new Map(allCourses.map((c) => [c.courseId, c]));
+    const quizByCourseId = new Map(quizzes.map((q) => [q.courseId, q]));
+    const deptByUser = new Map(userDepts.map((u) => [u.userId, u]));
+    const kcById = new Map(keycloakUsers.map((u) => [u.id, u]));
+    const key = (userId: string, courseId: string) => `${userId}::${courseId}`;
+
+    // attempts are DESC by attemptedAt, so [0] of each bucket is the latest
+    const attemptsByKey = new Map<string, QuizAttempt[]>();
+    for (const a of rawAttempts) {
+      const k = key(a.userId, a.courseId);
+      const bucket = attemptsByKey.get(k);
+      if (bucket) bucket.push(a);
+      else attemptsByKey.set(k, [a]);
+    }
+    const certByKey = new Map<string, Certificate>();
+    for (const c of rawCertificates) {
+      if (c.revoked) continue;
+      const k = key(c.userId, c.courseId);
+      const existing = certByKey.get(k);
+      if (!existing || c.issuedAt > existing.issuedAt) certByKey.set(k, c);
+    }
+
+    const allRows: LearningResultRow[] = enrollments.map((e) => {
+      const course = courseById.get(e.courseId) as { title?: string; titleTh?: string; code?: string } | undefined;
+      const attempts = attemptsByKey.get(key(e.userId, e.courseId)) ?? [];
+      const quiz = quizByCourseId.get(e.courseId);
+      const keepBest = quiz?.keepBestScore ?? false;
+      let exam: ExamResult = "not-attempted";
+      if (attempts.length > 0) {
+        const passed = keepBest ? attempts.some((a) => a.passed) : attempts[0].passed;
+        exam = passed ? "passed" : "failed";
+      }
+      const status: LearningStatus =
+        e.status === "in-progress" && e.dueDate && endOfDay(e.dueDate) < now ? "overdue" : e.status;
+      const dept = deptByUser.get(e.userId);
+      const kc = kcById.get(e.userId);
+      const cert = certByKey.get(key(e.userId, e.courseId));
+      return {
+        userId: e.userId,
+        employeeName: kc ? displayName(kc) : e.userDisplayName || e.userId,
+        email: kc?.email,
+        department: dept?.department,
+        position: dept?.position ?? undefined,
+        courseId: e.courseId,
+        courseCode: course?.code,
+        courseTitle: course?.titleTh || course?.title || e.courseId,
+        enrollmentType: e.type,
+        assignmentType: e.assignmentType ?? undefined,
+        status,
+        progressPercent: status === "passed" ? 100 : e.progressPercent ?? 0,
+        enrolledAt: e.createdAt,
+        dueDate: e.dueDate ?? undefined,
+        attemptsCount: attempts.length,
+        latestScore: attempts[0]?.score,
+        bestScore: attempts.length ? Math.max(...attempts.map((a) => a.score)) : undefined,
+        passScore: quiz?.passScore,
+        exam,
+        lastAttemptAt: attempts[0]?.attemptedAt,
+        certificateNumber: cert?.certificateNumber,
+        certificateIssuedAt: cert?.issuedAt,
+      };
+    });
+
+    const from = query.from ? new Date(query.from) : null;
+    const to = query.to ? endOfDay(query.to) : null;
+    const rows = allRows
+      .filter((r) => !query.department || r.department === query.department)
+      .filter((r) => !query.courseId || r.courseId === query.courseId)
+      .filter((r) => !query.status || r.status === query.status)
+      .filter((r) => !query.exam || r.exam === query.exam)
+      .filter((r) => {
+        if (!from && !to) return true;
+        const at = query.dateField === "attempted" ? r.lastAttemptAt : r.enrolledAt;
+        if (!at) return false;
+        const t = new Date(at).getTime();
+        return (!from || t >= from.getTime()) && (!to || t <= to.getTime());
+      })
+      .sort(
+        (a, b) =>
+          (a.department ?? "").localeCompare(b.department ?? "", "th") ||
+          a.employeeName.localeCompare(b.employeeName, "th") ||
+          a.courseTitle.localeCompare(b.courseTitle, "th")
+      );
+
+    return {
+      rows,
+      summary: {
+        employees: new Set(rows.map((r) => r.userId)).size,
+        enrollments: rows.length,
+        passed: rows.filter((r) => r.status === "passed").length,
+        inProgress: rows.filter((r) => r.status === "in-progress").length,
+        overdue: rows.filter((r) => r.status === "overdue").length,
+        examPassed: rows.filter((r) => r.exam === "passed").length,
+        examFailed: rows.filter((r) => r.exam === "failed").length,
+      },
+      options: {
+        departments: [...new Set(allRows.map((r) => r.department).filter((d): d is string => !!d))].sort((a, b) => a.localeCompare(b, "th")),
+        courses: [...new Map(allRows.map((r) => [r.courseId, { courseId: r.courseId, title: r.courseTitle }])).values()].sort((a, b) =>
+          a.title.localeCompare(b.title, "th")
+        ),
+      },
+    };
+  }
+
+  async buildWorkbook(query: LearningResultsQueryDto): Promise<ExcelJS.Workbook> {
+    const { rows, summary } = await this.getResults(query);
+    const wb = new ExcelJS.Workbook();
+    wb.creator = "Netka Academy";
+    wb.created = new Date();
+
+    const detail = wb.addWorksheet("ผลการเรียนรายบุคคล", { views: [{ state: "frozen", ySplit: 1 }] });
+    detail.columns = [
+      { header: "ชื่อพนักงาน", key: "employeeName", width: 28 },
+      { header: "อีเมล", key: "email", width: 30 },
+      { header: "แผนก", key: "department", width: 22 },
+      { header: "ตำแหน่ง", key: "position", width: 20 },
+      { header: "รหัสคอร์ส", key: "courseCode", width: 14 },
+      { header: "คอร์ส", key: "courseTitle", width: 40 },
+      { header: "ประเภทการลงทะเบียน", key: "enrollmentType", width: 18 },
+      { header: "สถานะการเรียน", key: "status", width: 16 },
+      { header: "ความคืบหน้า (%)", key: "progressPercent", width: 14 },
+      { header: "วันที่ลงทะเบียน", key: "enrolledAt", width: 16, style: { numFmt: "dd/mm/yyyy" } },
+      { header: "กำหนดส่ง", key: "dueDate", width: 14, style: { numFmt: "dd/mm/yyyy" } },
+      { header: "จำนวนครั้งที่สอบ", key: "attemptsCount", width: 14 },
+      { header: "คะแนนล่าสุด (%)", key: "latestScore", width: 14 },
+      { header: "คะแนนสูงสุด (%)", key: "bestScore", width: 14 },
+      { header: "เกณฑ์ผ่าน (%)", key: "passScore", width: 12 },
+      { header: "ผลสอบ", key: "exam", width: 12 },
+      { header: "วันที่สอบล่าสุด", key: "lastAttemptAt", width: 16, style: { numFmt: "dd/mm/yyyy hh:mm" } },
+      { header: "เลขที่ใบรับรอง", key: "certificateNumber", width: 20 },
+      { header: "วันที่ออกใบรับรอง", key: "certificateIssuedAt", width: 16, style: { numFmt: "dd/mm/yyyy" } },
+    ];
+    for (const r of rows) {
+      detail.addRow({
+        ...r,
+        dueDate: r.dueDate ? new Date(r.dueDate) : undefined,
+        enrollmentType: r.enrollmentType === "assigned" ? `มอบหมาย${r.assignmentType === "mandatory" ? " (บังคับ)" : ""}` : "ลงทะเบียนเอง",
+        status: STATUS_LABEL[r.status],
+        exam: EXAM_LABEL[r.exam],
+        latestScore: r.latestScore === undefined ? undefined : Math.round(r.latestScore * 10) / 10,
+        bestScore: r.bestScore === undefined ? undefined : Math.round(r.bestScore * 10) / 10,
+      });
+    }
+    detail.getRow(1).font = { bold: true };
+    detail.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: detail.columns.length } };
+
+    const sheet = wb.addWorksheet("สรุป");
+    sheet.columns = [
+      { header: "รายการ", key: "label", width: 32 },
+      { header: "ค่า", key: "value", width: 40 },
+    ];
+    const courseTitle = query.courseId ? rows.find((r) => r.courseId === query.courseId)?.courseTitle ?? query.courseId : "ทั้งหมด";
+    sheet.addRows([
+      { label: "วันที่ออกรายงาน", value: new Date().toLocaleString("th-TH", { timeZone: "Asia/Bangkok" }) },
+      { label: "ตัวกรอง: แผนก", value: query.department || "ทั้งหมด" },
+      { label: "ตัวกรอง: คอร์ส", value: courseTitle },
+      { label: "ตัวกรอง: สถานะการเรียน", value: query.status ? STATUS_LABEL[query.status] : "ทั้งหมด" },
+      { label: "ตัวกรอง: ผลสอบ", value: query.exam ? EXAM_LABEL[query.exam] : "ทั้งหมด" },
+      {
+        label: `ตัวกรอง: ช่วงวันที่ (${query.dateField === "attempted" ? "วันที่สอบล่าสุด" : "วันที่ลงทะเบียน"})`,
+        value: query.from || query.to ? `${query.from ?? "-"} ถึง ${query.to ?? "-"}` : "ทั้งหมด",
+      },
+      { label: "จำนวนพนักงาน", value: summary.employees },
+      { label: "จำนวนการลงทะเบียน", value: summary.enrollments },
+      { label: "เรียนผ่าน", value: summary.passed },
+      { label: "กำลังเรียน", value: summary.inProgress },
+      { label: "เกินกำหนด", value: summary.overdue },
+      { label: "สอบผ่าน", value: summary.examPassed },
+      { label: "สอบไม่ผ่าน", value: summary.examFailed },
+    ]);
+    sheet.getRow(1).font = { bold: true };
+    return wb;
+  }
+}
+
+@Controller("admin/learning-results")
+export class LearningReportController {
+  constructor(private readonly service: LearningReportService) {}
+
+  @Get()
+  @Roles("admin")
+  list(@Query() query: LearningResultsQueryDto) {
+    return this.service.getResults(query);
+  }
+
+  @Get("export")
+  @Roles("admin")
+  async export(@Query() query: LearningResultsQueryDto, @Res() res: Response) {
+    const wb = await this.service.buildWorkbook(query);
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", `attachment; filename="learning-results-${stamp}.xlsx"`);
+    await wb.xlsx.write(res);
+    res.end();
+  }
+}
+
+@Module({
+  imports: [
+    TypeOrmModule.forFeature([Enrollment, QuizAttempt, Quiz, Certificate]),
+    CoursesModule,
+    DepartmentModule,
+    KeycloakAdminModule,
+  ],
+  controllers: [LearningReportController],
+  providers: [LearningReportService],
+})
+export class LearningReportModule {}

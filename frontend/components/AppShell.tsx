@@ -9,7 +9,7 @@ import {
   TrendingUp, Building2, FileBarChart, ClipboardList, RefreshCw, ShieldCheck,
   MessageCircle, Activity, ShieldAlert, Plus, Menu, X, UserPlus,
   UserCog, Settings, Layers, Route as RouteIcon, FileQuestion, FlaskConical, Target, Sliders, Eye, CalendarClock, Sparkles,
-  Megaphone, MessageSquare,
+  Megaphone, MessageSquare, GraduationCap,
 } from "lucide-react";
 import { NavItem } from "@/components/ui/NavItem";
 import { NetkaLogo } from "@/components/ui/NetkaLogo";
@@ -122,6 +122,7 @@ const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
       group: "ระบบและรายงาน",
       items: [
         { href: "/admin/settings", label: "ตั้งค่าระบบ", icon: Settings },
+        { href: "/admin/learning-results", label: "สรุปผลการเรียน/ผลสอบพนักงาน", icon: GraduationCap },
         { href: "/admin/reports", label: "รายงาน / Analytics", icon: FileBarChart },
       ],
     },
