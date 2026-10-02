@@ -74,6 +74,17 @@ describe("LearningReportService", () => {
     expect((await svc.getResults({ dateField: "attempted", from: "2026-09-21" }, NOW)).rows.map((r) => r.userId)).toEqual(["u2"]);
   });
 
+  it("searches a single employee by name, email or userId", async () => {
+    const svc = build();
+    expect((await svc.getResults({ q: "สมชาย" }, NOW)).rows.map((r) => r.userId)).toEqual(["u1", "u1"]);
+    expect((await svc.getResults({ q: "U1@EXAMPLE" }, NOW)).rows).toHaveLength(2);
+    expect((await svc.getResults({ q: "somying" }, NOW)).rows.map((r) => r.userId)).toEqual(["u2"]);
+    expect((await svc.getResults({ userId: "u2" }, NOW)).rows.map((r) => r.courseId)).toEqual(["10"]);
+    expect((await svc.getResults({ q: "ไม่มีคนนี้" }, NOW)).rows).toHaveLength(0);
+    const { options } = await svc.getResults({ q: "สมชาย" }, NOW);
+    expect(options.employees.map((e) => e.userId).sort()).toEqual(["u1", "u2"]);
+  });
+
   it("drops enrollments of accounts no longer in Keycloak and never shows a raw userId as the name", async () => {
     const { rows } = await build().getResults({}, NOW);
     expect(rows.some((r) => r.userId.startsWith("61a1dad8"))).toBe(false);

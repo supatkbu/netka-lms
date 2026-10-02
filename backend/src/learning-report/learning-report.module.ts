@@ -2,7 +2,7 @@ import { Controller, Get, Injectable, Module, Query, Res } from "@nestjs/common"
 import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
 import { Response } from "express";
 import { Repository } from "typeorm";
-import { IsDateString, IsIn, IsOptional, IsString } from "class-validator";
+import { IsDateString, IsIn, IsOptional, IsString, MaxLength } from "class-validator";
 import ExcelJS = require("exceljs");
 import { Roles } from "../auth/roles.guard";
 import { Enrollment } from "../enrollments/enrollment.entity";
@@ -26,6 +26,9 @@ type ExamResult = (typeof EXAM_RESULTS)[number];
 export class LearningResultsQueryDto {
   @IsOptional() @IsString() department?: string;
   @IsOptional() @IsString() courseId?: string;
+  @IsOptional() @IsString() userId?: string;
+  // free-text search over employee name / email (case-insensitive, partial)
+  @IsOptional() @IsString() @MaxLength(100) q?: string;
   @IsOptional() @IsIn(LEARNING_STATUSES) status?: LearningStatus;
   @IsOptional() @IsIn(EXAM_RESULTS) exam?: ExamResult;
   @IsOptional() @IsIn(DATE_FIELDS) dateField?: (typeof DATE_FIELDS)[number];
@@ -61,7 +64,11 @@ export interface LearningResultRow {
 export interface LearningResultsResponse {
   rows: LearningResultRow[];
   summary: { employees: number; enrollments: number; passed: number; inProgress: number; overdue: number; examPassed: number; examFailed: number };
-  options: { departments: string[]; courses: { courseId: string; title: string }[] };
+  options: {
+    departments: string[];
+    courses: { courseId: string; title: string }[];
+    employees: { userId: string; name: string; department?: string }[];
+  };
 }
 
 const STATUS_LABEL: Record<LearningStatus, string> = {
@@ -186,6 +193,12 @@ export class LearningReportService {
     const rows = allRows
       .filter((r) => !query.department || r.department === query.department)
       .filter((r) => !query.courseId || r.courseId === query.courseId)
+      .filter((r) => !query.userId || r.userId === query.userId)
+      .filter((r) => {
+        const q = query.q?.trim().toLocaleLowerCase("th");
+        if (!q) return true;
+        return r.employeeName.toLocaleLowerCase("th").includes(q) || (r.email ?? "").toLocaleLowerCase().includes(q);
+      })
       .filter((r) => !query.status || r.status === query.status)
       .filter((r) => !query.exam || r.exam === query.exam)
       .filter((r) => {
@@ -215,6 +228,9 @@ export class LearningReportService {
       },
       options: {
         departments: [...new Set(allRows.map((r) => r.department).filter((d): d is string => !!d))].sort((a, b) => a.localeCompare(b, "th")),
+        employees: [...new Map(allRows.map((r) => [r.userId, { userId: r.userId, name: r.employeeName, department: r.department }])).values()].sort(
+          (a, b) => a.name.localeCompare(b.name, "th")
+        ),
         courses: [...new Map(allRows.map((r) => [r.courseId, { courseId: r.courseId, title: r.courseTitle }])).values()].sort((a, b) =>
           a.title.localeCompare(b.title, "th")
         ),
@@ -274,6 +290,10 @@ export class LearningReportService {
       { label: "วันที่ออกรายงาน", value: new Date().toLocaleString("th-TH", { timeZone: "Asia/Bangkok" }) },
       { label: "ตัวกรอง: แผนก", value: query.department || "ทั้งหมด" },
       { label: "ตัวกรอง: คอร์ส", value: courseTitle },
+      {
+        label: "ตัวกรอง: พนักงาน",
+        value: query.userId ? rows.find((r) => r.userId === query.userId)?.employeeName ?? "-" : query.q ? `ค้นหา "${query.q}"` : "ทั้งหมด",
+      },
       { label: "ตัวกรอง: สถานะการเรียน", value: query.status ? STATUS_LABEL[query.status] : "ทั้งหมด" },
       { label: "ตัวกรอง: ผลสอบ", value: query.exam ? EXAM_LABEL[query.exam] : "ทั้งหมด" },
       {

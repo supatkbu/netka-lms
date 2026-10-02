@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Download, GraduationCap } from "lucide-react";
+import { Download, GraduationCap, Search, X } from "lucide-react";
 import {
   api,
   LearningExamResult,
@@ -50,6 +50,16 @@ export default function AdminLearningResultsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [searchText, setSearchText] = useState("");
+
+  // Debounced so typing a name doesn't refetch on every keystroke.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const q = searchText.trim() || undefined;
+      setQuery((prev) => (prev.q === q ? prev : { ...prev, q }));
+    }, 350);
+    return () => clearTimeout(t);
+  }, [searchText]);
 
   useEffect(() => {
     setLoading(true);
@@ -115,6 +125,42 @@ export default function AdminLearningResultsPage() {
       </div>
 
       <div className="rounded-2xl border border-gray-200 bg-white p-4 mb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <label className="flex flex-col gap-1 text-[11.5px] text-muted sm:col-span-2">
+          ค้นหาพนักงาน (ชื่อ / อีเมล)
+          <span className="relative">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+            <input
+              type="search"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="พิมพ์ชื่อหรืออีเมล..."
+              className={`${selectClass} w-full pl-8 pr-8`}
+              aria-label="ค้นหาพนักงานด้วยชื่อหรืออีเมล"
+            />
+            {searchText && (
+              <button
+                type="button"
+                onClick={() => setSearchText("")}
+                aria-label="ล้างคำค้นหา"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-ink"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </span>
+        </label>
+        <label className="flex flex-col gap-1 text-[11.5px] text-muted sm:col-span-2">
+          พนักงาน
+          <select className={selectClass} value={query.userId ?? ""} onChange={(e) => update({ userId: e.target.value || undefined })}>
+            <option value="">ทั้งหมด</option>
+            {data?.options.employees.map((emp) => (
+              <option key={emp.userId} value={emp.userId}>
+                {emp.name}
+                {emp.department ? ` — ${emp.department}` : ""}
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="flex flex-col gap-1 text-[11.5px] text-muted">
           แผนก
           <select className={selectClass} value={query.department ?? ""} onChange={(e) => update({ department: e.target.value || undefined })}>
@@ -167,7 +213,12 @@ export default function AdminLearningResultsPage() {
           <input type="date" className={selectClass} value={query.to ?? ""} onChange={(e) => update({ to: e.target.value || undefined })} />
         </label>
         <div className="flex items-end">
-          <button onClick={() => setQuery({ dateField: "enrolled" })} className="rounded-lg px-3 py-2 border border-gray-200 text-[12.5px] font-semibold w-full">
+          <button
+            onClick={() => {
+              setSearchText("");
+              setQuery({ dateField: "enrolled" });
+            }}
+            className="rounded-lg px-3 py-2 border border-gray-200 text-[12.5px] font-semibold w-full">
             ล้างตัวกรอง
           </button>
         </div>

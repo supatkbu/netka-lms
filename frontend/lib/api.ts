@@ -1027,6 +1027,8 @@ export interface LearningResultRow {
 export interface LearningResultsQuery {
   department?: string;
   courseId?: string;
+  userId?: string;
+  q?: string;
   status?: LearningStatus;
   exam?: LearningExamResult;
   dateField?: "enrolled" | "attempted";
@@ -1037,7 +1039,11 @@ export interface LearningResultsQuery {
 export interface LearningResultsResponse {
   rows: LearningResultRow[];
   summary: { employees: number; enrollments: number; passed: number; inProgress: number; overdue: number; examPassed: number; examFailed: number };
-  options: { departments: string[]; courses: { courseId: string; title: string }[] };
+  options: {
+    departments: string[];
+    courses: { courseId: string; title: string }[];
+    employees: { userId: string; name: string; department?: string }[];
+  };
 }
 
 function toQueryString(query: object): string {
