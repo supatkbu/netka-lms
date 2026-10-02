@@ -1,8 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { X } from "lucide-react";
-import { api, CompetencySkill, DepartmentSkillRule } from "@/lib/api";
+import { Plus, X } from "lucide-react";
+import { api, CompetencySkill, DepartmentSkillRule, SkillSuggestion, SkillSuggestionSource } from "@/lib/api";
+
+const SUGGESTION_SOURCE_LABEL: Record<SkillSuggestionSource, string> = {
+  position_target: "เป้าหมายตำแหน่ง",
+  mandatory_course: "คอร์สบังคับ",
+  team_learning: "ทีมกำลังเรียน",
+  team_assessed: "หัวหน้าเคยประเมิน",
+};
 
 type RuleForm = {
   passScore: number;
@@ -45,6 +52,10 @@ export function SkillPolicyRulesPanel({
   const [form, setForm] = useState<RuleForm>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [mustHavePick, setMustHavePick] = useState("");
+  // ทักษะที่เกี่ยวกับแผนก/ทีมนี้จริง (GET .../suggested-skills) — โหลดใหม่ทุกครั้ง
+  // ที่เปิดฟอร์มของแผนก
+  const [suggestions, setSuggestions] = useState<SkillSuggestion[]>([]);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
 
   const load = () => {
     setLoading(true);
@@ -82,7 +93,17 @@ export function SkillPolicyRulesPanel({
     setMustHavePick("");
     setError(null);
     setEditing(department);
+    setSuggestions([]);
+    setLoadingSuggestions(true);
+    api.skillWorkspace
+      .suggestedSkills(department)
+      .then(setSuggestions)
+      .catch(() => setSuggestions([]))
+      .finally(() => setLoadingSuggestions(false));
   };
+
+  const addMustHave = (...names: string[]) =>
+    setForm((f) => ({ ...f, mustHave: [...f.mustHave, ...names.filter((n) => n && !f.mustHave.includes(n))] }));
 
   const save = async () => {
     if (!editing) return;
@@ -111,6 +132,9 @@ export function SkillPolicyRulesPanel({
       setError(err.message);
     }
   };
+
+  const suggestedNames = new Set(suggestions.map((s) => s.skillName));
+  const pendingSuggestions = suggestions.filter((s) => !form.mustHave.includes(s.skillName));
 
   const numberField = (key: keyof RuleForm, label: string, min: number, max: number, hint: string) => (
     <label className="flex flex-col gap-1 text-[11.5px]">
@@ -194,23 +218,70 @@ export function SkillPolicyRulesPanel({
                         ))}
                         {form.mustHave.length === 0 && <span className="text-[10.5px] text-muted">ไม่มี</span>}
                       </div>
+                      <div className="rounded-lg border border-gray-200 bg-white p-2 mt-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                          <span className="text-[11px] font-semibold text-ink">แนะนำจากแผนก/ทีม {dept}</span>
+                          {pendingSuggestions.length > 0 && (
+                            <button
+                              onClick={() => addMustHave(...pendingSuggestions.map((s) => s.skillName))}
+                              className="text-[10.5px] font-semibold text-teal"
+                            >
+                              เพิ่มทั้งหมด ({pendingSuggestions.length})
+                            </button>
+                          )}
+                        </div>
+                        {loadingSuggestions ? (
+                          <span className="text-[10.5px] text-muted">กำลังโหลดทักษะของแผนก...</span>
+                        ) : suggestions.length === 0 ? (
+                          <span className="text-[10.5px] text-muted">
+                            ยังไม่มีทักษะที่ผูกกับแผนกนี้ (ตั้ง Target Level ตำแหน่ง, คอร์สบังคับ หรือ Skill Mapping ก่อน) — เลือกจากแคตตาล็อกด้านล่างได้
+                          </span>
+                        ) : pendingSuggestions.length === 0 ? (
+                          <span className="text-[10.5px] text-muted">เพิ่มทักษะที่แนะนำครบแล้ว</span>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {pendingSuggestions.map((s) => (
+                              <button
+                                key={s.skillName}
+                                onClick={() => addMustHave(s.skillName)}
+                                title={s.sources.map((src) => SUGGESTION_SOURCE_LABEL[src]).join(", ")}
+                                className="inline-flex items-center gap-1 rounded-full border border-teal/40 bg-[#F5F6F8] px-2 py-0.5 text-[11px] hover:bg-white"
+                              >
+                                <Plus size={11} />
+                                {s.skillName}
+                                <span className="text-[9.5px] text-muted">· {s.sources.map((src) => SUGGESTION_SOURCE_LABEL[src]).join(", ")}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                       <select
                         value={mustHavePick}
                         onChange={(e) => {
-                          const name = e.target.value;
-                          if (name && !form.mustHave.includes(name)) setForm({ ...form, mustHave: [...form.mustHave, name] });
+                          addMustHave(e.target.value);
                           setMustHavePick("");
                         }}
                         className="rounded-lg border border-gray-200 px-2.5 py-1.5 max-w-md"
                       >
-                        <option value="">+ เพิ่มทักษะบังคับ</option>
-                        {skills
-                          .filter((s) => !form.mustHave.includes(s.name))
-                          .map((s) => (
-                            <option key={s.skillId} value={s.name}>
-                              {s.competencyName ? `${s.competencyName} · ${s.name}` : s.name}
-                            </option>
-                          ))}
+                        <option value="">+ เพิ่มทักษะบังคับอื่น</option>
+                        {pendingSuggestions.length > 0 && (
+                          <optgroup label={`แนะนำจากแผนก/ทีม ${dept}`}>
+                            {pendingSuggestions.map((s) => (
+                              <option key={s.skillName} value={s.skillName}>
+                                {s.skillName}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        <optgroup label="ทักษะอื่นในแคตตาล็อก">
+                          {skills
+                            .filter((s) => !form.mustHave.includes(s.name) && !suggestedNames.has(s.name))
+                            .map((s) => (
+                              <option key={s.skillId} value={s.name}>
+                                {s.competencyName ? `${s.competencyName} · ${s.name}` : s.name}
+                              </option>
+                            ))}
+                        </optgroup>
                       </select>
                     </div>
                     <textarea

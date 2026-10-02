@@ -15,6 +15,8 @@ import { Enrollment } from "../enrollments/enrollment.entity";
 import { CourseMeta } from "../courses/course-meta.entity";
 import { CourseSkillWeight } from "../skill-mapping/course-skill-weight.entity";
 import { SkillEvidenceSourceService } from "./skill-evidence-source.service";
+import { SkillSuggestionService } from "./skill-suggestion.service";
+import { SkillTargetLevel } from "../skill-gap/skill-target-level.entity";
 
 @Module({
   imports: [
@@ -29,12 +31,14 @@ import { SkillEvidenceSourceService } from "./skill-evidence-source.service";
       Enrollment,
       CourseMeta,
       CourseSkillWeight,
+      // ทักษะแนะนำรายแผนก (SkillSuggestionService) — อ่านอย่างเดียว
+      SkillTargetLevel,
     ]),
     TeamModule,
     SkillEvaluationModule,
     DepartmentModule,
   ],
   controllers: [SkillWorkspaceController],
-  providers: [SkillWorkspaceService, SkillEvidenceSourceService],
+  providers: [SkillWorkspaceService, SkillEvidenceSourceService, SkillSuggestionService],
 })
 export class SkillWorkspaceModule {}

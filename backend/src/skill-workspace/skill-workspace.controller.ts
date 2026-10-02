@@ -5,6 +5,7 @@ import { Permission } from "../permissions/permission.guard";
 import { SkillWorkspaceService } from "./skill-workspace.service";
 import { SkillEvaluationService } from "../skill-evaluation/skill-evaluation.service";
 import { SKILL_PERM } from "./skill-permissions";
+import { SkillSuggestionService } from "./skill-suggestion.service";
 import { assertSkillSemantic } from "../competency/skill-semantics";
 
 class RecordAssessmentDto {
@@ -42,7 +43,11 @@ class UpsertRuleDto {
 // PUT  /skill-workspace/rules/:department         — แก้เกณฑ์รายแผนก (skill.manage_rules, admin)
 @Controller("skill-workspace")
 export class SkillWorkspaceController {
-  constructor(private readonly service: SkillWorkspaceService, private readonly evaluations: SkillEvaluationService) {}
+  constructor(
+    private readonly service: SkillWorkspaceService,
+    private readonly evaluations: SkillEvaluationService,
+    private readonly suggestions: SkillSuggestionService
+  ) {}
 
   // "rules" routes must be declared before ":employeeId" — Nest/Express match in
   // declaration order, so GET /skill-workspace/rules would otherwise be caught
@@ -52,6 +57,14 @@ export class SkillWorkspaceController {
   @Permission(SKILL_PERM.MANAGE_RULES)
   listRules() {
     return this.service.listRules();
+  }
+
+  // ทักษะที่เกี่ยวกับแผนก/ทีมนี้จริง — ใช้เป็นตัวเลือกแนะนำของ "ทักษะบังคับ"
+  @Get("rules/:department/suggested-skills")
+  @Roles("admin")
+  @Permission(SKILL_PERM.MANAGE_RULES)
+  suggestedSkills(@Param("department") department: string) {
+    return this.suggestions.suggestForDepartment(department);
   }
 
   @Put("rules/:department")

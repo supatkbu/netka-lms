@@ -1360,6 +1360,13 @@ export interface DepartmentSkillRule {
   updatedBy?: string;
 }
 
+export type SkillSuggestionSource = "position_target" | "mandatory_course" | "team_learning" | "team_assessed";
+
+export interface SkillSuggestion {
+  skillName: string;
+  sources: SkillSuggestionSource[];
+}
+
 export interface SkillScore {
   skillName: string;
   score: number;
@@ -3152,6 +3159,8 @@ export const api = {
     listRules: () => request<DepartmentSkillRule[]>("/skill-workspace/rules"),
     upsertRule: (department: string, data: Partial<DepartmentSkillRule>) =>
       request<DepartmentSkillRule>(`/skill-workspace/rules/${encodeURIComponent(department)}`, { method: "PUT", body: JSON.stringify(data) }),
+    suggestedSkills: (department: string) =>
+      request<SkillSuggestion[]>(`/skill-workspace/rules/${encodeURIComponent(department)}/suggested-skills`),
     deleteRule: (department: string) =>
       request<{ deleted: boolean }>(`/skill-workspace/rules/${encodeURIComponent(department)}`, { method: "DELETE" }),
   },
