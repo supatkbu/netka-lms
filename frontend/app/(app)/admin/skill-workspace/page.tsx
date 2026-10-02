@@ -217,7 +217,7 @@ export default function SkillWorkspacePage() {
             {[deptByUser[selectedUser.userId]?.position, deptByUser[selectedUser.userId]?.department].filter(Boolean).join(" · ") || "—"}
           </div>
 
-          {workspace && <SkillScoresPanel data={workspace} />}
+          {workspace && <SkillScoresPanel data={workspace} catalog={skillOptions} />}
 
           <div className="grid gap-4 md:grid-cols-2">
             <div>

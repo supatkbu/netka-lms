@@ -1367,6 +1367,31 @@ export interface SkillSuggestion {
   sources: SkillSuggestionSource[];
 }
 
+export interface SkillLearningPlanCourse {
+  courseId: string;
+  title: string;
+  level?: string;
+  hours?: number;
+  weight: number;
+  status: "passed" | "in-progress" | "overdue" | "not-enrolled";
+  // skill score after passing this course, by the department policy formula;
+  // null when already passed or when no approved policy applies
+  projectedScore: number | null;
+}
+
+export interface SkillLearningPlan {
+  employeeId: string;
+  skillName: string;
+  verificationStatus: "VERIFIED" | "UNVERIFIED" | "POLICY_APPLIED";
+  unavailableReason?: string;
+  passScore: number | null;
+  isMustHave: boolean;
+  currentScore: number | null;
+  managerScore: number | null;
+  courses: SkillLearningPlanCourse[];
+  projectedIfAllCompleted: number | null;
+}
+
 export interface SkillScore {
   skillName: string;
   score: number;
@@ -3159,6 +3184,8 @@ export const api = {
     listRules: () => request<DepartmentSkillRule[]>("/skill-workspace/rules"),
     upsertRule: (department: string, data: Partial<DepartmentSkillRule>) =>
       request<DepartmentSkillRule>(`/skill-workspace/rules/${encodeURIComponent(department)}`, { method: "PUT", body: JSON.stringify(data) }),
+    learningPlan: (employeeId: string, skillName: string) =>
+      request<SkillLearningPlan>(`/skill-workspace/${employeeId}/learning-plan/${encodeURIComponent(skillName)}`),
     suggestedSkills: (department: string) =>
       request<SkillSuggestion[]>(`/skill-workspace/rules/${encodeURIComponent(department)}/suggested-skills`),
     deleteRule: (department: string) =>

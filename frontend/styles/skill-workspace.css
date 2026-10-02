@@ -334,3 +334,16 @@
   font-size: 11px;
   margin-top: 2px;
 }
+
+/* Selected skill on the radar (opens its learning plan) */
+.sw-radar-label--clickable {
+  cursor: pointer;
+}
+.sw-radar-label--selected {
+  fill: var(--sw-teal);
+  font-weight: 700;
+}
+.sw-radar-handle--selected {
+  stroke: var(--sw-ink);
+  stroke-width: 3;
+}

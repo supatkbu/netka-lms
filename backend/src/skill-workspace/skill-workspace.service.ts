@@ -8,7 +8,7 @@ import { TeamService } from "../team/team.service";
 import { SkillEvaluationService } from "../skill-evaluation/skill-evaluation.service";
 import { assertSkillSemantic, isKpiSemanticSkill } from "../competency/skill-semantics";
 import { DepartmentService } from "../department/department.service";
-import { SkillEvidenceSourceService } from "./skill-evidence-source.service";
+import { SkillCourseOption, SkillEvidenceSourceService } from "./skill-evidence-source.service";
 import { computeSkillScores, SkillScoreSummary, WorkspaceEvidence } from "./skill-score-policy";
 
 @Injectable()
@@ -120,6 +120,50 @@ export class SkillWorkspaceService {
       `policy approved department=${department} by=${adminId ?? "unknown"} pass=${saved.passScore} covered=${saved.requiredCovered} months=${saved.reassessMonths} managerWeight=${saved.managerWeight} mustHave=${(saved.mustHave ?? []).length}`
     );
     return saved;
+  }
+
+  // "ต้องเรียนรู้อะไรเพิ่ม" สำหรับทักษะเดียว — คอร์สที่สร้างทักษะนี้ (Skill Mapping)
+  // พร้อมสถานะของพนักงาน และคะแนนคาดการณ์ถ้าเรียนผ่านคอร์สนั้น คำนวณด้วยสูตรเดียว
+  // กับนโยบายจริง (computeSkillScores) โดยเติมหลักฐาน "เรียนจบคอร์ส" สมมติเข้าไป —
+  // ไม่มีนโยบาย = ไม่มีคะแนน/คาดการณ์ (fail closed) แต่ยังบอกคอร์สที่ควรเรียนได้
+  async learningPlan(employeeId: string, skillName: string) {
+    assertSkillSemantic(skillName);
+    const [workspace, courses] = await Promise.all([
+      this.getWorkspace(employeeId),
+      this.evidenceSources?.coursesForSkill(employeeId, skillName) ?? Promise.resolve([] as SkillCourseOption[]),
+    ]);
+    const policy = workspace.policy;
+    const current = workspace.scores?.skills.find((s) => s.skillName === skillName) ?? null;
+    const project = (extra: SkillCourseOption[]): number | null => {
+      if (!policy) return null;
+      const now = new Date().toISOString();
+      const synthetic: WorkspaceEvidence[] = extra.map((c) => ({
+        evidenceId: `projected:${c.courseId}:${skillName}`,
+        employeeId,
+        skillName,
+        source: "course",
+        label: c.title,
+        score: 100,
+        weight: c.weight,
+        occurredAt: now,
+        derived: true,
+      }));
+      const result = computeSkillScores([...workspace.evidence, ...synthetic], policy);
+      return result.skills.find((s) => s.skillName === skillName)?.score ?? null;
+    };
+    const remaining = courses.filter((c) => c.status !== "passed");
+    return {
+      employeeId,
+      skillName,
+      verificationStatus: workspace.verificationStatus,
+      unavailableReason: workspace.unavailableReason,
+      passScore: policy?.passScore ?? null,
+      isMustHave: policy?.mustHave.includes(skillName) ?? false,
+      currentScore: current?.score ?? (policy ? 0 : null),
+      managerScore: current?.managerScore ?? null,
+      courses: courses.map((c) => ({ ...c, projectedScore: c.status === "passed" ? null : project([c]) })),
+      projectedIfAllCompleted: remaining.length ? project(remaining) : null,
+    };
   }
 
   // หลักฐานดิบทั้งหมด (บันทึกด้วยมือใน skill_evidence + อนุพันธ์จากผลสอบ/งานปฏิบัติ/

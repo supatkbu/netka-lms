@@ -90,6 +90,16 @@ export class SkillWorkspaceController {
     return this.service.getWorkspace(employeeId);
   }
 
+  // แผนการเรียนรู้ของทักษะเดียว (ทักษะที่เลือกบนเรดาร์ หรือทักษะที่อยากเพิ่ม) —
+  // สิทธิ์เดียวกับการดู workspace
+  @Get(":employeeId/learning-plan/:skillName")
+  async learningPlan(@Param("employeeId") employeeId: string, @Param("skillName") skillName: string, @Req() req: any) {
+    if (!(await this.service.canView(req.user?.sub, req.user?.roles, employeeId))) {
+      throw new ForbiddenException("ดู Skill Profile ได้เฉพาะของตัวเอง, ของทีม (หัวหน้างาน), หรือ admin เท่านั้น");
+    }
+    return this.service.learningPlan(employeeId, skillName);
+  }
+
   @Post(":employeeId/assessments")
   @Permission(SKILL_PERM.ASSESS)
   async recordAssessment(@Param("employeeId") employeeId: string, @Body() dto: RecordAssessmentDto, @Req() req: any) {

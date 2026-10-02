@@ -11,6 +11,15 @@ import { SkillEvaluationService } from "../skill-evaluation/skill-evaluation.ser
 import { isKpiSemanticSkill } from "../competency/skill-semantics";
 import { WorkspaceEvidence } from "./skill-score-policy";
 
+export interface SkillCourseOption {
+  courseId: string;
+  title: string;
+  level?: string;
+  hours?: number;
+  weight: number;
+  status: "passed" | "in-progress" | "overdue" | "not-enrolled";
+}
+
 // Skill Workspace Phase 2 — หลักฐานทักษะ "อนุพันธ์" จากข้อมูลจริงที่ระบบเก็บอยู่แล้ว
 // (ผลสอบ, งานปฏิบัติ, การเรียนจบคอร์สที่ map ทักษะไว้, ผลประเมินหัวหน้า) — คำนวณตอน
 // อ่านทุกครั้ง ไม่เขียนลง skill_evidence: ไม่ต้อง backfill/hook ข้ามโมดูล ไม่ต้องเปลี่ยน
@@ -36,6 +45,40 @@ export class SkillEvidenceSourceService {
       this.fromManagerEvaluations(employeeId),
     ]);
     return [...quiz, ...practical, ...course, ...manager].filter((e) => !isKpiSemanticSkill(e.skillName));
+  }
+
+  // คอร์สที่ "สร้าง" ทักษะนี้ตาม Skill Mapping (course_skill_weights) — เฉพาะคอร์สที่
+  // เผยแพร่แล้ว พร้อมสถานะการเรียนของพนักงานคนนี้ ใช้ทำ "แผนการเรียนรู้" บนเรดาร์
+  async coursesForSkill(employeeId: string, skillName: string): Promise<SkillCourseOption[]> {
+    const weights = (await this.courseSkillWeightRepo.findBy({ skillName })).filter((w) => w.weight > 0);
+    if (weights.length === 0) return [];
+    const courseIds = weights.map((w) => w.courseId);
+    const [metas, enrollments] = await Promise.all([
+      this.courseMetaRepo.findBy({ courseId: In(courseIds) }),
+      this.enrollmentRepo.find({ where: { userId: employeeId, courseId: In(courseIds) } }),
+    ]);
+    const metaById = new Map(metas.map((m) => [m.courseId, m]));
+    const statusRank = { passed: 3, "in-progress": 2, overdue: 1, withdrawn: 0 } as Record<string, number>;
+    const enrollmentByCourse = new Map<string, string>();
+    for (const e of enrollments) {
+      const cur = enrollmentByCourse.get(e.courseId);
+      if (!cur || (statusRank[e.status] ?? 0) > (statusRank[cur] ?? 0)) enrollmentByCourse.set(e.courseId, e.status);
+    }
+    return weights
+      .filter((w) => metaById.get(w.courseId)?.status === "published")
+      .map((w) => {
+        const meta = metaById.get(w.courseId)!;
+        const status = enrollmentByCourse.get(w.courseId);
+        return {
+          courseId: w.courseId,
+          title: meta.titleTh || w.courseId,
+          level: meta.level,
+          hours: meta.hours,
+          weight: w.weight,
+          status: status === "passed" || status === "in-progress" || status === "overdue" ? status : "not-enrolled",
+        } as SkillCourseOption;
+      })
+      .sort((a, b) => b.weight - a.weight || (a.level ?? "").localeCompare(b.level ?? ""));
   }
 
   private async courseTitles(courseIds: string[]): Promise<Map<string, string>> {

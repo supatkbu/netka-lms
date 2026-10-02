@@ -65,3 +65,44 @@ describe("SkillWorkspaceService.getWorkspace policy gate", () => {
     expect(result.scores?.ready).toBe(true);
   });
 });
+
+describe("SkillWorkspaceService.learningPlan", () => {
+  const rule = { department: "Solution", passScore: 65, requiredCovered: 1, reassessMonths: 12, managerWeight: 40, mustHave: ["Networking"] };
+  const courses = [
+    { courseId: "c1", title: "Network 101", weight: 60, status: "not-enrolled" },
+    { courseId: "c2", title: "Network 201", weight: 40, status: "passed" },
+  ];
+  const make = (withRule: boolean) => {
+    const sources = {
+      deriveForUser: jest.fn().mockResolvedValue([
+        // already passed c2 (weight 40) -> course component 40
+        { evidenceId: "course:e2:Networking", employeeId: "u1", skillName: "Networking", source: "course", label: "x", score: 100, weight: 40, occurredAt: new Date().toISOString(), derived: true },
+      ]),
+      coursesForSkill: jest.fn().mockResolvedValue(courses),
+    } as any;
+    return new SkillWorkspaceService(
+      { find: jest.fn().mockResolvedValue([]) } as any,
+      { find: jest.fn().mockResolvedValue([]) } as any,
+      { findOneBy: jest.fn().mockResolvedValue(withRule ? rule : null) } as any,
+      {} as any,
+      { listForUser: jest.fn().mockResolvedValue([]) } as any,
+      sources,
+      { getUserDepartment: jest.fn().mockResolvedValue({ department: "Solution" }) } as any
+    );
+  };
+
+  it("projects the skill score after completing each remaining course using the policy formula", async () => {
+    const plan = await make(true).learningPlan("u1", "Networking");
+    expect(plan).toMatchObject({ currentScore: 40, passScore: 65, isMustHave: true, projectedIfAllCompleted: 100 });
+    expect(plan.courses.find((c) => c.courseId === "c1")?.projectedScore).toBe(100); // 40 + 60 = 100
+    expect(plan.courses.find((c) => c.courseId === "c2")?.projectedScore).toBeNull(); // already passed
+  });
+
+  it("still lists courses but gives no scores without an approved policy", async () => {
+    const plan = await make(false).learningPlan("u1", "Networking");
+    expect(plan.verificationStatus).toBe("UNVERIFIED");
+    expect(plan.currentScore).toBeNull();
+    expect(plan.courses).toHaveLength(2);
+    expect(plan.courses.every((c) => c.projectedScore === null)).toBe(true);
+  });
+});

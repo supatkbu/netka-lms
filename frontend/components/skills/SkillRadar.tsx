@@ -10,6 +10,9 @@ interface SkillRadarProps {
   // ได้ถูกบันทึกที่ไหนทั้งสิ้น (ดูคอมเมนต์ในหน้า page.tsx ว่าทำไมถึงตั้งใจไม่ทำให้
   // การลากบันทึกคะแนนจริง — การประเมินจริงต้องผ่านหัวหน้างานเท่านั้น)
   onSimulate?: (next: SkillArea[]) => void;
+  // คลิกชื่อทักษะ/จุดบนแกน = เลือกทักษะนั้น (เช่น เพื่อดู "ต้องเรียนรู้อะไรเพิ่ม")
+  selectedSkill?: string;
+  onSelect?: (skillName: string) => void;
 }
 
 const SIZE = 360;
@@ -50,7 +53,7 @@ function scoreFromPointer(clientX: number, clientY: number, svgEl: SVGSVGElement
 // Skill Workspace — เรดาร์ชาร์ตวาดเองด้วย SVG ล้วน (ไม่พึ่ง chart library ตามที่
 // เอกสารออกแบบกำหนด) ลากจุดบนแกนไหนก็ได้เพื่อ "จำลอง" ว่าถ้าคะแนนทักษะนั้นเปลี่ยน
 // ไป Priority/Unlocks จะเปลี่ยนตามอย่างไร — ไม่บันทึกอะไรจริง (ดู onSimulate)
-export default function SkillRadar({ areas, onSimulate }: SkillRadarProps) {
+export default function SkillRadar({ areas, onSimulate, selectedSkill, onSelect }: SkillRadarProps) {
   const [simulated, setSimulated] = useState<number[] | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const draggingIndex = useRef<number | null>(null);
@@ -63,6 +66,7 @@ export default function SkillRadar({ areas, onSimulate }: SkillRadarProps) {
   const handlePointerDown = (index: number) => (e: React.PointerEvent) => {
     (e.target as Element).setPointerCapture(e.pointerId);
     draggingIndex.current = index;
+    onSelect?.(areas[index].skillName);
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
@@ -111,7 +115,8 @@ export default function SkillRadar({ areas, onSimulate }: SkillRadarProps) {
             <g key={a.skillName}>
               <line className="sw-radar-axis" x1={CENTER} y1={CENTER} x2={outer.x} y2={outer.y} />
               <text
-                className="sw-radar-label"
+                className={`sw-radar-label ${onSelect ? "sw-radar-label--clickable" : ""} ${selectedSkill === a.skillName ? "sw-radar-label--selected" : ""}`}
+                onClick={onSelect ? () => onSelect(a.skillName) : undefined}
                 x={labelPoint.x}
                 y={labelPoint.y}
                 textAnchor={Math.abs(labelPoint.x - CENTER) < 4 ? "middle" : labelPoint.x > CENTER ? "start" : "end"}
@@ -131,7 +136,7 @@ export default function SkillRadar({ areas, onSimulate }: SkillRadarProps) {
           return (
             <circle
               key={a.skillName}
-              className="sw-radar-handle"
+              className={`sw-radar-handle ${selectedSkill === a.skillName ? "sw-radar-handle--selected" : ""}`}
               cx={p.x}
               cy={p.y}
               r={7}
