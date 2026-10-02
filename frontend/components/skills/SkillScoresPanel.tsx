@@ -2,6 +2,12 @@
 
 import { CheckCircle2, XCircle } from "lucide-react";
 import { SkillWorkspaceData } from "@/lib/api";
+import SkillRadar from "./SkillRadar";
+
+// เรดาร์อ่านไม่ออกเมื่อแกนเยอะเกิน — แสดงสูงสุด 12 ทักษะ (ทักษะบังคับก่อน แล้วตาม
+// คะแนน) ที่เหลือยังอยู่ครบในตารางด้านล่าง; ต่ำกว่า 3 แกนวาดเป็นรูปหลายเหลี่ยมไม่ได้
+const RADAR_MAX_AXES = 12;
+const RADAR_MIN_AXES = 3;
 
 const BASIS_LABEL: Record<string, string> = {
   blended: "หัวหน้า + การเรียนรู้",
@@ -30,6 +36,9 @@ export function SkillScoresPanel({ data }: { data: SkillWorkspaceData }) {
   }
 
   const { scores, policy } = data;
+  const radarSkills = [...scores.skills]
+    .sort((a, b) => Number(policy.mustHave.includes(b.skillName)) - Number(policy.mustHave.includes(a.skillName)) || b.score - a.score)
+    .slice(0, RADAR_MAX_AXES);
   return (
     <div className="rounded-xl border border-gray-200 p-3 mb-4">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -49,6 +58,16 @@ export function SkillScoresPanel({ data }: { data: SkillWorkspaceData }) {
           <span className="text-red"> · ทักษะบังคับที่ยังไม่ผ่าน: {scores.mustHaveMissing.join(", ")}</span>
         )}
       </div>
+      {scores.skills.length >= RADAR_MIN_AXES && (
+        <div className="mb-3">
+          <SkillRadar areas={radarSkills.map((s) => ({ skillName: s.skillName, score: s.score, targetLevel: policy.passScore }))} />
+          <div className="text-[10.5px] text-muted text-center">
+            เส้นประ = เกณฑ์ผ่าน {policy.passScore} คะแนน
+            {scores.skills.length > RADAR_MAX_AXES && ` · แสดง ${RADAR_MAX_AXES} จาก ${scores.skills.length} ทักษะ (ดูทั้งหมดในตาราง)`}
+            {" · ลากจุดเพื่อจำลองได้ ไม่บันทึกจริง"}
+          </div>
+        </div>
+      )}
       {scores.skills.length === 0 ? (
         <div className="text-[12px] text-muted">ยังไม่มีหลักฐานภายในช่วงเวลาของนโยบาย</div>
       ) : (

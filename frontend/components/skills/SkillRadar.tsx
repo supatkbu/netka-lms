@@ -23,6 +23,10 @@ function pointFor(index: number, count: number, value: number) {
   return { x: CENTER + r * Math.cos(angle), y: CENTER + r * Math.sin(angle), angle };
 }
 
+// ชื่อทักษะยาวจะล้นขอบ SVG — ตัดให้สั้นแล้วแสดงชื่อเต็มใน <title> แทน
+const LABEL_MAX = 16;
+const shortLabel = (name: string) => (name.length > LABEL_MAX ? `${name.slice(0, LABEL_MAX - 1)}…` : name);
+
 function polygonPoints(values: number[]) {
   return values.map((v, i) => pointFor(i, values.length, v)).map((p) => `${p.x},${p.y}`).join(" ");
 }
@@ -112,7 +116,8 @@ export default function SkillRadar({ areas, onSimulate }: SkillRadarProps) {
                 y={labelPoint.y}
                 textAnchor={Math.abs(labelPoint.x - CENTER) < 4 ? "middle" : labelPoint.x > CENTER ? "start" : "end"}
               >
-                {a.skillName}
+                <title>{a.skillName}</title>
+                {shortLabel(a.skillName)}
               </text>
             </g>
           );
