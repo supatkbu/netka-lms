@@ -1,0 +1,244 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { X } from "lucide-react";
+import { api, CompetencySkill, DepartmentSkillRule } from "@/lib/api";
+
+type RuleForm = {
+  passScore: number;
+  requiredCovered: number;
+  reassessMonths: number;
+  managerWeight: number;
+  mustHave: string[];
+  note: string;
+};
+
+// ค่าเริ่มต้นในฟอร์มเท่านั้น (ตรงกับ default ของ department_skill_rules) — ไม่มีผล
+// อะไรจนกว่าแอดมินจะกด "บันทึกและอนุมัตินโยบาย" เอง
+const EMPTY_FORM: RuleForm = { passScore: 65, requiredCovered: 6, reassessMonths: 12, managerWeight: 40, mustHave: [], note: "" };
+
+function formatDate(iso?: string) {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleDateString("th-TH", { year: "numeric", month: "short", day: "numeric" });
+  } catch {
+    return iso;
+  }
+}
+
+// Skill Workspace Phase 3 — นโยบายรวมคะแนนรายแผนก การบันทึก = แอดมินอนุมัตินโยบาย
+// ของแผนกนั้น (คะแนนรวมของพนักงานแผนกนั้นเริ่มแสดงทันที); "ถอนการอนุมัติ" = ลบแถว
+// นโยบาย กลับเป็นไม่แสดงคะแนน
+export function SkillPolicyRulesPanel({
+  departments,
+  skills,
+  nameByUserId,
+}: {
+  departments: string[];
+  skills: CompetencySkill[];
+  nameByUserId: Record<string, string>;
+}) {
+  const [rules, setRules] = useState<DepartmentSkillRule[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [form, setForm] = useState<RuleForm>(EMPTY_FORM);
+  const [saving, setSaving] = useState(false);
+  const [mustHavePick, setMustHavePick] = useState("");
+
+  const load = () => {
+    setLoading(true);
+    return api.skillWorkspace
+      .listRules()
+      .then(setRules)
+      .catch((err) => setError(err.message))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const ruleByDept = useMemo(() => new Map(rules.map((r) => [r.department, r])), [rules]);
+  const allDepartments = useMemo(
+    () => [...new Set([...departments, ...rules.map((r) => r.department)])].sort((a, b) => a.localeCompare(b)),
+    [departments, rules]
+  );
+
+  const startEdit = (department: string) => {
+    const rule = ruleByDept.get(department);
+    setForm(
+      rule
+        ? {
+            passScore: rule.passScore,
+            requiredCovered: rule.requiredCovered,
+            reassessMonths: rule.reassessMonths,
+            managerWeight: rule.managerWeight,
+            mustHave: rule.mustHave ?? [],
+            note: rule.note ?? "",
+          }
+        : EMPTY_FORM
+    );
+    setMustHavePick("");
+    setError(null);
+    setEditing(department);
+  };
+
+  const save = async () => {
+    if (!editing) return;
+    if (!window.confirm(`ยืนยันอนุมัตินโยบายรวมคะแนนของแผนก ${editing}?\nคะแนนทักษะของพนักงานแผนกนี้จะเริ่มแสดงตามนโยบายนี้ทันที`)) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await api.skillWorkspace.upsertRule(editing, { ...form, note: form.note || undefined });
+      await load();
+      setEditing(null);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const revoke = async (department: string) => {
+    if (!window.confirm(`ถอนการอนุมัตินโยบายของแผนก ${department}?\nคะแนนทักษะของแผนกนี้จะหยุดแสดง (หลักฐานดิบไม่ถูกลบ)`)) return;
+    setError(null);
+    try {
+      await api.skillWorkspace.deleteRule(department);
+      await load();
+      if (editing === department) setEditing(null);
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const numberField = (key: keyof RuleForm, label: string, min: number, max: number, hint: string) => (
+    <label className="flex flex-col gap-1 text-[11.5px]">
+      <span className="font-semibold text-ink">{label}</span>
+      <input
+        type="number"
+        min={min}
+        max={max}
+        value={form[key] as number}
+        onChange={(e) => setForm({ ...form, [key]: Math.min(max, Math.max(min, Number(e.target.value) || 0)) })}
+        className="rounded-lg border border-gray-200 px-2.5 py-1.5"
+      />
+      <span className="text-[10.5px] text-muted">{hint}</span>
+    </label>
+  );
+
+  return (
+    <div className="sw-card">
+      <div className="text-[14px] font-bold text-ink mb-1">นโยบายรวมคะแนนรายแผนก</div>
+      <p className="text-[11.5px] text-muted mb-3">
+        คะแนนทักษะของพนักงานจะแสดงเฉพาะแผนกที่แอดมินบันทึกนโยบายไว้แล้ว การบันทึกถือเป็นการอนุมัตินโยบายของแผนกนั้น
+      </p>
+      {error && <div className="text-[12px] text-red bg-redbg rounded-lg px-3 py-2 mb-3">{error}</div>}
+      {loading ? (
+        <div className="text-[12px] text-muted">กำลังโหลดนโยบาย...</div>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {allDepartments.map((dept) => {
+            const rule = ruleByDept.get(dept);
+            return (
+              <div key={dept} className="rounded-lg border border-gray-200 p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[12.5px] font-semibold text-ink">{dept}</span>
+                    {rule ? (
+                      <span className="ml-2 rounded-full bg-green-100 px-2 py-0.5 text-[10.5px] font-bold text-green-800">อนุมัติแล้ว</span>
+                    ) : (
+                      <span className="ml-2 rounded-full bg-gray-100 px-2 py-0.5 text-[10.5px] text-gray-600">ยังไม่มีนโยบาย</span>
+                    )}
+                  </div>
+                  <div className="flex gap-2">
+                    <button onClick={() => startEdit(dept)} className="rounded-lg border border-gray-200 px-2.5 py-1 text-[11px] font-semibold">
+                      {rule ? "แก้ไข" : "ตั้งนโยบาย"}
+                    </button>
+                    {rule && (
+                      <button onClick={() => revoke(dept)} className="rounded-lg border border-red-200 px-2.5 py-1 text-[11px] font-semibold text-red">
+                        ถอนการอนุมัติ
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {rule && (
+                  <div className="text-[11px] text-muted mt-1">
+                    ผ่าน ≥ {rule.passScore} · ต้องผ่าน {rule.requiredCovered} ทักษะ · นับ {rule.reassessMonths} เดือน · น้ำหนักหัวหน้า {rule.managerWeight}%
+                    {rule.mustHave?.length ? ` · บังคับ ${rule.mustHave.length} ทักษะ` : ""}
+                    {rule.updatedAt && ` · อนุมัติโดย ${nameByUserId[rule.updatedBy ?? ""] ?? rule.updatedBy ?? "—"} ${formatDate(rule.updatedAt)}`}
+                  </div>
+                )}
+
+                {editing === dept && (
+                  <div className="rounded-xl bg-[#F5F6F8] p-3 mt-2.5 flex flex-col gap-3">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {numberField("passScore", "คะแนนผ่านต่อทักษะ", 0, 100, "ทักษะนับว่าผ่านเมื่อคะแนนรวม ≥ ค่านี้")}
+                      {numberField("requiredCovered", "จำนวนทักษะที่ต้องผ่าน", 0, 100, "ผ่านเกณฑ์แผนกเมื่อผ่านอย่างน้อยกี่ทักษะ")}
+                      {numberField("reassessMonths", "รอบประเมิน (เดือน)", 1, 120, "นับเฉพาะหลักฐานภายในกี่เดือนล่าสุด")}
+                      {numberField("managerWeight", "น้ำหนักผลประเมินหัวหน้า (%)", 0, 100, "ส่วนที่เหลือมาจากแบบทดสอบ/งานปฏิบัติ/คอร์ส")}
+                    </div>
+                    <div className="flex flex-col gap-1 text-[11.5px]">
+                      <span className="font-semibold text-ink">ทักษะบังคับ (ต้องผ่านทุกข้อ)</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {form.mustHave.map((name) => (
+                          <span key={name} className="inline-flex items-center gap-1 rounded-full bg-white border border-gray-200 px-2 py-0.5 text-[11px]">
+                            {name}
+                            <button
+                              onClick={() => setForm({ ...form, mustHave: form.mustHave.filter((n) => n !== name) })}
+                              aria-label={`ลบ ${name}`}
+                            >
+                              <X size={11} />
+                            </button>
+                          </span>
+                        ))}
+                        {form.mustHave.length === 0 && <span className="text-[10.5px] text-muted">ไม่มี</span>}
+                      </div>
+                      <select
+                        value={mustHavePick}
+                        onChange={(e) => {
+                          const name = e.target.value;
+                          if (name && !form.mustHave.includes(name)) setForm({ ...form, mustHave: [...form.mustHave, name] });
+                          setMustHavePick("");
+                        }}
+                        className="rounded-lg border border-gray-200 px-2.5 py-1.5 max-w-md"
+                      >
+                        <option value="">+ เพิ่มทักษะบังคับ</option>
+                        {skills
+                          .filter((s) => !form.mustHave.includes(s.name))
+                          .map((s) => (
+                            <option key={s.skillId} value={s.name}>
+                              {s.competencyName ? `${s.competencyName} · ${s.name}` : s.name}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <textarea
+                      value={form.note}
+                      onChange={(e) => setForm({ ...form, note: e.target.value })}
+                      placeholder="หมายเหตุ / ที่มาของการอนุมัติ (ไม่บังคับ)"
+                      rows={2}
+                      className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-[11.5px]"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        onClick={save}
+                        disabled={saving}
+                        className="rounded-lg px-3 py-1.5 bg-teal text-white text-[11.5px] font-bold disabled:opacity-50"
+                      >
+                        {saving ? "กำลังบันทึก..." : "บันทึกและอนุมัตินโยบาย"}
+                      </button>
+                      <button onClick={() => setEditing(null)} className="rounded-lg px-3 py-1.5 border border-gray-200 text-[11.5px]">
+                        ยกเลิก
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -17,3 +17,51 @@ describe("SkillWorkspaceService individual evidence authorization", () => {
     await expect(makeService({ managerId: "manager-1" }).service.canView("manager-1", ["manager"], "employee-1")).resolves.toBe(true);
   });
 });
+
+describe("SkillWorkspaceService.getWorkspace policy gate", () => {
+  const derived = [
+    {
+      evidenceId: "manager:e1",
+      employeeId: "u1",
+      skillName: "Networking",
+      source: "manager",
+      label: "หัวหน้าประเมิน",
+      score: 80,
+      weight: 1,
+      occurredAt: new Date().toISOString(),
+      derived: true,
+    },
+  ];
+  const makeService = (rule: any, department: string | null = "Solution") => {
+    const evidenceRepo = { find: jest.fn().mockResolvedValue([]) } as any;
+    const historyRepo = { find: jest.fn().mockResolvedValue([]) } as any;
+    const ruleRepo = { findOneBy: jest.fn().mockResolvedValue(rule) } as any;
+    const evaluations = { listForUser: jest.fn().mockResolvedValue([]) } as any;
+    const sources = { deriveForUser: jest.fn().mockResolvedValue(derived) } as any;
+    const departments = { getUserDepartment: jest.fn().mockResolvedValue(department ? { department } : null) } as any;
+    return new SkillWorkspaceService(evidenceRepo, historyRepo, ruleRepo, {} as any, evaluations, sources, departments);
+  };
+
+  it("fails closed (no scores) when the employee's department has no approved policy", async () => {
+    const result = await makeService(null).getWorkspace("u1");
+    expect(result.verificationStatus).toBe("UNVERIFIED");
+    expect(result.scores).toBeNull();
+    expect(result.evidence).toHaveLength(1); // raw evidence still visible
+    expect(result.unavailableReason).toContain("Solution");
+  });
+
+  it("fails closed when the employee has no department", async () => {
+    const result = await makeService({ department: "Solution" }, null).getWorkspace("u1");
+    expect(result.verificationStatus).toBe("UNVERIFIED");
+    expect(result.scores).toBeNull();
+  });
+
+  it("applies the approved department policy", async () => {
+    const rule = { department: "Solution", passScore: 65, requiredCovered: 1, reassessMonths: 12, managerWeight: 40, mustHave: [], updatedBy: "admin-1" };
+    const result = await makeService(rule).getWorkspace("u1");
+    expect(result.verificationStatus).toBe("POLICY_APPLIED");
+    expect(result.policy).toMatchObject({ department: "Solution", approvedBy: "admin-1" });
+    expect(result.scores?.skills[0]).toMatchObject({ skillName: "Networking", score: 80, basis: "manager_only", passed: true });
+    expect(result.scores?.ready).toBe(true);
+  });
+});

@@ -1329,8 +1329,11 @@ export interface SkillEvidence {
   occurredAt: string;
   refType?: string;
   refId?: string;
-  createdAt: string;
-  updatedAt: string;
+  // true = derived at read time from quiz/practical/course/manager data
+  // (Skill Workspace Phase 2), false = a row stored in skill_evidence
+  derived?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface SkillHistoryPoint {
@@ -1351,14 +1354,44 @@ export interface DepartmentSkillRule {
   managerWeight: number;
   mustHave: string[];
   note?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  createdBy?: string;
+  updatedBy?: string;
+}
+
+export interface SkillScore {
+  skillName: string;
+  score: number;
+  basis: "blended" | "manager_only" | "learning_only";
+  managerScore: number | null;
+  learningScore: number | null;
+  components: Partial<Record<"quiz" | "practical" | "course" | "external", number>>;
+  evidenceCount: number;
+  lastEvidenceAt: string;
+  passed: boolean;
+}
+
+export interface SkillScoreSummary {
+  skills: SkillScore[];
+  passedCount: number;
+  requiredCovered: number;
+  mustHaveMissing: string[];
+  ready: boolean;
+  windowStart: string;
 }
 
 export interface SkillWorkspaceData {
   employeeId: string;
+  department?: string | null;
   evidence: SkillEvidence[];
   history: SkillHistoryPoint[];
   isMock: boolean;
-  verificationStatus: "VERIFIED" | "UNVERIFIED";
+  // POLICY_APPLIED only when the employee's department has an admin-approved
+  // department_skill_rules row; otherwise UNVERIFIED and scores is null.
+  verificationStatus: "VERIFIED" | "UNVERIFIED" | "POLICY_APPLIED";
+  policy?: (Omit<DepartmentSkillRule, "id"> & { approvedBy: string | null; approvedAt: string }) | null;
+  scores?: SkillScoreSummary | null;
   unavailableReason?: string;
 }
 
@@ -3108,11 +3141,10 @@ export const api = {
   },
   // Skill Workspace (/admin/skill-workspace) — real endpoints backed by
   // skill_evidence/skill_history/department_skill_rules (backend/src/skill-workspace).
-  // skill_evidence stays empty until a real evidence source is wired up, but
-  // getWorkspace's history now also folds in manager_skill_evaluations
-  // (SkillWorkspaceService.listHistory) so admin sees evaluations recorded
-  // either here or from /manager/members. recordAssessment is called from
-  // the admin page's own "บันทึกผลประเมินทักษะ" form.
+  // evidence = stored skill_evidence rows + evidence derived at read time from
+  // quiz/practical/course-completion/manager-evaluation data; history also
+  // folds in manager_skill_evaluations. Scores are computed only under an
+  // admin-approved department policy (rules endpoints below).
   skillWorkspace: {
     getWorkspace: (employeeId: string) => request<SkillWorkspaceData>(`/skill-workspace/${employeeId}`),
     recordAssessment: (employeeId: string, data: { skillName: string; score: number; comment?: string }) =>
@@ -3120,5 +3152,7 @@ export const api = {
     listRules: () => request<DepartmentSkillRule[]>("/skill-workspace/rules"),
     upsertRule: (department: string, data: Partial<DepartmentSkillRule>) =>
       request<DepartmentSkillRule>(`/skill-workspace/rules/${encodeURIComponent(department)}`, { method: "PUT", body: JSON.stringify(data) }),
+    deleteRule: (department: string) =>
+      request<{ deleted: boolean }>(`/skill-workspace/rules/${encodeURIComponent(department)}`, { method: "DELETE" }),
   },
 };

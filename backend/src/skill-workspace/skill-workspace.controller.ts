@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, Param, Post, Put, Query, Req } from "@nestjs/common";
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Post, Put, Req } from "@nestjs/common";
 import { IsArray, IsNotEmpty, IsNumber, IsOptional, IsString, Max, Min } from "class-validator";
 import { Roles } from "../auth/roles.guard";
 import { Permission } from "../permissions/permission.guard";
@@ -59,6 +59,14 @@ export class SkillWorkspaceController {
   @Permission(SKILL_PERM.MANAGE_RULES)
   upsertRule(@Param("department") department: string, @Body() dto: UpsertRuleDto, @Req() req: any) {
     return this.service.upsertRule(department, dto, req.user?.sub);
+  }
+
+  // ถอนการอนุมัตินโยบายของแผนก — คะแนนรวมของแผนกนั้นหยุดแสดงทันที
+  @Delete("rules/:department")
+  @Roles("admin")
+  @Permission(SKILL_PERM.MANAGE_RULES)
+  deleteRule(@Param("department") department: string, @Req() req: any) {
+    return this.service.deleteRule(department, req.user?.sub);
   }
 
   @Get(":employeeId")

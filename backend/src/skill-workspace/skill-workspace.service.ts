@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable, Logger } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { SkillEvidence } from "./skill-evidence.entity";
@@ -7,15 +7,22 @@ import { DepartmentSkillRule } from "./department-skill-rule.entity";
 import { TeamService } from "../team/team.service";
 import { SkillEvaluationService } from "../skill-evaluation/skill-evaluation.service";
 import { assertSkillSemantic, isKpiSemanticSkill } from "../competency/skill-semantics";
+import { DepartmentService } from "../department/department.service";
+import { SkillEvidenceSourceService } from "./skill-evidence-source.service";
+import { computeSkillScores, SkillScoreSummary, WorkspaceEvidence } from "./skill-score-policy";
 
 @Injectable()
 export class SkillWorkspaceService {
+  private readonly logger = new Logger(SkillWorkspaceService.name);
+
   constructor(
     @InjectRepository(SkillEvidence) private evidenceRepo: Repository<SkillEvidence>,
     @InjectRepository(SkillHistory) private historyRepo: Repository<SkillHistory>,
     @InjectRepository(DepartmentSkillRule) private ruleRepo: Repository<DepartmentSkillRule>,
     private team: TeamService,
-    private evaluations?: SkillEvaluationService
+    private evaluations?: SkillEvaluationService,
+    private evidenceSources?: SkillEvidenceSourceService,
+    private departments?: DepartmentService
   ) {}
 
   // เหมือน SkillEvaluationService.canEvaluate/canView (skill-evaluation/skill-evaluation.service.ts)
@@ -78,6 +85,15 @@ export class SkillWorkspaceService {
     return rows.map((row) => ({ ...row, mustHave: (row.mustHave ?? []).filter((skill) => !isKpiSemanticSkill(skill)) }));
   }
 
+  // ลบนโยบายของแผนก = ถอนการอนุมัติ — หน้า Skill Workspace กลับไปไม่แสดงคะแนนรวม
+  // ของพนักงานแผนกนั้นทันที (fail closed) หลักฐานดิบไม่ถูกลบ
+  async deleteRule(department: string, adminId?: string): Promise<{ deleted: boolean }> {
+    const result = await this.ruleRepo.delete({ department });
+    const deleted = (result.affected ?? 0) > 0;
+    if (deleted) this.logger.log(`policy revoked department=${department} by=${adminId ?? "unknown"}`);
+    return { deleted };
+  }
+
   getRule(department: string): Promise<DepartmentSkillRule | null> {
     return this.ruleRepo.findOneBy({ department });
   }
@@ -87,6 +103,7 @@ export class SkillWorkspaceService {
     dto: Partial<DepartmentSkillRule>,
     adminId?: string
   ): Promise<DepartmentSkillRule> {
+    if (!department?.trim()) throw new BadRequestException("department is required");
     for (const skillName of dto.mustHave ?? []) {
       assertSkillSemantic(skillName);
     }
@@ -98,21 +115,69 @@ export class SkillWorkspaceService {
       updatedBy: adminId,
       createdBy: existing?.createdBy ?? adminId,
     });
-    return this.ruleRepo.save(merged);
+    const saved = await this.ruleRepo.save(merged);
+    this.logger.log(
+      `policy approved department=${department} by=${adminId ?? "unknown"} pass=${saved.passScore} covered=${saved.requiredCovered} months=${saved.reassessMonths} managerWeight=${saved.managerWeight} mustHave=${(saved.mustHave ?? []).length}`
+    );
+    return saved;
   }
 
-  // Raw evidence/history remain visible for audit, but no employee score is
-  // inferred. The response is explicitly UNVERIFIED until AG25 certification
-  // and an approved aggregation policy are available.
+  // หลักฐานดิบทั้งหมด (บันทึกด้วยมือใน skill_evidence + อนุพันธ์จากผลสอบ/งานปฏิบัติ/
+  // คอร์สที่เรียนจบ/ผลประเมินหัวหน้า) แสดงเสมอเพื่อการตรวจสอบ แต่ "คะแนนรวม" จะคำนวณ
+  // เฉพาะเมื่อแผนกของพนักงานมีนโยบายใน department_skill_rules ที่แอดมินบันทึก (=อนุมัติ)
+  // แล้วเท่านั้น — ไม่มีนโยบาย = UNVERIFIED ไม่สร้างคะแนนขึ้นเอง
   async getWorkspace(employeeId: string) {
-    const [evidence, history] = await Promise.all([this.listEvidence(employeeId), this.listHistory(employeeId)]);
+    const [stored, derived, history, userDept] = await Promise.all([
+      this.listEvidence(employeeId),
+      this.evidenceSources?.deriveForUser(employeeId) ?? Promise.resolve([] as WorkspaceEvidence[]),
+      this.listHistory(employeeId),
+      this.departments?.getUserDepartment(employeeId) ?? Promise.resolve(null),
+    ]);
+    const evidence: WorkspaceEvidence[] = [
+      ...stored.map((e) => ({
+        evidenceId: e.evidenceId,
+        employeeId: e.employeeId,
+        skillName: e.skillName,
+        source: e.source,
+        label: e.label,
+        score: e.score,
+        weight: e.weight,
+        occurredAt: new Date(e.occurredAt).toISOString(),
+        refType: e.refType,
+        refId: e.refId,
+        derived: false,
+      })),
+      ...derived,
+    ].sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
+
+    const department = userDept?.department ?? null;
+    const rule = department ? await this.getRule(department) : null;
+    const base = { employeeId, department, evidence, history, isMock: false };
+    if (!rule) {
+      return {
+        ...base,
+        verificationStatus: "UNVERIFIED" as const,
+        policy: null,
+        scores: null as SkillScoreSummary | null,
+        unavailableReason: department
+          ? `แผนก ${department} ยังไม่มีนโยบายรวมคะแนนที่แอดมินอนุมัติ (ตั้งค่าได้ที่แท็บ "นโยบายรายแผนก")`
+          : "พนักงานคนนี้ยังไม่มีแผนกในระบบ จึงยังใช้นโยบายรวมคะแนนไม่ได้",
+      };
+    }
+    const policy = {
+      department: rule.department,
+      passScore: rule.passScore,
+      requiredCovered: rule.requiredCovered,
+      reassessMonths: rule.reassessMonths,
+      managerWeight: rule.managerWeight,
+      mustHave: (rule.mustHave ?? []).filter((skill) => skill && !isKpiSemanticSkill(skill)),
+    };
     return {
-      employeeId,
-      evidence,
-      history,
-      isMock: false,
-      verificationStatus: "UNVERIFIED" as const,
-      unavailableReason: "No AG25-certified evidence aggregation policy is configured.",
+      ...base,
+      verificationStatus: "POLICY_APPLIED" as const,
+      policy: { ...policy, approvedBy: rule.updatedBy ?? rule.createdBy ?? null, approvedAt: rule.updatedAt },
+      scores: computeSkillScores(evidence, policy),
+      unavailableReason: undefined,
     };
   }
 }
