@@ -46,13 +46,13 @@ describe("SkillWorkspaceSummaryService", () => {
 
   it("summarises profile skills only (not off-profile evidence) for users with a policy", async () => {
     const ok = (await service.summary()).rows.find((r) => r.userId === "u-ok")!;
-    expect(ok).toMatchObject({ name: "สมชาย ใจดี", status: "ok", atTarget: 1, profileSize: 2, avgLevel: 2, managerAssessed: true, mustHaveMissing: ["Risk"] });
+    expect(ok).toMatchObject({ name: "สมชาย ใจดี", status: "ok", atTarget: 1, profileSize: 2, avgLevel: 2, managerAssessed: true, mustHaveMissing: ["Risk"], missingSkills: ["Risk"] });
     expect(ok.skills).toHaveLength(3);
   });
 
-  it("builds a two-sheet workbook", async () => {
+  it("builds the workbook sheets", async () => {
     const wb = await service.buildWorkbook();
-    expect(wb.worksheets.map((w) => w.name)).toEqual(["สรุปรายคน", "ระดับรายทักษะ"]);
+    expect(wb.worksheets.map((w) => w.name)).toEqual(["สรุปรายคน", "ระดับรายทักษะ", "คอร์สที่เรียน"]);
     expect(wb.getWorksheet("สรุปรายคน")!.rowCount).toBe(4);
     expect(wb.getWorksheet("ระดับรายทักษะ")!.rowCount).toBe(4);
   });

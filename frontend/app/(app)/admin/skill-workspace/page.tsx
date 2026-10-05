@@ -8,6 +8,8 @@ import { SkillScoresPanel } from "@/components/skills/SkillScoresPanel";
 import { SkillPolicyRulesPanel } from "@/components/skills/SkillPolicyRulesPanel";
 import { DepartmentSkillOverview } from "@/components/skills/DepartmentSkillOverview";
 import { SkillResultsTable } from "@/components/skills/SkillResultsTable";
+import { LearningSkillMap } from "@/components/skills/LearningSkillMap";
+import { CourseSkillCatalog } from "@/components/skills/CourseSkillCatalog";
 import { LEVEL_MEANING } from "@/components/skills/levels";
 import "@/styles/skill-workspace.css";
 
@@ -47,7 +49,7 @@ export default function SkillWorkspacePage() {
   const [evidence, setEvidence] = useState<SkillEvidence[]>([]);
   const [history, setHistory] = useState<SkillHistoryPoint[]>([]);
   const [workspace, setWorkspace] = useState<SkillWorkspaceData | null>(null);
-  const [tab, setTab] = useState<"results" | "profile" | "rules" | "overview">("results");
+  const [tab, setTab] = useState<"results" | "profile" | "courses" | "rules" | "overview">("results");
   const [profileUnavailable, setProfileUnavailable] = useState(false);
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [loadingProfile, setLoadingProfile] = useState(false);
@@ -164,6 +166,7 @@ export default function SkillWorkspacePage() {
         {([
           ["results", "ผลทักษะพนักงาน"],
           ["profile", "รายบุคคล"],
+          ["courses", "คอร์ส → ทักษะ"],
           ["overview", "ภาพรวมแผนก"],
           ["rules", "ตั้งค่านโยบายแผนก"],
         ] as const).map(([key, label]) => (
@@ -192,6 +195,8 @@ export default function SkillWorkspacePage() {
           onGoPolicy={() => setTab("rules")}
         />
       )}
+
+      {tab === "courses" && <CourseSkillCatalog />}
 
       {tab === "overview" && <DepartmentSkillOverview />}
 
@@ -233,6 +238,8 @@ export default function SkillWorkspacePage() {
           <div className="text-[11.5px] text-muted mb-4">
             {[deptByUser[selectedUser.userId]?.position, deptByUser[selectedUser.userId]?.department].filter(Boolean).join(" · ") || "—"}
           </div>
+
+          <LearningSkillMap employeeId={selectedUser.userId} />
 
           {workspace && <SkillScoresPanel data={workspace} catalog={skillOptions} />}
 

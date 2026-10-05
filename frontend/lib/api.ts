@@ -1475,7 +1475,43 @@ export interface SkillSummaryRow {
   managerAssessed: boolean;
   evidenceCount: number;
   mustHaveMissing: string[];
+  missingSkills: string[];
   skills: { skillName: string; layer: SkillLayer | null; level: number; targetLevel: number | null; passed: boolean; basis: string }[];
+}
+
+// คอร์ส → ทักษะที่ได้เมื่อเรียนผ่าน (Skill Mapping + แท็กทักษะของข้อสอบ)
+export interface CourseSkillGrant {
+  skillName: string;
+  via: ("mapping" | "quiz")[];
+  questionCount: number;
+}
+export interface CourseSkillEntry {
+  courseId: string;
+  title: string;
+  level?: string;
+  hours?: number;
+  skills: CourseSkillGrant[];
+}
+export type LearnedCourseStatus = "passed" | "in-progress" | "overdue";
+export interface LearnedCourse extends CourseSkillEntry {
+  status: LearnedCourseStatus;
+  progressPercent?: number;
+  updatedAt: string;
+}
+export interface SkillLearningMapData {
+  employeeId: string;
+  department: string | null;
+  levelsVisible: boolean;
+  unavailableReason?: string;
+  courses: LearnedCourse[];
+  skillsGained: { skillName: string; fromCourses: string[]; level: number | null }[];
+  missing: {
+    skillName: string;
+    layer: SkillLayer;
+    targetLevel: number;
+    level: number | null;
+    courses: { courseId: string; title: string; level?: string; hours?: number; via: ("mapping" | "quiz")[]; status: LearnedCourseStatus | "not-enrolled" }[];
+  }[];
 }
 export interface SkillSummaryResponse {
   generatedAt: string;
@@ -3243,6 +3279,8 @@ export const api = {
   // folds in manager_skill_evaluations. Scores are computed only under an
   // admin-approved department policy (rules endpoints below).
   skillWorkspace: {
+    learningMap: (employeeId: string) => request<SkillLearningMapData>(`/skill-workspace/${employeeId}/learning-map`),
+    courseSkills: () => request<CourseSkillEntry[]>("/skill-workspace/course-skills"),
     adminSummary: () => request<SkillSummaryResponse>("/skill-workspace/admin/summary"),
     exportAdminSummary: () => requestBlob("/skill-workspace/admin/summary/export"),
     getWorkspace: (employeeId: string) => request<SkillWorkspaceData>(`/skill-workspace/${employeeId}`),

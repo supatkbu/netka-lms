@@ -165,3 +165,44 @@ describe("SkillWorkspaceService team and department overviews", () => {
     expect(JSON.stringify(overview)).not.toContain("u1");
   });
 });
+
+describe("SkillWorkspaceService.learningMap", () => {
+  const rule = { department: "Solution", passScore: 60, requiredCovered: 2, reassessMonths: 12, managerWeight: 40, mustHave: ["Networking", "Linux"], updatedBy: "admin-1" };
+  const make = () => {
+    const sources = {
+      deriveForUser: jest.fn().mockResolvedValue([
+        { evidenceId: "m", employeeId: "u1", skillName: "Networking", source: "manager", label: "", score: 80, weight: 1, occurredAt: new Date().toISOString(), derived: true },
+      ]),
+      profileContext: jest.fn().mockResolvedValue({ isManager: false, positionTargets: new Map() }),
+      learnedCourses: jest.fn().mockResolvedValue([
+        { courseId: "c1", title: "เครือข่าย", status: "passed", updatedAt: "", skills: [{ skillName: "Networking", via: ["mapping"], questionCount: 0 }] },
+      ]),
+      courseSkillCatalog: jest.fn().mockResolvedValue([
+        { courseId: "c1", title: "เครือข่าย", level: "101", skills: [{ skillName: "Networking", via: ["mapping"], questionCount: 0 }] },
+        { courseId: "c9", title: "Linux 201", level: "201", skills: [{ skillName: "Linux", via: ["quiz"], questionCount: 5 }] },
+      ]),
+    } as any;
+    return new SkillWorkspaceService(
+      { find: jest.fn().mockResolvedValue([]) } as any,
+      { find: jest.fn().mockResolvedValue([]) } as any,
+      { findOneBy: jest.fn().mockResolvedValue(rule) } as any,
+      {} as any,
+      { listForUser: jest.fn().mockResolvedValue([]) } as any,
+      sources,
+      { getUserDepartment: jest.fn().mockResolvedValue({ department: "Solution" }) } as any
+    );
+  };
+
+  it("shows courses taken, skills gained, and missing skills with the courses that teach them", async () => {
+    const map = await make().learningMap("u1");
+    expect(map.levelsVisible).toBe(true);
+    expect(map.courses).toHaveLength(1);
+    expect(map.skillsGained).toEqual([{ skillName: "Networking", fromCourses: ["เครือข่าย"], level: 4 }]);
+    const missingNames = map.missing.map((m) => m.skillName);
+    expect(missingNames).toContain("Linux");
+    expect(missingNames).not.toContain("Networking");
+    expect(map.missing.find((m) => m.skillName === "Linux")!.courses).toEqual([
+      expect.objectContaining({ courseId: "c9", status: "not-enrolled", via: ["quiz"] }),
+    ]);
+  });
+});

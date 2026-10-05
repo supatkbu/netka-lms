@@ -8,7 +8,7 @@ import { TeamService } from "../team/team.service";
 import { SkillEvaluationService } from "../skill-evaluation/skill-evaluation.service";
 import { assertSkillSemantic, isKpiSemanticSkill } from "../competency/skill-semantics";
 import { DepartmentService } from "../department/department.service";
-import { SkillCourseOption, SkillEvidenceSourceService } from "./skill-evidence-source.service";
+import { CourseSkillEntry, LearnedCourse, SkillCourseOption, SkillEvidenceSourceService } from "./skill-evidence-source.service";
 import {
   buildProfile,
   computeSkillLevels,
@@ -191,6 +191,66 @@ export class SkillWorkspaceService {
         .sort((a, b) => a.levelNumber - b.levelNumber || b.weight - a.weight),
       projectedIfAllCompleted: remaining.length ? project(remaining) : null,
     };
+  }
+
+  // การเรียน ↔ ทักษะ ของพนักงานหนึ่งคน: เรียนอะไรไปแล้ว (และแต่ละคอร์สให้ทักษะอะไร),
+  // ได้ทักษะอะไรจากคอร์สที่ผ่านแล้ว, และทักษะในโปรไฟล์ที่ยังไม่ถึงเป้า + คอร์สที่ช่วยได้
+  // ระดับแสดงเฉพาะเมื่อ getWorkspace แสดงได้ (นโยบายแผนก / พนักงานดูของตัวเอง)
+  async learningMap(employeeId: string, viewer?: WorkspaceViewer) {
+    const [ws, learned, catalog] = await Promise.all([
+      this.getWorkspace(employeeId, viewer),
+      this.evidenceSources?.learnedCourses(employeeId) ?? Promise.resolve([] as LearnedCourse[]),
+      this.evidenceSources?.courseSkillCatalog({ publishedOnly: true }) ?? Promise.resolve([] as CourseSkillEntry[]),
+    ]);
+    const levelsVisible = !!ws.scores;
+    const levelOf = new Map((ws.scores?.skills ?? []).map((s) => [s.skillName, s]));
+    const statusByCourse = new Map(learned.map((c) => [c.courseId, c.status]));
+
+    const gained = new Map<string, string[]>();
+    for (const c of learned.filter((c) => c.status === "passed")) {
+      for (const g of c.skills) gained.set(g.skillName, [...(gained.get(g.skillName) ?? []), c.title]);
+    }
+    const skillsGained = [...gained.entries()]
+      .map(([skillName, fromCourses]) => ({ skillName, fromCourses, level: levelsVisible ? levelOf.get(skillName)?.level ?? 0 : null }))
+      .sort((a, b) => a.skillName.localeCompare(b.skillName));
+
+    const coursesFor = (skillName: string) =>
+      catalog
+        .filter((c) => c.skills.some((g) => g.skillName === skillName))
+        .map((c) => ({
+          courseId: c.courseId,
+          title: c.title,
+          level: c.level,
+          hours: c.hours,
+          via: c.skills.find((g) => g.skillName === skillName)!.via,
+          status: (statusByCourse.get(c.courseId) ?? "not-enrolled") as LearnedCourse["status"] | "not-enrolled",
+        }))
+        .sort((a, b) => courseLevelNumber(a.level) - courseLevelNumber(b.level) || a.title.localeCompare(b.title));
+
+    const missing = ws.profileSkills
+      .map((p) => ({ profile: p, level: levelOf.get(p.skillName) }))
+      .filter(({ level }) => !levelsVisible || !level?.passed)
+      .map(({ profile, level }) => ({
+        skillName: profile.skillName,
+        layer: profile.layer,
+        targetLevel: profile.targetLevel,
+        level: levelsVisible ? level?.level ?? 0 : null,
+        courses: coursesFor(profile.skillName),
+      }));
+
+    return {
+      employeeId,
+      department: ws.department,
+      levelsVisible,
+      unavailableReason: ws.unavailableReason,
+      courses: learned,
+      skillsGained,
+      missing,
+    };
+  }
+
+  courseSkillCatalog() {
+    return this.evidenceSources?.courseSkillCatalog({ publishedOnly: true }) ?? Promise.resolve([] as CourseSkillEntry[]);
   }
 
   // หลักฐานดิบทั้งหมด (บันทึกด้วยมือใน skill_evidence + อนุพันธ์จากผลสอบ/งานปฏิบัติ/

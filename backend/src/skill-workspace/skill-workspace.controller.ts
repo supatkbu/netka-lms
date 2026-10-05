@@ -118,6 +118,20 @@ export class SkillWorkspaceController {
     return this.service.departmentOverview(department);
   }
 
+  // คอร์สที่เผยแพร่แล้ว → ทักษะที่ได้เมื่อเรียนผ่าน (ข้อมูลแคตตาล็อก ทุกคนที่ login ดูได้)
+  @Get("course-skills")
+  courseSkills() {
+    return this.service.courseSkillCatalog();
+  }
+
+  @Get(":employeeId/learning-map")
+  async learningMap(@Param("employeeId") employeeId: string, @Req() req: any) {
+    if (!(await this.service.canView(req.user?.sub, req.user?.roles, employeeId))) {
+      throw new ForbiddenException("ดู Skill Profile ได้เฉพาะของตัวเอง, ของทีม (หัวหน้างาน), หรือ admin เท่านั้น");
+    }
+    return this.service.learningMap(employeeId, { callerId: req.user?.sub, callerRoles: req.user?.roles });
+  }
+
   @Get(":employeeId")
   async getWorkspace(@Param("employeeId") employeeId: string, @Req() req: any) {
     if (!(await this.service.canView(req.user?.sub, req.user?.roles, employeeId))) {

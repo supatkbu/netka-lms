@@ -186,6 +186,7 @@ export function SkillResultsTable({ onOpen, onGoPolicy }: { onOpen: (userId: str
               <th className="py-2 px-3 font-semibold text-right" title="ค่าเฉลี่ยระดับ L0–L5 ของทักษะที่ต้องมี">
                 ระดับเฉลี่ย
               </th>
+              <th className="py-2 px-3 font-semibold">ทักษะที่ยังขาด</th>
               <th className="py-2 px-3 font-semibold">หัวหน้าประเมิน</th>
               <th className="py-2 px-3"></th>
             </tr>
@@ -193,7 +194,7 @@ export function SkillResultsTable({ onOpen, onGoPolicy }: { onOpen: (userId: str
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={6} className="py-6 text-center text-muted">
+                <td colSpan={7} className="py-6 text-center text-muted">
                   ไม่พบพนักงานตามเงื่อนไข
                 </td>
               </tr>
@@ -210,6 +211,18 @@ export function SkillResultsTable({ onOpen, onGoPolicy }: { onOpen: (userId: str
                 </td>
                 <td className="py-2 px-3 text-right tabular-nums" title={r.avgLevel !== null ? LEVEL_MEANING[Math.round(r.avgLevel)] : undefined}>
                   {r.avgLevel !== null ? `L${r.avgLevel}` : "–"}
+                </td>
+                <td className="py-2 px-3 text-[11.5px] max-w-[260px]" title={r.missingSkills.join(", ")}>
+                  {r.status !== "ok" ? (
+                    "–"
+                  ) : r.missingSkills.length === 0 ? (
+                    <span className="text-green-700">ครบตามเป้า</span>
+                  ) : (
+                    <span className="text-ink">
+                      {r.missingSkills.slice(0, 3).join(", ")}
+                      {r.missingSkills.length > 3 && <span className="text-muted"> +{r.missingSkills.length - 3}</span>}
+                    </span>
+                  )}
                 </td>
                 <td className="py-2 px-3 text-[11.5px]">
                   {r.status !== "ok" ? "–" : r.managerAssessed ? <span className="text-green-700">ประเมินแล้ว</span> : <span className="text-muted">ยังไม่ประเมิน</span>}

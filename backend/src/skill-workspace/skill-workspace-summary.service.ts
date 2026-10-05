@@ -4,6 +4,7 @@ import { KeycloakAdminClient, KeycloakUser, displayName } from "../common/keyclo
 import { EXCLUDED_ANALYTICS_USER_IDS } from "../common/excluded-analytics-users";
 import { SkillWorkspaceService } from "./skill-workspace.service";
 import { SkillLayer } from "./skill-score-policy";
+import { SkillEvidenceSourceService } from "./skill-evidence-source.service";
 
 export type SummaryStatus = "ok" | "no_department" | "no_policy";
 
@@ -23,6 +24,8 @@ export interface SkillSummaryRow {
   managerAssessed: boolean;
   evidenceCount: number;
   mustHaveMissing: string[];
+  // ทักษะในโปรไฟล์ (มีเป้าหมาย) ที่ยังไม่ถึงเป้า
+  missingSkills: string[];
   skills: { skillName: string; layer: SkillLayer | null; level: number; targetLevel: number | null; passed: boolean; basis: string }[];
 }
 
@@ -46,7 +49,11 @@ const CONCURRENCY = 6;
 // แผนก/แผนกไม่มีนโยบาย แสดงเหตุผลแทนระดับ เพื่อให้แอดมินรู้ว่าต้องแก้ข้อมูลตรงไหน
 @Injectable()
 export class SkillWorkspaceSummaryService {
-  constructor(private readonly workspace: SkillWorkspaceService, private readonly keycloakAdmin: KeycloakAdminClient) {}
+  constructor(
+    private readonly workspace: SkillWorkspaceService,
+    private readonly keycloakAdmin: KeycloakAdminClient,
+    private readonly evidenceSources?: SkillEvidenceSourceService
+  ) {}
 
   async summary(): Promise<SkillSummaryResponse> {
     const users = (await this.keycloakAdmin.listAllUsers()).filter(
@@ -93,6 +100,7 @@ export class SkillWorkspaceSummaryService {
         avgLevel: null,
         managerAssessed: false,
         mustHaveMissing: [],
+        missingSkills: [],
         skills: [],
       };
     }
@@ -106,6 +114,7 @@ export class SkillWorkspaceSummaryService {
       avgLevel: profile.length ? Math.round((profile.reduce((sum, s) => sum + s.level, 0) / profile.length) * 10) / 10 : null,
       managerAssessed: ws.scores.skills.some((s) => s.basis === "manager"),
       mustHaveMissing: ws.scores.mustHaveMissing,
+      missingSkills: profile.filter((s) => s.targetLevel !== null && !s.passed).map((s) => s.skillName),
       skills: ws.scores.skills.map((s) => ({
         skillName: s.skillName,
         layer: s.layer,
@@ -133,7 +142,7 @@ export class SkillWorkspaceSummaryService {
       { header: "ทักษะทั้งหมด", key: "profileSize", width: 12 },
       { header: "ระดับเฉลี่ย", key: "avgLevel", width: 11 },
       { header: "หัวหน้าประเมินแล้ว", key: "managerAssessed", width: 16 },
-      { header: "ทักษะแผนกที่ยังไม่ถึงเป้า", key: "missing", width: 50 },
+      { header: "ทักษะที่ยังขาด (ยังไม่ถึงเป้า)", key: "missing", width: 60 },
     ];
     for (const r of data.rows) {
       people.addRow({
@@ -146,7 +155,7 @@ export class SkillWorkspaceSummaryService {
         profileSize: r.status === "ok" ? r.profileSize : "",
         avgLevel: r.avgLevel ?? "",
         managerAssessed: r.status === "ok" ? (r.managerAssessed ? "ใช่" : "ยังไม่") : "",
-        missing: r.mustHaveMissing.join(", "),
+        missing: r.missingSkills.join(", "),
       });
     }
 
@@ -174,7 +183,33 @@ export class SkillWorkspaceSummaryService {
         });
       }
     }
-    for (const ws of [people, skills]) {
+    const learned = wb.addWorksheet("คอร์สที่เรียน");
+    learned.columns = [
+      { header: "ชื่อพนักงาน", key: "name", width: 28 },
+      { header: "แผนก", key: "department", width: 22 },
+      { header: "คอร์ส", key: "course", width: 45 },
+      { header: "สถานะ", key: "status", width: 14 },
+      { header: "ทักษะที่ได้เมื่อเรียนผ่าน", key: "skills", width: 70 },
+    ];
+    const COURSE_STATUS: Record<string, string> = { passed: "เรียนผ่าน", "in-progress": "กำลังเรียน", overdue: "เกินกำหนด" };
+    if (this.evidenceSources) {
+      for (let i = 0; i < data.rows.length; i += CONCURRENCY) {
+        const batch = data.rows.slice(i, i + CONCURRENCY);
+        const results = await Promise.all(batch.map((r) => this.evidenceSources!.learnedCourses(r.userId)));
+        batch.forEach((r, j) => {
+          for (const c of results[j]) {
+            learned.addRow({
+              name: r.name,
+              department: r.department ?? "",
+              course: c.title,
+              status: COURSE_STATUS[c.status] ?? c.status,
+              skills: c.skills.map((g) => g.skillName).join(", "),
+            });
+          }
+        });
+      }
+    }
+    for (const ws of [people, skills, learned]) {
       ws.getRow(1).font = { bold: true };
       ws.views = [{ state: "frozen", ySplit: 1 }];
     }

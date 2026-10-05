@@ -17,6 +17,7 @@ import { CourseSkillWeight } from "../skill-mapping/course-skill-weight.entity";
 import { SkillEvidenceSourceService } from "./skill-evidence-source.service";
 import { SkillSuggestionService } from "./skill-suggestion.service";
 import { SkillTargetLevel } from "../skill-gap/skill-target-level.entity";
+import { Quiz } from "../quiz/quiz.entity";
 import { KeycloakAdminModule } from "../common/keycloak/keycloak-admin.module";
 import { SkillWorkspaceSummaryService } from "./skill-workspace-summary.service";
 
@@ -35,6 +36,8 @@ import { SkillWorkspaceSummaryService } from "./skill-workspace-summary.service"
       CourseSkillWeight,
       // ทักษะแนะนำรายแผนก (SkillSuggestionService) — อ่านอย่างเดียว
       SkillTargetLevel,
+      // คอร์ส → ทักษะ จากแท็กทักษะของข้อสอบ (อ่านอย่างเดียว)
+      Quiz,
     ]),
     TeamModule,
     SkillEvaluationModule,

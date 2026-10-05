@@ -5,6 +5,7 @@ import { Sparkles } from "lucide-react";
 import { api, CompetencySkill, SkillWorkspaceData } from "@/lib/api";
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
 import { SkillScoresPanel } from "@/components/skills/SkillScoresPanel";
+import { LearningSkillMap } from "@/components/skills/LearningSkillMap";
 import { LEVEL_MEANING } from "@/components/skills/levels";
 import "@/styles/skill-workspace.css";
 
@@ -56,6 +57,7 @@ export default function MySkillsPage() {
       )}
       {loading && <div className="text-[12.5px] text-muted">กำลังโหลดทักษะของคุณ...</div>}
       {error && <div className="text-[12px] text-red bg-redbg rounded-lg px-3 py-2 mb-4">โหลดทักษะไม่สำเร็จ: {error}</div>}
+      {userId && <LearningSkillMap employeeId={userId} />}
       {data && !loading && <SkillScoresPanel data={data} catalog={catalog} />}
     </div>
   );

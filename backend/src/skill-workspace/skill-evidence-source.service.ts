@@ -12,6 +12,7 @@ import { isKpiSemanticSkill } from "../competency/skill-semantics";
 import { scoreToLevel, WorkspaceEvidence } from "./skill-score-policy";
 import { SkillTargetLevel } from "../skill-gap/skill-target-level.entity";
 import { TeamService } from "../team/team.service";
+import { Quiz } from "../quiz/quiz.entity";
 
 export interface SkillCourseOption {
   courseId: string;
@@ -21,6 +22,30 @@ export interface SkillCourseOption {
   weight: number;
   status: "passed" | "in-progress" | "overdue" | "not-enrolled";
 }
+
+// ทักษะที่คอร์สหนึ่ง "ให้" เมื่อเรียนผ่าน — mapping = Skill Mapping (course_skill_weights),
+// quiz = ข้อสอบของคอร์สมีคำถามที่ติดแท็กทักษะนี้ (questionCount ข้อ)
+export interface CourseSkillGrant {
+  skillName: string;
+  via: ("mapping" | "quiz")[];
+  questionCount: number;
+}
+
+export interface CourseSkillEntry {
+  courseId: string;
+  title: string;
+  level?: string;
+  hours?: number;
+  skills: CourseSkillGrant[];
+}
+
+export interface LearnedCourse extends CourseSkillEntry {
+  status: "passed" | "in-progress" | "overdue";
+  progressPercent?: number;
+  updatedAt: string;
+}
+
+const ENROLLMENT_RANK: Record<string, number> = { passed: 3, "in-progress": 2, overdue: 1, withdrawn: 0 };
 
 // Skill Workspace Phase 2 — หลักฐานทักษะ "อนุพันธ์" จากข้อมูลจริงที่ระบบเก็บอยู่แล้ว
 // (ผลสอบ, งานปฏิบัติ, การเรียนจบคอร์สที่ map ทักษะไว้, ผลประเมินหัวหน้า) — คำนวณตอน
@@ -38,8 +63,82 @@ export class SkillEvidenceSourceService {
     @InjectRepository(CourseSkillWeight) private courseSkillWeightRepo: Repository<CourseSkillWeight>,
     private evaluations: SkillEvaluationService,
     @InjectRepository(SkillTargetLevel) private targetRepo?: Repository<SkillTargetLevel>,
-    private team?: TeamService
+    private team?: TeamService,
+    @InjectRepository(Quiz) private quizRepo?: Repository<Quiz>
   ) {}
+
+  // คอร์ส → ทักษะที่ได้เมื่อเรียนผ่าน (Skill Mapping + แท็กทักษะของข้อสอบคอร์ส)
+  // publishedOnly = แคตตาล็อกสำหรับแนะนำ; ไม่ระบุ = ทุกคอร์สใน courseIds (คอร์สที่เคยเรียน)
+  async courseSkillCatalog(opts: { courseIds?: string[]; publishedOnly?: boolean } = {}): Promise<CourseSkillEntry[]> {
+    const ids = opts.courseIds;
+    if (ids && ids.length === 0) return [];
+    const [metas, weights, quizzes] = await Promise.all([
+      ids ? this.courseMetaRepo.findBy({ courseId: In(ids) }) : this.courseMetaRepo.find(),
+      ids ? this.courseSkillWeightRepo.findBy({ courseId: In(ids) }) : this.courseSkillWeightRepo.find(),
+      this.quizRepo
+        ? this.quizRepo.find({ select: { courseId: true, questions: true }, ...(ids ? { where: { courseId: In(ids) } } : {}) })
+        : Promise.resolve([] as Quiz[]),
+    ]);
+    const grants = new Map<string, Map<string, CourseSkillGrant>>();
+    const grant = (courseId: string, skillName: string) => {
+      const byCourse = grants.get(courseId) ?? new Map<string, CourseSkillGrant>();
+      grants.set(courseId, byCourse);
+      const g = byCourse.get(skillName) ?? { skillName, via: [], questionCount: 0 };
+      byCourse.set(skillName, g);
+      return g;
+    };
+    for (const w of weights) {
+      if (w.weight <= 0 || isKpiSemanticSkill(w.skillName)) continue;
+      const g = grant(w.courseId, w.skillName);
+      if (!g.via.includes("mapping")) g.via.push("mapping");
+    }
+    for (const q of quizzes) {
+      for (const question of q.questions ?? []) {
+        const skill = question?.skill?.trim();
+        if (!skill || isKpiSemanticSkill(skill)) continue;
+        const g = grant(q.courseId, skill);
+        if (!g.via.includes("quiz")) g.via.push("quiz");
+        g.questionCount += 1;
+      }
+    }
+    return metas
+      .filter((m) => !opts.publishedOnly || m.status === "published")
+      .map((m) => ({
+        courseId: m.courseId,
+        title: m.titleTh || m.courseId,
+        level: m.level,
+        hours: m.hours,
+        skills: [...(grants.get(m.courseId)?.values() ?? [])].sort(
+          (a, b) => Number(b.via.includes("mapping")) - Number(a.via.includes("mapping")) || b.questionCount - a.questionCount || a.skillName.localeCompare(b.skillName)
+        ),
+      }))
+      .sort((a, b) => (a.level ?? "").localeCompare(b.level ?? "") || a.title.localeCompare(b.title));
+  }
+
+  // คอร์สที่พนักงานลงเรียน (ไม่นับที่ถอนแล้ว) พร้อมทักษะที่แต่ละคอร์สให้
+  async learnedCourses(employeeId: string): Promise<LearnedCourse[]> {
+    const enrollments = await this.enrollmentRepo.find({ where: { userId: employeeId } });
+    const best = new Map<string, Enrollment>();
+    for (const e of enrollments) {
+      if (e.status === "withdrawn") continue;
+      const cur = best.get(e.courseId);
+      if (!cur || (ENROLLMENT_RANK[e.status] ?? 0) > (ENROLLMENT_RANK[cur.status] ?? 0)) best.set(e.courseId, e);
+    }
+    const catalog = await this.courseSkillCatalog({ courseIds: [...best.keys()] });
+    const byId = new Map(catalog.map((c) => [c.courseId, c]));
+    const order: Record<string, number> = { passed: 0, "in-progress": 1, overdue: 2 };
+    return [...best.values()]
+      .map((e) => {
+        const c = byId.get(e.courseId) ?? { courseId: e.courseId, title: e.courseId, skills: [] };
+        return {
+          ...c,
+          status: e.status as LearnedCourse["status"],
+          progressPercent: e.progressPercent,
+          updatedAt: new Date(e.updatedAt).toISOString(),
+        };
+      })
+      .sort((a, b) => order[a.status] - order[b.status] || a.title.localeCompare(b.title));
+  }
 
   // บริบทของโปรไฟล์ทักษะ: มีลูกทีมไหม (→ ชุด Management) และ Target Level ตามตำแหน่ง
   // (skill_target_levels, 0–100 → L0–L5)

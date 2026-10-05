@@ -6,9 +6,9 @@ const adminSummary = vi.fn().mockResolvedValue({
   totals: { employees: 3, ok: 1, noDepartment: 1, noPolicy: 1, ready: 0 },
   departmentsWithoutPolicy: ["Marketing"],
   rows: [
-    { userId: "u1", name: "สมชาย", department: "Project Delivery", position: "Engineer", status: "ok", ready: false, atTarget: 3, profileSize: 8, avgLevel: 1.5, managerAssessed: false, evidenceCount: 4, mustHaveMissing: [], skills: [] },
-    { userId: "u2", name: "สมหญิง", department: null, position: null, status: "no_department", ready: null, atTarget: 0, profileSize: 0, avgLevel: null, managerAssessed: false, evidenceCount: 0, mustHaveMissing: [], skills: [] },
-    { userId: "u3", name: "วิชัย", department: "Marketing", position: null, status: "no_policy", ready: null, atTarget: 0, profileSize: 0, avgLevel: null, managerAssessed: false, evidenceCount: 0, mustHaveMissing: [], skills: [] },
+    { userId: "u1", name: "สมชาย", department: "Project Delivery", position: "Engineer", status: "ok", ready: false, atTarget: 3, profileSize: 8, avgLevel: 1.5, managerAssessed: false, evidenceCount: 4, mustHaveMissing: [], missingSkills: ["Risk", "UAT"], skills: [] },
+    { userId: "u2", name: "สมหญิง", department: null, position: null, status: "no_department", ready: null, atTarget: 0, profileSize: 0, avgLevel: null, managerAssessed: false, evidenceCount: 0, mustHaveMissing: [], missingSkills: [], skills: [] },
+    { userId: "u3", name: "วิชัย", department: "Marketing", position: null, status: "no_policy", ready: null, atTarget: 0, profileSize: 0, avgLevel: null, managerAssessed: false, evidenceCount: 0, mustHaveMissing: [], missingSkills: [], skills: [] },
   ],
 });
 
@@ -25,6 +25,7 @@ describe("SkillResultsTable", () => {
 
     expect(await screen.findByText("สมชาย")).toBeTruthy();
     expect(screen.getByText("3/8")).toBeTruthy();
+    expect(screen.getByText("Risk, UAT")).toBeTruthy();
     expect(screen.getAllByText("ยังไม่มีแผนก").length).toBeGreaterThan(0);
     expect(screen.getByText(/1 คนยังไม่ได้ตั้งแผนก/)).toBeTruthy();
     expect(screen.getByText(/\(Marketing\)/)).toBeTruthy();
