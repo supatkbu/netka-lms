@@ -13,6 +13,7 @@ import {
   buildProfile,
   computeSkillLevels,
   courseLevelNumber,
+  learningLevelFor,
   ProfileSkill,
   SkillLevelSummary,
   SkillPolicy,
@@ -238,11 +239,37 @@ export class SkillWorkspaceService {
         courses: coursesFor(profile.skillName),
       }));
 
+    // ผลการเรียนรายทักษะ (คอร์ส/แบบทดสอบ/งานปฏิบัติ ไม่รวมผลประเมินหัวหน้า) สำหรับ
+    // เรดาร์ "ผลการเรียน" — คำนวณได้แม้ไม่มีนโยบายแผนก เพราะเป็นระดับจากการเรียนล้วน
+    // (สูงสุด L3) ไม่ใช่ผลรวมตามนโยบาย; พนักงานที่ดูของตัวเองก่อนหัวหน้าประเมินรอบแรก
+    // ยังไม่เห็นระดับ (กติกาเดียวกับ getWorkspace)
+    const selfPending = ws.unavailableReason === SELF_VIEW_PENDING_REASON;
+    const learningRows = new Map<string, WorkspaceEvidence[]>();
+    for (const e of ws.evidence) {
+      if (e.source === "manager") continue;
+      learningRows.set(e.skillName, [...(learningRows.get(e.skillName) ?? []), e]);
+    }
+    const targetOf = new Map(ws.profileSkills.map((p) => [p.skillName, p.targetLevel]));
+    const learnedSkills = [...learningRows.entries()]
+      .map(([skillName, rows]) => {
+        const learning = learningLevelFor(rows);
+        return {
+          skillName,
+          learningLevel: selfPending ? null : learning.level,
+          level: levelsVisible ? levelOf.get(skillName)?.level ?? learning.level : null,
+          targetLevel: targetOf.get(skillName) ?? null,
+          signals: selfPending ? {} : learning.signals,
+          sources: [...new Set(rows.map((r) => r.label))],
+        };
+      })
+      .sort((a, b) => (b.learningLevel ?? 0) - (a.learningLevel ?? 0) || a.skillName.localeCompare(b.skillName));
+
     return {
       employeeId,
       department: ws.department,
       levelsVisible,
       unavailableReason: ws.unavailableReason,
+      learnedSkills,
       courses: learned,
       skillsGained,
       missing,

@@ -1,10 +1,15 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 const learningMap = vi.fn().mockResolvedValue({
   employeeId: "u1",
   department: "Solution",
   levelsVisible: true,
+  learnedSkills: [
+    { skillName: "Networking", learningLevel: 2, level: 3, targetLevel: 3, signals: { courseLevel: 1, quizPercent: 90 }, sources: ["เรียนจบคอร์ส: เครือข่ายเบื้องต้น", "แบบทดสอบ: เครือข่ายเบื้องต้น"] },
+    { skillName: "Linux", learningLevel: 1, level: 1, targetLevel: 3, signals: { quizPercent: 85 }, sources: ["แบบทดสอบ: Linux 201"] },
+    { skillName: "Docker", learningLevel: 1, level: 1, targetLevel: null, signals: { quizPercent: 80 }, sources: ["แบบทดสอบ: Linux 201"] },
+  ],
   courses: [
     { courseId: "c1", title: "เครือข่ายเบื้องต้น", status: "passed", updatedAt: "", skills: [{ skillName: "Networking", via: ["mapping"], questionCount: 0 }] },
     { courseId: "c2", title: "Linux 201", status: "in-progress", updatedAt: "", skills: [{ skillName: "Linux", via: ["quiz"], questionCount: 4 }] },
@@ -31,5 +36,14 @@ describe("LearningSkillMap", () => {
     expect(screen.getByText(/ทักษะที่ยังขาด \(2\)/)).toBeTruthy();
     expect(screen.getAllByText("Linux 201").length).toBe(2);
     expect(screen.getByText(/ยังไม่มีคอร์สที่สอนทักษะนี้/)).toBeTruthy();
+  });
+
+  it("puts a learning-results radar on top and explains where a selected skill came from", async () => {
+    render(<LearningSkillMap employeeId="u1" />);
+    expect(await screen.findByText("ผลการเรียนรายทักษะ")).toBeTruthy();
+    expect(screen.getByText(/ได้ทักษะจากการเรียนแล้ว 3 ทักษะ/)).toBeTruthy();
+    fireEvent.click(screen.getAllByText("Networking")[0]);
+    expect(screen.getByText("เรียนจบคอร์ส: เครือข่ายเบื้องต้น")).toBeTruthy();
+    expect(screen.getByText(/แบบทดสอบถูก 90%/)).toBeTruthy();
   });
 });

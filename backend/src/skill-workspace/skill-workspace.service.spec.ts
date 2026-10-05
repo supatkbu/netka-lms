@@ -201,8 +201,39 @@ describe("SkillWorkspaceService.learningMap", () => {
     const missingNames = map.missing.map((m) => m.skillName);
     expect(missingNames).toContain("Linux");
     expect(missingNames).not.toContain("Networking");
+    expect(map.learnedSkills).toEqual([]); // only manager evidence in this fixture
     expect(map.missing.find((m) => m.skillName === "Linux")!.courses).toEqual([
       expect.objectContaining({ courseId: "c9", status: "not-enrolled", via: ["quiz"] }),
     ]);
+  });
+});
+
+describe("SkillWorkspaceService.learningMap learned-skill radar data", () => {
+  const ev = (skillName: string, source: string, extra: any = {}) => ({
+    evidenceId: `${source}:${skillName}`, employeeId: "u1", skillName, source, label: `${source}-${skillName}`, score: 100, weight: 1, occurredAt: new Date().toISOString(), derived: true, ...extra,
+  });
+  const make = (department: string | null) =>
+    new SkillWorkspaceService(
+      { find: jest.fn().mockResolvedValue([]) } as any,
+      { find: jest.fn().mockResolvedValue([]) } as any,
+      { findOneBy: jest.fn().mockResolvedValue(null) } as any,
+      {} as any,
+      { listForUser: jest.fn().mockResolvedValue([]) } as any,
+      {
+        deriveForUser: jest.fn().mockResolvedValue([ev("Linux", "course", { courseLevel: "201" }), ev("Linux", "quiz"), ev("Docker", "quiz", { score: 50 })]),
+        learnedCourses: jest.fn().mockResolvedValue([]),
+        courseSkillCatalog: jest.fn().mockResolvedValue([]),
+      } as any,
+      { getUserDepartment: jest.fn().mockResolvedValue(department ? { department } : null) } as any
+    );
+
+  it("gives learning levels per skill even without a department policy", async () => {
+    const map = await make(null).learningMap("u1");
+    expect(map.levelsVisible).toBe(false);
+    expect(map.learnedSkills.map((s) => [s.skillName, s.learningLevel])).toEqual([
+      ["Linux", 2],
+      ["Docker", 0],
+    ]);
+    expect(map.learnedSkills[0].sources).toEqual(["course-Linux", "quiz-Linux"]);
   });
 });

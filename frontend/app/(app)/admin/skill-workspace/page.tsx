@@ -241,7 +241,7 @@ export default function SkillWorkspacePage() {
 
           <LearningSkillMap employeeId={selectedUser.userId} />
 
-          {workspace && <SkillScoresPanel data={workspace} catalog={skillOptions} />}
+          {workspace && <SkillScoresPanel data={workspace} catalog={skillOptions} showRadar={false} />}
 
           <details className="mt-2">
             <summary className="cursor-pointer text-[12.5px] font-semibold text-ink mb-2">

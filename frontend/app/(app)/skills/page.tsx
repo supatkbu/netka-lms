@@ -58,7 +58,7 @@ export default function MySkillsPage() {
       {loading && <div className="text-[12.5px] text-muted">กำลังโหลดทักษะของคุณ...</div>}
       {error && <div className="text-[12px] text-red bg-redbg rounded-lg px-3 py-2 mb-4">โหลดทักษะไม่สำเร็จ: {error}</div>}
       {userId && <LearningSkillMap employeeId={userId} />}
-      {data && !loading && <SkillScoresPanel data={data} catalog={catalog} />}
+      {data && !loading && <SkillScoresPanel data={data} catalog={catalog} showRadar={false} />}
     </div>
   );
 }
