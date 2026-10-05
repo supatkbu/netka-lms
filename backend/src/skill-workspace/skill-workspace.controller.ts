@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, ForbiddenException, Get, Param, Post, Put, Query, Req } from "@nestjs/common";
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Post, Put, Query, Req, Res } from "@nestjs/common";
+import { Response } from "express";
 import { IsArray, IsNotEmpty, IsNumber, IsOptional, IsString, Max, Min } from "class-validator";
 import { Roles } from "../auth/roles.guard";
 import { Permission } from "../permissions/permission.guard";
@@ -6,6 +7,7 @@ import { SkillWorkspaceService } from "./skill-workspace.service";
 import { SkillEvaluationService } from "../skill-evaluation/skill-evaluation.service";
 import { SKILL_PERM } from "./skill-permissions";
 import { SkillSuggestionService } from "./skill-suggestion.service";
+import { SkillWorkspaceSummaryService } from "./skill-workspace-summary.service";
 import { assertSkillSemantic } from "../competency/skill-semantics";
 
 class RecordAssessmentDto {
@@ -46,7 +48,8 @@ export class SkillWorkspaceController {
   constructor(
     private readonly service: SkillWorkspaceService,
     private readonly evaluations: SkillEvaluationService,
-    private readonly suggestions: SkillSuggestionService
+    private readonly suggestions: SkillSuggestionService,
+    private readonly summaries: SkillWorkspaceSummaryService
   ) {}
 
   // "rules" routes must be declared before ":employeeId" — Nest/Express match in
@@ -80,6 +83,24 @@ export class SkillWorkspaceController {
   @Permission(SKILL_PERM.MANAGE_RULES)
   deleteRule(@Param("department") department: string, @Req() req: any) {
     return this.service.deleteRule(department, req.user?.sub);
+  }
+
+  // แอดมิน: ผลทักษะพนักงานทุกคนในตารางเดียว + export .xlsx (ต้องอยู่ก่อน ":employeeId")
+  @Get("admin/summary")
+  @Roles("admin")
+  adminSummary() {
+    return this.summaries.summary();
+  }
+
+  @Get("admin/summary/export")
+  @Roles("admin")
+  async exportSummary(@Res() res: Response) {
+    const wb = await this.summaries.buildWorkbook();
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", `attachment; filename="skill-results-${stamp}.xlsx"`);
+    await wb.xlsx.write(res);
+    res.end();
   }
 
   // หัวหน้างาน: heatmap ระดับทักษะของลูกทีมตัวเอง (admin ส่ง ?managerId= ดูทีมใครก็ได้)

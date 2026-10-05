@@ -7,6 +7,8 @@ import { Combobox } from "@/components/ui/Combobox";
 import { SkillScoresPanel } from "@/components/skills/SkillScoresPanel";
 import { SkillPolicyRulesPanel } from "@/components/skills/SkillPolicyRulesPanel";
 import { DepartmentSkillOverview } from "@/components/skills/DepartmentSkillOverview";
+import { SkillResultsTable } from "@/components/skills/SkillResultsTable";
+import { LEVEL_MEANING } from "@/components/skills/levels";
 import "@/styles/skill-workspace.css";
 
 const TIER_LABEL: Record<RoleTier, string> = {
@@ -45,14 +47,14 @@ export default function SkillWorkspacePage() {
   const [evidence, setEvidence] = useState<SkillEvidence[]>([]);
   const [history, setHistory] = useState<SkillHistoryPoint[]>([]);
   const [workspace, setWorkspace] = useState<SkillWorkspaceData | null>(null);
-  const [tab, setTab] = useState<"profile" | "rules" | "overview">("profile");
+  const [tab, setTab] = useState<"results" | "profile" | "rules" | "overview">("results");
   const [profileUnavailable, setProfileUnavailable] = useState(false);
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [skillOptions, setSkillOptions] = useState<CompetencySkill[]>([]);
   const [assessSkill, setAssessSkill] = useState("");
-  const [assessScore, setAssessScore] = useState(70);
+  const [assessLevel, setAssessLevel] = useState(3);
   const [assessComment, setAssessComment] = useState("");
   const [assessSaving, setAssessSaving] = useState(false);
   const [assessError, setAssessError] = useState<string | null>(null);
@@ -109,7 +111,7 @@ export default function SkillWorkspacePage() {
         setEvidence([]);
         setHistory([]);
         setProfileUnavailable(true);
-        setError("Skill evidence is currently unavailable.");
+        setError("โหลด Skill Profile ของพนักงานคนนี้ไม่สำเร็จ");
       })
       .finally(() => setLoadingProfile(false));
   };
@@ -124,7 +126,7 @@ export default function SkillWorkspacePage() {
     }
     loadWorkspace(selectedUser.userId);
     setAssessSkill("");
-    setAssessScore(70);
+    setAssessLevel(3);
     setAssessComment("");
     setAssessError(null);
   }, [selectedUser]);
@@ -136,7 +138,7 @@ export default function SkillWorkspacePage() {
     try {
       await api.skillWorkspace.recordAssessment(selectedUser.userId, {
         skillName: assessSkill,
-        score: assessScore,
+        score: assessLevel * 20,
         comment: assessComment || undefined,
       });
       await loadWorkspace(selectedUser.userId);
@@ -155,14 +157,15 @@ export default function SkillWorkspacePage() {
         <h1 className="font-bold text-2xl text-ink">Skill Workspace</h1>
       </div>
       <p className="text-[12.5px] text-muted mb-4">
-        หลักฐานทักษะจริงจากแบบทดสอบ งานปฏิบัติ คอร์สที่เรียนจบ และผลประเมินหัวหน้า — คะแนนรวมแสดงเฉพาะแผนกที่อนุมัตินโยบายแล้ว
+        ระดับทักษะ L0–L5 ของพนักงาน คิดจากคอร์สที่เรียนจบ แบบทดสอบ งานปฏิบัติ และผลประเมินของหัวหน้า
       </p>
 
       <div className="flex gap-1 mb-4 border-b border-gray-200" role="tablist">
         {([
+          ["results", "ผลทักษะพนักงาน"],
           ["profile", "รายบุคคล"],
-          ["rules", "นโยบายรายแผนก"],
           ["overview", "ภาพรวมแผนก"],
+          ["rules", "ตั้งค่านโยบายแผนก"],
         ] as const).map(([key, label]) => (
           <button
             key={key}
@@ -179,6 +182,16 @@ export default function SkillWorkspacePage() {
       </div>
 
       {error && <div className="text-[12px] text-red bg-redbg rounded-lg px-3 py-2 mb-4">{error}</div>}
+
+      {tab === "results" && (
+        <SkillResultsTable
+          onOpen={(userId) => {
+            setSelectedId(userId);
+            setTab("profile");
+          }}
+          onGoPolicy={() => setTab("rules")}
+        />
+      )}
 
       {tab === "overview" && <DepartmentSkillOverview />}
 
@@ -223,6 +236,10 @@ export default function SkillWorkspacePage() {
 
           {workspace && <SkillScoresPanel data={workspace} catalog={skillOptions} />}
 
+          <details className="mt-2">
+            <summary className="cursor-pointer text-[12.5px] font-semibold text-ink mb-2">
+              ดูหลักฐานและประวัติทั้งหมด ({evidence.length + history.length} รายการ)
+            </summary>
           <div className="grid gap-4 md:grid-cols-2">
             <div>
               <div className="flex items-center gap-1.5 text-[12.5px] font-bold text-ink mb-2">
@@ -270,10 +287,10 @@ export default function SkillWorkspacePage() {
               )}
             </div>
           </div>
-
+          </details>
 
           <div className="rounded-xl bg-[#F5F6F8] p-3 mt-4">
-            <div className="text-[11px] font-bold text-ink mb-2">บันทึกผลประเมินทักษะ (Skill Workspace)</div>
+            <div className="text-[11px] font-bold text-ink mb-2">บันทึกผลประเมินทักษะ (แทนหัวหน้างาน)</div>
             {skillOptions.length === 0 ? (
               <div className="text-[11px] text-muted">ยังไม่มีทักษะในกรอบ Competency Framework ให้ประเมิน</div>
             ) : (
@@ -290,17 +307,18 @@ export default function SkillWorkspacePage() {
                     </option>
                   ))}
                 </select>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={assessScore}
-                    onChange={(e) => setAssessScore(Number(e.target.value))}
-                    className="flex-1"
-                  />
-                  <span className="text-[11.5px] font-bold text-ink w-9 text-right">{assessScore}</span>
-                </div>
+                <select
+                  value={assessLevel}
+                  onChange={(e) => setAssessLevel(Number(e.target.value))}
+                  aria-label="ระดับทักษะ"
+                  className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-[11.5px]"
+                >
+                  {[1, 2, 3, 4, 5].map((lv) => (
+                    <option key={lv} value={lv}>
+                      L{lv} — {LEVEL_MEANING[lv]}
+                    </option>
+                  ))}
+                </select>
                 <textarea
                   value={assessComment}
                   onChange={(e) => setAssessComment(e.target.value)}

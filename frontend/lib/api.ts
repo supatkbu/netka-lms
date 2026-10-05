@@ -1458,6 +1458,32 @@ export interface TeamSkillRow {
   skills: { skillName: string; layer: SkillLayer | null; level: number; targetLevel: number | null; passed: boolean; stale: boolean; basis: SkillLevel["basis"] }[];
 }
 
+// แอดมิน: ผลทักษะพนักงานทุกคน (GET /skill-workspace/admin/summary)
+export type SkillSummaryStatus = "ok" | "no_department" | "no_policy";
+export interface SkillSummaryRow {
+  userId: string;
+  name: string;
+  email?: string;
+  department: string | null;
+  position: string | null;
+  status: SkillSummaryStatus;
+  reason?: string;
+  ready: boolean | null;
+  atTarget: number;
+  profileSize: number;
+  avgLevel: number | null;
+  managerAssessed: boolean;
+  evidenceCount: number;
+  mustHaveMissing: string[];
+  skills: { skillName: string; layer: SkillLayer | null; level: number; targetLevel: number | null; passed: boolean; basis: string }[];
+}
+export interface SkillSummaryResponse {
+  generatedAt: string;
+  totals: { employees: number; ok: number; noDepartment: number; noPolicy: number; ready: number };
+  departmentsWithoutPolicy: string[];
+  rows: SkillSummaryRow[];
+}
+
 export interface DepartmentSkillOverview {
   department: string;
   policyApproved: boolean;
@@ -3217,6 +3243,8 @@ export const api = {
   // folds in manager_skill_evaluations. Scores are computed only under an
   // admin-approved department policy (rules endpoints below).
   skillWorkspace: {
+    adminSummary: () => request<SkillSummaryResponse>("/skill-workspace/admin/summary"),
+    exportAdminSummary: () => requestBlob("/skill-workspace/admin/summary/export"),
     getWorkspace: (employeeId: string) => request<SkillWorkspaceData>(`/skill-workspace/${employeeId}`),
     recordAssessment: (employeeId: string, data: { skillName: string; score: number; comment?: string }) =>
       request<ManagerSkillEvaluation>(`/skill-workspace/${employeeId}/assessments`, { method: "POST", body: JSON.stringify(data) }),

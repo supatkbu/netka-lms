@@ -17,6 +17,8 @@ import { CourseSkillWeight } from "../skill-mapping/course-skill-weight.entity";
 import { SkillEvidenceSourceService } from "./skill-evidence-source.service";
 import { SkillSuggestionService } from "./skill-suggestion.service";
 import { SkillTargetLevel } from "../skill-gap/skill-target-level.entity";
+import { KeycloakAdminModule } from "../common/keycloak/keycloak-admin.module";
+import { SkillWorkspaceSummaryService } from "./skill-workspace-summary.service";
 
 @Module({
   imports: [
@@ -37,8 +39,9 @@ import { SkillTargetLevel } from "../skill-gap/skill-target-level.entity";
     TeamModule,
     SkillEvaluationModule,
     DepartmentModule,
+    KeycloakAdminModule,
   ],
   controllers: [SkillWorkspaceController],
-  providers: [SkillWorkspaceService, SkillEvidenceSourceService, SkillSuggestionService],
+  providers: [SkillWorkspaceService, SkillEvidenceSourceService, SkillSuggestionService, SkillWorkspaceSummaryService],
 })
 export class SkillWorkspaceModule {}
