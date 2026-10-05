@@ -48,7 +48,7 @@ function AddSkillPicker({ catalog, exclude, onAdd }: { catalog: CompetencySkill[
 // ไม่มีนโยบาย/ยังไม่เปิดให้พนักงานเห็น = แสดงเหตุผล + ทักษะที่ต้องมีพร้อมเป้าหมาย
 // ไม่คำนวณระดับฝั่ง frontend เอง เลือกทักษะบนเรดาร์/ตาราง หรือเพิ่มทักษะใหม่ →
 // แสดง "ต้องเรียนรู้อะไรเพิ่ม" (SkillLearningPlan)
-export function SkillScoresPanel({ data, catalog = [] }: { data: SkillWorkspaceData; catalog?: CompetencySkill[] }) {
+export function SkillScoresPanel({ data, catalog = [], showRadar = true }: { data: SkillWorkspaceData; catalog?: CompetencySkill[]; showRadar?: boolean }) {
   const [selectedSkill, setSelectedSkill] = useState<string | null>(null);
   const [extraSkills, setExtraSkills] = useState<string[]>([]);
 
@@ -125,6 +125,12 @@ export function SkillScoresPanel({ data, catalog = [] }: { data: SkillWorkspaceD
         {scores.coreMissing.length > 0 && <span> · Core ที่ยังไม่ถึง L2: {scores.coreMissing.join(", ")}</span>}
       </div>
 
+      {!showRadar ? (
+        <div className="flex flex-col gap-2 mb-3">
+          <AddSkillPicker catalog={catalog} exclude={new Set(radarNames)} onAdd={addSkill} />
+          {plan}
+        </div>
+      ) : (
       <div className="grid gap-3 md:grid-cols-2 mb-3 items-start">
         <div>
           {radarNames.length >= RADAR_MIN_AXES ? (
@@ -153,6 +159,7 @@ export function SkillScoresPanel({ data, catalog = [] }: { data: SkillWorkspaceD
         </div>
         <div>{plan}</div>
       </div>
+      )}
 
       <div className="overflow-x-auto">
         <table className="w-full text-[12px]">

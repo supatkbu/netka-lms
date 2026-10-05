@@ -1503,6 +1503,15 @@ export interface SkillLearningMapData {
   department: string | null;
   levelsVisible: boolean;
   unavailableReason?: string;
+  // ระดับจากผลการเรียนล้วน (คอร์ส/แบบทดสอบ/งานปฏิบัติ, สูงสุด L3) — null = ยังไม่เปิดให้เห็น
+  learnedSkills: {
+    skillName: string;
+    learningLevel: number | null;
+    level: number | null;
+    targetLevel: number | null;
+    signals: { quizPercent?: number; courseLevel?: number; practicalPercent?: number; externalLevel?: number };
+    sources: string[];
+  }[];
   courses: LearnedCourse[];
   skillsGained: { skillName: string; fromCourses: string[]; level: number | null }[];
   missing: {
