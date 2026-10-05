@@ -448,6 +448,30 @@ export interface CompetencySkill {
   name: string;
 }
 
+// แท็บ "คอร์ส → ทักษะ" (แอดมิน) — GET /skill-mapping/overview
+export type SkillCoverage = "mapped" | "quiz_only" | "none";
+export interface CourseSkillOverviewRow {
+  courseId: string;
+  title: string;
+  product: string | null;
+  level?: string;
+  status: string;
+  mapped: { skillName: string; weight: number }[];
+  quizSkills: { skillName: string; questionCount: number }[];
+  coverage: SkillCoverage;
+}
+export interface ProductSkillOverview {
+  product: string;
+  name?: string;
+  courseCount: number;
+  template: { skillName: string; weight: number }[];
+}
+export interface CourseSkillOverview {
+  courses: CourseSkillOverviewRow[];
+  products: ProductSkillOverview[];
+  totals: { courses: number; mapped: number; quizOnly: number; none: number; publishedWithoutMapping: number };
+}
+
 // Workflow 20 steps 4-5: how much a course counts toward a skill (0-100,
 // meant to sum to 100 across every course weighted for the same skillName).
 export interface CourseSkillWeight {
@@ -2897,6 +2921,12 @@ export const api = {
     getForCourse: (courseId: string) => request<CourseSkillWeight[]>(`/skill-mapping/courses/${courseId}/skills`),
     setForCourse: (courseId: string, weights: { skillName: string; weight: number }[]) =>
       request<CourseSkillWeight[]>(`/skill-mapping/courses/${courseId}/skills`, {
+        method: "PUT",
+        body: JSON.stringify({ weights }),
+      }),
+    overview: () => request<CourseSkillOverview>("/skill-mapping/overview"),
+    setProductTemplate: (product: string, weights: { skillName: string; weight: number }[]) =>
+      request<unknown>(`/skill-mapping/products/${encodeURIComponent(product)}/template`, {
         method: "PUT",
         body: JSON.stringify({ weights }),
       }),
