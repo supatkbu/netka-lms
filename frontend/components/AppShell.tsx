@@ -9,7 +9,7 @@ import {
   TrendingUp, Building2, FileBarChart, ClipboardList, RefreshCw, ShieldCheck,
   MessageCircle, Activity, ShieldAlert, Plus, Menu, X, UserPlus,
   UserCog, Settings, Layers, Route as RouteIcon, FileQuestion, FlaskConical, Target, Sliders, Eye, CalendarClock, Sparkles,
-  Megaphone, MessageSquare, GraduationCap,
+  Megaphone, MessageSquare, GraduationCap, Grid3x3, Radar,
 } from "lucide-react";
 import { NavItem } from "@/components/ui/NavItem";
 import { NetkaLogo } from "@/components/ui/NetkaLogo";
@@ -45,6 +45,7 @@ const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
         { href: "/catalog", label: "เลือกรายวิชา", icon: BookOpen },
         { href: "/discussion", label: "กระดานสนทนา", icon: MessageCircle },
         { href: "/certificates", label: "ใบประกาศนียบัตรของฉัน", icon: Award },
+        { href: "/skills", label: "ทักษะของฉัน", icon: Sparkles },
         { href: "/settings/account", label: "โปรไฟล์ / ตั้งค่าบัญชี", icon: UserCog },
       ],
     },
@@ -54,6 +55,7 @@ const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
       items: [
         { href: "/manager", label: "แดชบอร์ดทีม", icon: LayoutGrid },
         { href: "/manager/members", label: "พนักงานในทีม", icon: Users },
+        { href: "/manager/skills", label: "ทักษะของทีม", icon: Grid3x3 },
         { href: "/manager/coaching", label: "โค้ชชิ่งและฟีดแบ็ก", icon: MessageSquare },
         { href: "/manager/idp", label: "แผนพัฒนา", icon: ClipboardList },
         { href: "/manager/discussion", label: "กระดานสนทนา", icon: MessageCircle },
@@ -69,6 +71,7 @@ const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
         { href: "/executive", label: "แดชบอร์ดผู้บริหาร", icon: BarChart3 },
         { href: "/executive/learning-overview", label: "ภาพรวมการเรียนรู้", icon: TrendingUp },
         { href: "/executive/department-insights", label: "ข้อมูลเชิงลึกแผนก", icon: Building2 },
+        { href: "/executive/skills", label: "ทักษะรายแผนก", icon: Radar },
         { href: "/executive/discussion", label: "กระดานสนทนา", icon: MessageCircle },
         { href: "/executive/discussion-insights", label: "ข้อมูลเชิงลึกกระดานสนทนา", icon: Activity },
         { href: "/executive/reports", label: "รายงาน", icon: FileBarChart },

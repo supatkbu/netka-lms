@@ -1371,44 +1371,61 @@ export interface SkillLearningPlanCourse {
   courseId: string;
   title: string;
   level?: string;
+  levelNumber: number; // 101 -> 1 ... 501 -> 5
   hours?: number;
   weight: number;
   status: "passed" | "in-progress" | "overdue" | "not-enrolled";
-  // skill score after passing this course, by the department policy formula;
-  // null when already passed or when no approved policy applies
-  projectedScore: number | null;
+  // skill level (L0–L5) after passing this course, by the same rules as the
+  // real level; null when already passed or levels are not visible
+  projectedLevel: number | null;
 }
+
+export type SkillLayer = "core" | "department" | "management" | "role";
 
 export interface SkillLearningPlan {
   employeeId: string;
   skillName: string;
   verificationStatus: "VERIFIED" | "UNVERIFIED" | "POLICY_APPLIED";
   unavailableReason?: string;
-  passScore: number | null;
+  targetLevel: number | null;
   isMustHave: boolean;
-  currentScore: number | null;
-  managerScore: number | null;
+  layer: SkillLayer | null;
+  currentLevel: number | null;
+  managerLevel: number | null;
   courses: SkillLearningPlanCourse[];
   projectedIfAllCompleted: number | null;
 }
 
-export interface SkillScore {
+export interface ProfileSkill {
   skillName: string;
-  score: number;
-  basis: "blended" | "manager_only" | "learning_only";
-  managerScore: number | null;
-  learningScore: number | null;
-  components: Partial<Record<"quiz" | "practical" | "course" | "external", number>>;
-  evidenceCount: number;
-  lastEvidenceAt: string;
-  passed: boolean;
+  layer: SkillLayer;
+  targetLevel: number;
 }
 
-export interface SkillScoreSummary {
-  skills: SkillScore[];
+// Skill Workspace levels (backend skill-score-policy.ts): L0–L5; learning
+// evidence alone reaches at most L3, the latest manager evaluation is final.
+export interface SkillLevel {
+  skillName: string;
+  layer: SkillLayer | null;
+  level: number;
+  targetLevel: number | null;
+  basis: "manager" | "learning" | "none";
+  managerLevel: number | null;
+  learningLevel: number;
+  signals: { quizPercent?: number; courseLevel?: number; practicalPercent?: number; externalLevel?: number };
+  evidenceCount: number;
+  lastEvidenceAt: string | null;
+  stale: boolean;
+  passed: boolean;
+  score: number; // level × 20
+}
+
+export interface SkillLevelSummary {
+  skills: SkillLevel[];
   passedCount: number;
   requiredCovered: number;
   mustHaveMissing: string[];
+  coreMissing: string[];
   ready: boolean;
   windowStart: string;
 }
@@ -1416,15 +1433,37 @@ export interface SkillScoreSummary {
 export interface SkillWorkspaceData {
   employeeId: string;
   department?: string | null;
+  position?: string | null;
   evidence: SkillEvidence[];
   history: SkillHistoryPoint[];
   isMock: boolean;
   // POLICY_APPLIED only when the employee's department has an admin-approved
-  // department_skill_rules row; otherwise UNVERIFIED and scores is null.
+  // department_skill_rules row (and, for an employee viewing themself, after
+  // their manager's first assessment); otherwise UNVERIFIED and scores is null.
   verificationStatus: "VERIFIED" | "UNVERIFIED" | "POLICY_APPLIED";
   policy?: (Omit<DepartmentSkillRule, "id"> & { approvedBy: string | null; approvedAt: string }) | null;
-  scores?: SkillScoreSummary | null;
+  profileSkills?: ProfileSkill[];
+  scores?: SkillLevelSummary | null;
   unavailableReason?: string;
+}
+
+export interface TeamSkillRow {
+  userId: string;
+  userDisplayName: string;
+  department?: string | null;
+  position?: string | null;
+  verificationStatus: SkillWorkspaceData["verificationStatus"];
+  unavailableReason?: string;
+  ready: boolean | null;
+  skills: { skillName: string; layer: SkillLayer | null; level: number; targetLevel: number | null; passed: boolean; stale: boolean; basis: SkillLevel["basis"] }[];
+}
+
+export interface DepartmentSkillOverview {
+  department: string;
+  policyApproved: boolean;
+  memberCount: number;
+  assessedCount: number;
+  skills: { skillName: string; layer: SkillLayer | null; targetLevel: number | null; atTarget: number; atL3: number; withEvidence: number; atRisk: boolean }[];
 }
 
 export interface ExecutiveSummary {
@@ -3184,6 +3223,10 @@ export const api = {
     listRules: () => request<DepartmentSkillRule[]>("/skill-workspace/rules"),
     upsertRule: (department: string, data: Partial<DepartmentSkillRule>) =>
       request<DepartmentSkillRule>(`/skill-workspace/rules/${encodeURIComponent(department)}`, { method: "PUT", body: JSON.stringify(data) }),
+    team: (managerId?: string) =>
+      request<TeamSkillRow[]>(`/skill-workspace/team${managerId ? `?managerId=${encodeURIComponent(managerId)}` : ""}`),
+    departmentOverview: (department: string) =>
+      request<DepartmentSkillOverview>(`/skill-workspace/departments/${encodeURIComponent(department)}/overview`),
     learningPlan: (employeeId: string, skillName: string) =>
       request<SkillLearningPlan>(`/skill-workspace/${employeeId}/learning-plan/${encodeURIComponent(skillName)}`),
     suggestedSkills: (department: string) =>

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { api, CompetencySkill, DepartmentSkillRule, SkillSuggestion, SkillSuggestionSource } from "@/lib/api";
+import { LEVEL_MEANING } from "./levels";
 
 const SUGGESTION_SOURCE_LABEL: Record<SkillSuggestionSource, string> = {
   position_target: "เป้าหมายตำแหน่ง",
@@ -22,7 +23,12 @@ type RuleForm = {
 
 // ค่าเริ่มต้นในฟอร์มเท่านั้น (ตรงกับ default ของ department_skill_rules) — ไม่มีผล
 // อะไรจนกว่าแอดมินจะกด "บันทึกและอนุมัตินโยบาย" เอง
-const EMPTY_FORM: RuleForm = { passScore: 65, requiredCovered: 6, reassessMonths: 12, managerWeight: 40, mustHave: [], note: "" };
+// passScore เก็บเป็น "ระดับเป้าหมาย × 20" (L3 = 60) บนคอลัมน์ 0–100 เดิม — ฟอร์มให้
+// เลือกเป็นระดับ L1–L5 ตามข้อเสนอออกแบบ; managerWeight ไม่ใช้ในการคิดระดับแล้ว
+// (ผลประเมินหัวหน้าเป็นระดับสุดท้าย) จึงไม่แสดงในฟอร์ม แต่ส่งค่าเดิมกลับไปไม่ให้หาย
+const LEVEL_STEP = 20;
+const EMPTY_FORM: RuleForm = { passScore: 60, requiredCovered: 6, reassessMonths: 12, managerWeight: 40, mustHave: [], note: "" };
+const levelOf = (passScore: number) => Math.max(1, Math.min(5, Math.floor(passScore / LEVEL_STEP)));
 
 function formatDate(iso?: string) {
   if (!iso) return "";
@@ -188,7 +194,7 @@ export function SkillPolicyRulesPanel({
                 </div>
                 {rule && (
                   <div className="text-[11px] text-muted mt-1">
-                    ผ่าน ≥ {rule.passScore} · ต้องผ่าน {rule.requiredCovered} ทักษะ · นับ {rule.reassessMonths} เดือน · น้ำหนักหัวหน้า {rule.managerWeight}%
+                    เป้าหมายทักษะแผนก L{levelOf(rule.passScore)} · ต้องถึงเป้า {rule.requiredCovered} ทักษะ · รอบประเมิน {rule.reassessMonths} เดือน
                     {rule.mustHave?.length ? ` · บังคับ ${rule.mustHave.length} ทักษะ` : ""}
                     {rule.updatedAt && ` · อนุมัติโดย ${nameByUserId[rule.updatedBy ?? ""] ?? rule.updatedBy ?? "—"} ${formatDate(rule.updatedAt)}`}
                   </div>
@@ -197,10 +203,24 @@ export function SkillPolicyRulesPanel({
                 {editing === dept && (
                   <div className="rounded-xl bg-[#F5F6F8] p-3 mt-2.5 flex flex-col gap-3">
                     <div className="grid gap-3 sm:grid-cols-2">
-                      {numberField("passScore", "คะแนนผ่านต่อทักษะ", 0, 100, "ทักษะนับว่าผ่านเมื่อคะแนนรวม ≥ ค่านี้")}
-                      {numberField("requiredCovered", "จำนวนทักษะที่ต้องผ่าน", 0, 100, "ผ่านเกณฑ์แผนกเมื่อผ่านอย่างน้อยกี่ทักษะ")}
-                      {numberField("reassessMonths", "รอบประเมิน (เดือน)", 1, 120, "นับเฉพาะหลักฐานภายในกี่เดือนล่าสุด")}
-                      {numberField("managerWeight", "น้ำหนักผลประเมินหัวหน้า (%)", 0, 100, "ส่วนที่เหลือมาจากแบบทดสอบ/งานปฏิบัติ/คอร์ส")}
+                      <label className="flex flex-col gap-1 text-[11.5px]">
+                        <span className="font-semibold text-ink">ระดับเป้าหมายของทักษะแผนก</span>
+                        <select
+                          id={`rule-level-${dept}`}
+                          value={levelOf(form.passScore)}
+                          onChange={(e) => setForm({ ...form, passScore: Number(e.target.value) * LEVEL_STEP })}
+                          className="rounded-lg border border-gray-200 px-2.5 py-1.5"
+                        >
+                          {[1, 2, 3, 4, 5].map((l) => (
+                            <option key={l} value={l}>
+                              L{l} — {LEVEL_MEANING[l]}
+                            </option>
+                          ))}
+                        </select>
+                        <span className="text-[10.5px] text-muted">Core ทุกคนเป้า L2 · L4 ขึ้นไปต้องมีหัวหน้ายืนยัน</span>
+                      </label>
+                      {numberField("requiredCovered", "จำนวนทักษะแผนกที่ต้องถึงเป้า", 0, 100, "ปกติเท่ากับจำนวนทักษะบังคับ")}
+                      {numberField("reassessMonths", "รอบประเมิน (เดือน)", 1, 120, "หลักฐานเก่ากว่านี้ขึ้นป้าย ต้องประเมินใหม่")}
                     </div>
                     <div className="flex flex-col gap-1 text-[11.5px]">
                       <span className="font-semibold text-ink">ทักษะบังคับ (ต้องผ่านทุกข้อ)</span>

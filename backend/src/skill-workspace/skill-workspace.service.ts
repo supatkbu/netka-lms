@@ -9,7 +9,22 @@ import { SkillEvaluationService } from "../skill-evaluation/skill-evaluation.ser
 import { assertSkillSemantic, isKpiSemanticSkill } from "../competency/skill-semantics";
 import { DepartmentService } from "../department/department.service";
 import { SkillCourseOption, SkillEvidenceSourceService } from "./skill-evidence-source.service";
-import { computeSkillScores, SkillScoreSummary, WorkspaceEvidence } from "./skill-score-policy";
+import {
+  buildProfile,
+  computeSkillLevels,
+  courseLevelNumber,
+  ProfileSkill,
+  SkillLevelSummary,
+  SkillPolicy,
+  WorkspaceEvidence,
+} from "./skill-score-policy";
+
+export type WorkspaceViewer = { callerId?: string; callerRoles?: string[] };
+
+// พนักงานดูของตัวเอง (ไม่ใช่ admin/หัวหน้า) จะเห็นระดับทักษะหลังหัวหน้าประเมินรอบแรก
+// แล้วเท่านั้น — ตามข้อเสนอออกแบบ "เปิดให้พนักงานเห็นหลังหัวหน้าประเมินรอบแรก"
+// ก่อนหน้านั้นยังเห็นโปรไฟล์ทักษะ (ชื่อทักษะ + ระดับเป้าหมาย) และคอร์สที่ควรเรียน
+export const SELF_VIEW_PENDING_REASON = "ระดับทักษะของคุณจะแสดงหลังหัวหน้าประเมินทักษะรอบแรก — ระหว่างนี้ดูทักษะที่ต้องมีและคอร์สที่ควรเรียนได้";
 
 @Injectable()
 export class SkillWorkspaceService {
@@ -122,20 +137,28 @@ export class SkillWorkspaceService {
     return saved;
   }
 
+  private isSelfOnlyViewer(employeeId: string, viewer?: WorkspaceViewer): boolean {
+    if (!viewer?.callerId || viewer.callerId !== employeeId) return false;
+    return !(viewer.callerRoles ?? []).includes("admin");
+  }
+
   // "ต้องเรียนรู้อะไรเพิ่ม" สำหรับทักษะเดียว — คอร์สที่สร้างทักษะนี้ (Skill Mapping)
-  // พร้อมสถานะของพนักงาน และคะแนนคาดการณ์ถ้าเรียนผ่านคอร์สนั้น คำนวณด้วยสูตรเดียว
-  // กับนโยบายจริง (computeSkillScores) โดยเติมหลักฐาน "เรียนจบคอร์ส" สมมติเข้าไป —
-  // ไม่มีนโยบาย = ไม่มีคะแนน/คาดการณ์ (fail closed) แต่ยังบอกคอร์สที่ควรเรียนได้
-  async learningPlan(employeeId: string, skillName: string) {
+  // พร้อมสถานะของพนักงาน และระดับคาดการณ์ถ้าเรียนผ่านคอร์สนั้น คำนวณด้วยกติกาเดียวกับ
+  // ระดับจริง (computeSkillLevels) โดยเติมหลักฐาน "เรียนจบคอร์ส" สมมติเข้าไป — ไม่มี
+  // นโยบาย/ยังไม่เปิดให้พนักงานเห็นระดับ = ไม่มีระดับ แต่ยังบอกคอร์สที่ควรเรียนได้
+  async learningPlan(employeeId: string, skillName: string, viewer?: WorkspaceViewer) {
     assertSkillSemantic(skillName);
     const [workspace, courses] = await Promise.all([
-      this.getWorkspace(employeeId),
+      this.getWorkspace(employeeId, viewer),
       this.evidenceSources?.coursesForSkill(employeeId, skillName) ?? Promise.resolve([] as SkillCourseOption[]),
     ]);
     const policy = workspace.policy;
+    const levelsVisible = !!workspace.scores && !!policy;
     const current = workspace.scores?.skills.find((s) => s.skillName === skillName) ?? null;
+    const profileSkill = workspace.profileSkills.find((p) => p.skillName === skillName) ?? null;
+    const profile: ProfileSkill[] = profileSkill ? [profileSkill] : [];
     const project = (extra: SkillCourseOption[]): number | null => {
-      if (!policy) return null;
+      if (!levelsVisible || !policy) return null;
       const now = new Date().toISOString();
       const synthetic: WorkspaceEvidence[] = extra.map((c) => ({
         evidenceId: `projected:${c.courseId}:${skillName}`,
@@ -146,10 +169,11 @@ export class SkillWorkspaceService {
         score: 100,
         weight: c.weight,
         occurredAt: now,
+        courseLevel: c.level,
         derived: true,
       }));
-      const result = computeSkillScores([...workspace.evidence, ...synthetic], policy);
-      return result.skills.find((s) => s.skillName === skillName)?.score ?? null;
+      const evidence = [...workspace.evidence.filter((e) => e.skillName === skillName), ...synthetic];
+      return computeSkillLevels(evidence, policy, profile).skills.find((s) => s.skillName === skillName)?.level ?? null;
     };
     const remaining = courses.filter((c) => c.status !== "passed");
     return {
@@ -157,20 +181,23 @@ export class SkillWorkspaceService {
       skillName,
       verificationStatus: workspace.verificationStatus,
       unavailableReason: workspace.unavailableReason,
-      passScore: policy?.passScore ?? null,
+      targetLevel: profileSkill?.targetLevel ?? null,
       isMustHave: policy?.mustHave.includes(skillName) ?? false,
-      currentScore: current?.score ?? (policy ? 0 : null),
-      managerScore: current?.managerScore ?? null,
-      courses: courses.map((c) => ({ ...c, projectedScore: c.status === "passed" ? null : project([c]) })),
+      layer: profileSkill?.layer ?? null,
+      currentLevel: levelsVisible ? current?.level ?? 0 : null,
+      managerLevel: levelsVisible ? current?.managerLevel ?? null : null,
+      courses: courses
+        .map((c) => ({ ...c, levelNumber: courseLevelNumber(c.level), projectedLevel: c.status === "passed" ? null : project([c]) }))
+        .sort((a, b) => a.levelNumber - b.levelNumber || b.weight - a.weight),
       projectedIfAllCompleted: remaining.length ? project(remaining) : null,
     };
   }
 
   // หลักฐานดิบทั้งหมด (บันทึกด้วยมือใน skill_evidence + อนุพันธ์จากผลสอบ/งานปฏิบัติ/
-  // คอร์สที่เรียนจบ/ผลประเมินหัวหน้า) แสดงเสมอเพื่อการตรวจสอบ แต่ "คะแนนรวม" จะคำนวณ
+  // คอร์สที่เรียนจบ/ผลประเมินหัวหน้า) แสดงเสมอเพื่อการตรวจสอบ แต่ "ระดับทักษะ" จะคำนวณ
   // เฉพาะเมื่อแผนกของพนักงานมีนโยบายใน department_skill_rules ที่แอดมินบันทึก (=อนุมัติ)
-  // แล้วเท่านั้น — ไม่มีนโยบาย = UNVERIFIED ไม่สร้างคะแนนขึ้นเอง
-  async getWorkspace(employeeId: string) {
+  // แล้วเท่านั้น — ไม่มีนโยบาย = UNVERIFIED ไม่สร้างระดับขึ้นเอง
+  async getWorkspace(employeeId: string, viewer?: WorkspaceViewer) {
     const [stored, derived, history, userDept] = await Promise.all([
       this.listEvidence(employeeId),
       this.evidenceSources?.deriveForUser(employeeId) ?? Promise.resolve([] as WorkspaceEvidence[]),
@@ -195,20 +222,22 @@ export class SkillWorkspaceService {
     ].sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
 
     const department = userDept?.department ?? null;
+    const position = userDept?.position ?? null;
     const rule = department ? await this.getRule(department) : null;
-    const base = { employeeId, department, evidence, history, isMock: false };
+    const base = { employeeId, department, position, evidence, history, isMock: false };
     if (!rule) {
       return {
         ...base,
         verificationStatus: "UNVERIFIED" as const,
-        policy: null,
-        scores: null as SkillScoreSummary | null,
+        policy: null as (SkillPolicy & { approvedBy: string | null; approvedAt: Date }) | null,
+        profileSkills: [] as ProfileSkill[],
+        scores: null as SkillLevelSummary | null,
         unavailableReason: department
-          ? `แผนก ${department} ยังไม่มีนโยบายรวมคะแนนที่แอดมินอนุมัติ (ตั้งค่าได้ที่แท็บ "นโยบายรายแผนก")`
-          : "พนักงานคนนี้ยังไม่มีแผนกในระบบ จึงยังใช้นโยบายรวมคะแนนไม่ได้",
+          ? `แผนก ${department} ยังไม่มีนโยบายทักษะที่แอดมินอนุมัติ (ตั้งค่าได้ที่แท็บ "นโยบายรายแผนก")`
+          : "พนักงานคนนี้ยังไม่มีแผนกในระบบ จึงยังใช้นโยบายทักษะของแผนกไม่ได้",
       };
     }
-    const policy = {
+    const policy: SkillPolicy = {
       department: rule.department,
       passScore: rule.passScore,
       requiredCovered: rule.requiredCovered,
@@ -216,12 +245,79 @@ export class SkillWorkspaceService {
       managerWeight: rule.managerWeight,
       mustHave: (rule.mustHave ?? []).filter((skill) => skill && !isKpiSemanticSkill(skill)),
     };
+    const context = (await this.evidenceSources?.profileContext?.(employeeId, position)) ?? { isManager: false, positionTargets: new Map<string, number>() };
+    const profileSkills = buildProfile(policy, context);
+    const applied = { ...policy, approvedBy: rule.updatedBy ?? rule.createdBy ?? null, approvedAt: rule.updatedAt };
+
+    if (this.isSelfOnlyViewer(employeeId, viewer) && !evidence.some((e) => e.source === "manager")) {
+      return {
+        ...base,
+        verificationStatus: "UNVERIFIED" as const,
+        policy: applied,
+        profileSkills,
+        scores: null as SkillLevelSummary | null,
+        unavailableReason: SELF_VIEW_PENDING_REASON,
+      };
+    }
     return {
       ...base,
       verificationStatus: "POLICY_APPLIED" as const,
-      policy: { ...policy, approvedBy: rule.updatedBy ?? rule.createdBy ?? null, approvedAt: rule.updatedAt },
-      scores: computeSkillScores(evidence, policy),
+      policy: applied,
+      profileSkills,
+      scores: computeSkillLevels(evidence, policy, profileSkills),
       unavailableReason: undefined,
     };
+  }
+
+  // หัวหน้างาน: ระดับทักษะของลูกทีมทุกคน (heatmap สมาชิก × ทักษะ) — เฉพาะลูกทีมจริงของ
+  // ผู้เรียก (TeamMembership.managerId) admin ระบุ managerId ของใครก็ได้
+  async teamOverview(managerId: string) {
+    const members = await this.team.listTeam(managerId);
+    const rows = await Promise.all(
+      members.map(async (m) => {
+        const ws = await this.getWorkspace(m.userId);
+        return {
+          userId: m.userId,
+          userDisplayName: m.userDisplayName ?? m.userId,
+          department: ws.department,
+          position: ws.position,
+          verificationStatus: ws.verificationStatus,
+          unavailableReason: ws.unavailableReason,
+          ready: ws.scores?.ready ?? null,
+          skills: (ws.scores?.skills ?? [])
+            .filter((s) => s.layer !== null)
+            .map((s) => ({ skillName: s.skillName, layer: s.layer, level: s.level, targetLevel: s.targetLevel, passed: s.passed, stale: s.stale, basis: s.basis })),
+        };
+      })
+    );
+    return rows.sort((a, b) => a.userDisplayName.localeCompare(b.userDisplayName));
+  }
+
+  // หัวหน้าแผนก/ผู้บริหาร: ภาพรวมแผนก ไม่เปิดระดับรายบุคคล — ต่อทักษะ: กี่คนถึงเป้า,
+  // กี่คนถึง L3 ขึ้นไป และ "ทักษะเสี่ยง" = มีคนถึง L3 ไม่เกิน 1 คน (แผนกเล็ก 2–10 คน
+  // ถ้าคนเดียวที่ทำได้ลาออก/ลา งานหยุดทันที)
+  async departmentOverview(department: string) {
+    const rule = await this.getRule(department);
+    const members = ((await this.departments?.listAllUserDepartments()) ?? []).filter((d) => d.department === department);
+    if (!rule) return { department, policyApproved: false, memberCount: members.length, assessedCount: 0, skills: [] };
+    const workspaces = await Promise.all(members.map((m) => this.getWorkspace(m.userId)));
+    const bySkill = new Map<string, { skillName: string; layer: string | null; targetLevel: number | null; atTarget: number; atL3: number; withEvidence: number }>();
+    let assessedCount = 0;
+    for (const ws of workspaces) {
+      if (ws.evidence.some((e) => e.source === "manager")) assessedCount++;
+      for (const s of ws.scores?.skills ?? []) {
+        if (s.layer !== "department" && s.layer !== "core" && s.layer !== "role") continue;
+        const cur = bySkill.get(s.skillName) ?? { skillName: s.skillName, layer: s.layer, targetLevel: s.targetLevel, atTarget: 0, atL3: 0, withEvidence: 0 };
+        if (s.passed) cur.atTarget++;
+        if (s.level >= 3) cur.atL3++;
+        if (s.evidenceCount > 0) cur.withEvidence++;
+        bySkill.set(s.skillName, cur);
+      }
+    }
+    const order: Record<string, number> = { department: 0, role: 1, core: 2 };
+    const skills = [...bySkill.values()]
+      .map((s) => ({ ...s, atRisk: s.layer !== "core" && s.atL3 <= 1 }))
+      .sort((a, b) => (order[a.layer ?? ""] ?? 3) - (order[b.layer ?? ""] ?? 3) || a.skillName.localeCompare(b.skillName));
+    return { department, policyApproved: true, memberCount: members.length, assessedCount, skills };
   }
 }

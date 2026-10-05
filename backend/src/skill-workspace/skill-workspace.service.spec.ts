@@ -56,27 +56,46 @@ describe("SkillWorkspaceService.getWorkspace policy gate", () => {
     expect(result.scores).toBeNull();
   });
 
-  it("applies the approved department policy", async () => {
-    const rule = { department: "Solution", passScore: 65, requiredCovered: 1, reassessMonths: 12, managerWeight: 40, mustHave: [], updatedBy: "admin-1" };
+  const rule = { department: "Solution", passScore: 60, requiredCovered: 1, reassessMonths: 12, managerWeight: 40, mustHave: ["Networking"], updatedBy: "admin-1" };
+
+  it("applies the approved department policy as L0–L5 levels with the employee's profile", async () => {
     const result = await makeService(rule).getWorkspace("u1");
     expect(result.verificationStatus).toBe("POLICY_APPLIED");
     expect(result.policy).toMatchObject({ department: "Solution", approvedBy: "admin-1" });
-    expect(result.scores?.skills[0]).toMatchObject({ skillName: "Networking", score: 80, basis: "manager_only", passed: true });
+    expect(result.profileSkills.find((p) => p.skillName === "Networking")).toEqual({ skillName: "Networking", layer: "department", targetLevel: 3 });
+    expect(result.scores?.skills.find((s) => s.skillName === "Networking")).toMatchObject({ level: 4, basis: "manager", passed: true });
     expect(result.scores?.ready).toBe(true);
+  });
+
+  it("hides an employee's own levels until their manager has assessed them, but keeps the profile", async () => {
+    const svc = makeService(rule);
+    (svc as any).evidenceSources.deriveForUser = jest.fn().mockResolvedValue([{ ...derived[0], source: "course", courseLevel: "101" }]);
+    const self = await svc.getWorkspace("u1", { callerId: "u1", callerRoles: ["employee"] });
+    expect(self.verificationStatus).toBe("UNVERIFIED");
+    expect(self.scores).toBeNull();
+    expect(self.profileSkills.length).toBeGreaterThan(0);
+    const admin = await svc.getWorkspace("u1", { callerId: "u1", callerRoles: ["admin"] });
+    expect(admin.verificationStatus).toBe("POLICY_APPLIED");
+    const manager = await svc.getWorkspace("u1", { callerId: "m1", callerRoles: ["manager"] });
+    expect(manager.verificationStatus).toBe("POLICY_APPLIED");
+  });
+
+  it("shows an employee's own levels once a manager evaluation exists", async () => {
+    const self = await makeService(rule).getWorkspace("u1", { callerId: "u1", callerRoles: ["employee"] });
+    expect(self.verificationStatus).toBe("POLICY_APPLIED");
   });
 });
 
 describe("SkillWorkspaceService.learningPlan", () => {
-  const rule = { department: "Solution", passScore: 65, requiredCovered: 1, reassessMonths: 12, managerWeight: 40, mustHave: ["Networking"] };
+  const rule = { department: "Solution", passScore: 60, requiredCovered: 1, reassessMonths: 12, managerWeight: 40, mustHave: ["Networking"] };
   const courses = [
-    { courseId: "c1", title: "Network 101", weight: 60, status: "not-enrolled" },
-    { courseId: "c2", title: "Network 201", weight: 40, status: "passed" },
+    { courseId: "c1", title: "Network 101", level: "101", weight: 40, status: "passed" },
+    { courseId: "c2", title: "Network 201", level: "201", weight: 60, status: "not-enrolled" },
   ];
   const make = (withRule: boolean) => {
     const sources = {
       deriveForUser: jest.fn().mockResolvedValue([
-        // already passed c2 (weight 40) -> course component 40
-        { evidenceId: "course:e2:Networking", employeeId: "u1", skillName: "Networking", source: "course", label: "x", score: 100, weight: 40, occurredAt: new Date().toISOString(), derived: true },
+        { evidenceId: "course:e1:Networking", employeeId: "u1", skillName: "Networking", source: "course", label: "x", score: 100, weight: 40, occurredAt: new Date().toISOString(), courseLevel: "101", derived: true },
       ]),
       coursesForSkill: jest.fn().mockResolvedValue(courses),
     } as any;
@@ -91,18 +110,58 @@ describe("SkillWorkspaceService.learningPlan", () => {
     );
   };
 
-  it("projects the skill score after completing each remaining course using the policy formula", async () => {
+  it("projects the level after each remaining course with the real level rules", async () => {
     const plan = await make(true).learningPlan("u1", "Networking");
-    expect(plan).toMatchObject({ currentScore: 40, passScore: 65, isMustHave: true, projectedIfAllCompleted: 100 });
-    expect(plan.courses.find((c) => c.courseId === "c1")?.projectedScore).toBe(100); // 40 + 60 = 100
-    expect(plan.courses.find((c) => c.courseId === "c2")?.projectedScore).toBeNull(); // already passed
+    expect(plan).toMatchObject({ currentLevel: 1, targetLevel: 3, isMustHave: true, layer: "department", projectedIfAllCompleted: 2 });
+    expect(plan.courses.map((c) => c.courseId)).toEqual(["c1", "c2"]); // easiest first
+    expect(plan.courses.find((c) => c.courseId === "c2")?.projectedLevel).toBe(2); // a 201 course alone reaches L2
+    expect(plan.courses.find((c) => c.courseId === "c1")?.projectedLevel).toBeNull(); // already passed
   });
 
-  it("still lists courses but gives no scores without an approved policy", async () => {
+  it("still lists courses but gives no levels without an approved policy", async () => {
     const plan = await make(false).learningPlan("u1", "Networking");
     expect(plan.verificationStatus).toBe("UNVERIFIED");
-    expect(plan.currentScore).toBeNull();
+    expect(plan.currentLevel).toBeNull();
     expect(plan.courses).toHaveLength(2);
-    expect(plan.courses.every((c) => c.projectedScore === null)).toBe(true);
+    expect(plan.courses.every((c) => c.projectedLevel === null)).toBe(true);
+  });
+});
+
+describe("SkillWorkspaceService team and department overviews", () => {
+  const rule = { department: "Solution", passScore: 60, requiredCovered: 1, reassessMonths: 12, managerWeight: 40, mustHave: ["Demo"] };
+  const evidenceFor: Record<string, any[]> = {
+    u1: [{ evidenceId: "m1", employeeId: "u1", skillName: "Demo", source: "manager", label: "x", score: 80, weight: 1, occurredAt: new Date().toISOString(), derived: true }],
+    u2: [],
+  };
+  const make = () =>
+    new SkillWorkspaceService(
+      { find: jest.fn().mockResolvedValue([]) } as any,
+      { find: jest.fn().mockResolvedValue([]) } as any,
+      { findOneBy: jest.fn().mockResolvedValue(rule) } as any,
+      { listTeam: jest.fn().mockResolvedValue([{ userId: "u2", userDisplayName: "B" }, { userId: "u1", userDisplayName: "A" }]) } as any,
+      { listForUser: jest.fn().mockResolvedValue([]) } as any,
+      { deriveForUser: jest.fn().mockImplementation(async (id: string) => evidenceFor[id] ?? []) } as any,
+      {
+        getUserDepartment: jest.fn().mockResolvedValue({ department: "Solution" }),
+        listAllUserDepartments: jest.fn().mockResolvedValue([
+          { userId: "u1", department: "Solution" },
+          { userId: "u2", department: "Solution" },
+          { userId: "u9", department: "Marketing" },
+        ]),
+      } as any
+    );
+
+  it("returns each team member's profile levels for the manager heatmap", async () => {
+    const rows = await make().teamOverview("m1");
+    expect(rows.map((r) => r.userDisplayName)).toEqual(["A", "B"]);
+    expect(rows[0].skills.find((s) => s.skillName === "Demo")).toMatchObject({ level: 4, targetLevel: 3, passed: true });
+    expect(rows[1].skills.find((s) => s.skillName === "Demo")).toMatchObject({ level: 0, passed: false });
+  });
+
+  it("aggregates the department without naming people and flags single-person skills", async () => {
+    const overview = await make().departmentOverview("Solution");
+    expect(overview).toMatchObject({ policyApproved: true, memberCount: 2, assessedCount: 1 });
+    expect(overview.skills.find((s) => s.skillName === "Demo")).toMatchObject({ atTarget: 1, atL3: 1, atRisk: true });
+    expect(JSON.stringify(overview)).not.toContain("u1");
   });
 });

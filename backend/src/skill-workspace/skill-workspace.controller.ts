@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, ForbiddenException, Get, Param, Post, Put, Req } from "@nestjs/common";
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Post, Put, Query, Req } from "@nestjs/common";
 import { IsArray, IsNotEmpty, IsNumber, IsOptional, IsString, Max, Min } from "class-validator";
 import { Roles } from "../auth/roles.guard";
 import { Permission } from "../permissions/permission.guard";
@@ -82,12 +82,27 @@ export class SkillWorkspaceController {
     return this.service.deleteRule(department, req.user?.sub);
   }
 
+  // หัวหน้างาน: heatmap ระดับทักษะของลูกทีมตัวเอง (admin ส่ง ?managerId= ดูทีมใครก็ได้)
+  @Get("team")
+  @Roles("manager", "admin")
+  teamOverview(@Query("managerId") managerId: string | undefined, @Req() req: any) {
+    const isAdmin = (req.user?.roles ?? []).includes("admin");
+    return this.service.teamOverview(isAdmin && managerId ? managerId : req.user?.sub);
+  }
+
+  // หัวหน้าแผนก/ผู้บริหาร: ภาพรวมแผนก (จำนวนคนต่อทักษะ ไม่เปิดรายบุคคล) + ทักษะเสี่ยง
+  @Get("departments/:department/overview")
+  @Roles("executive", "admin")
+  departmentOverview(@Param("department") department: string) {
+    return this.service.departmentOverview(department);
+  }
+
   @Get(":employeeId")
   async getWorkspace(@Param("employeeId") employeeId: string, @Req() req: any) {
     if (!(await this.service.canView(req.user?.sub, req.user?.roles, employeeId))) {
       throw new ForbiddenException("ดู Skill Profile ได้เฉพาะของตัวเอง, ของทีม (หัวหน้างาน), หรือ admin เท่านั้น");
     }
-    return this.service.getWorkspace(employeeId);
+    return this.service.getWorkspace(employeeId, { callerId: req.user?.sub, callerRoles: req.user?.roles });
   }
 
   // แผนการเรียนรู้ของทักษะเดียว (ทักษะที่เลือกบนเรดาร์ หรือทักษะที่อยากเพิ่ม) —
@@ -97,7 +112,7 @@ export class SkillWorkspaceController {
     if (!(await this.service.canView(req.user?.sub, req.user?.roles, employeeId))) {
       throw new ForbiddenException("ดู Skill Profile ได้เฉพาะของตัวเอง, ของทีม (หัวหน้างาน), หรือ admin เท่านั้น");
     }
-    return this.service.learningPlan(employeeId, skillName);
+    return this.service.learningPlan(employeeId, skillName, { callerId: req.user?.sub, callerRoles: req.user?.roles });
   }
 
   @Post(":employeeId/assessments")

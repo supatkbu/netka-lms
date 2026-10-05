@@ -9,7 +9,9 @@ import { CourseMeta } from "../courses/course-meta.entity";
 import { CourseSkillWeight } from "../skill-mapping/course-skill-weight.entity";
 import { SkillEvaluationService } from "../skill-evaluation/skill-evaluation.service";
 import { isKpiSemanticSkill } from "../competency/skill-semantics";
-import { WorkspaceEvidence } from "./skill-score-policy";
+import { scoreToLevel, WorkspaceEvidence } from "./skill-score-policy";
+import { SkillTargetLevel } from "../skill-gap/skill-target-level.entity";
+import { TeamService } from "../team/team.service";
 
 export interface SkillCourseOption {
   courseId: string;
@@ -34,8 +36,25 @@ export class SkillEvidenceSourceService {
     @InjectRepository(Enrollment) private enrollmentRepo: Repository<Enrollment>,
     @InjectRepository(CourseMeta) private courseMetaRepo: Repository<CourseMeta>,
     @InjectRepository(CourseSkillWeight) private courseSkillWeightRepo: Repository<CourseSkillWeight>,
-    private evaluations: SkillEvaluationService
+    private evaluations: SkillEvaluationService,
+    @InjectRepository(SkillTargetLevel) private targetRepo?: Repository<SkillTargetLevel>,
+    private team?: TeamService
   ) {}
+
+  // บริบทของโปรไฟล์ทักษะ: มีลูกทีมไหม (→ ชุด Management) และ Target Level ตามตำแหน่ง
+  // (skill_target_levels, 0–100 → L0–L5)
+  async profileContext(employeeId: string, position?: string | null): Promise<{ isManager: boolean; positionTargets: Map<string, number> }> {
+    const [team, targets] = await Promise.all([
+      this.team?.listTeam(employeeId).catch(() => []) ?? Promise.resolve([]),
+      position && this.targetRepo ? this.targetRepo.findBy({ position }) : Promise.resolve([] as SkillTargetLevel[]),
+    ]);
+    const positionTargets = new Map<string, number>();
+    for (const t of targets) {
+      if (isKpiSemanticSkill(t.skillName)) continue;
+      positionTargets.set(t.skillName, Math.max(1, scoreToLevel(t.targetLevel)));
+    }
+    return { isManager: team.length > 0, positionTargets };
+  }
 
   async deriveForUser(employeeId: string): Promise<WorkspaceEvidence[]> {
     const [quiz, practical, course, manager] = await Promise.all([
@@ -173,7 +192,9 @@ export class SkillEvidenceSourceService {
     const weights = await this.courseSkillWeightRepo.findBy({ courseId: In(passed.map((e) => e.courseId)) });
     if (weights.length === 0) return [];
     const enrollmentByCourse = new Map(passed.map((e) => [e.courseId, e]));
-    const titles = await this.courseTitles(weights.map((w) => w.courseId));
+    const metas = await this.courseMetaRepo.findBy({ courseId: In([...new Set(weights.map((w) => w.courseId))]) });
+    const metaById = new Map(metas.map((m) => [m.courseId, m]));
+    const titles = new Map(metas.map((m) => [m.courseId, m.titleTh || m.courseId]));
     return weights
       .filter((w) => w.weight > 0)
       .map((w) => {
@@ -187,6 +208,7 @@ export class SkillEvidenceSourceService {
           score: 100,
           weight: w.weight,
           occurredAt: new Date(enrollment.updatedAt).toISOString(),
+          courseLevel: metaById.get(w.courseId)?.level,
           refType: "enrollment",
           refId: enrollment.enrollmentId,
           derived: true,

@@ -6,6 +6,7 @@ import { api, CompetencySkill, DEPARTMENTS, RoleTier, SkillEvidence, SkillHistor
 import { Combobox } from "@/components/ui/Combobox";
 import { SkillScoresPanel } from "@/components/skills/SkillScoresPanel";
 import { SkillPolicyRulesPanel } from "@/components/skills/SkillPolicyRulesPanel";
+import { DepartmentSkillOverview } from "@/components/skills/DepartmentSkillOverview";
 import "@/styles/skill-workspace.css";
 
 const TIER_LABEL: Record<RoleTier, string> = {
@@ -44,7 +45,7 @@ export default function SkillWorkspacePage() {
   const [evidence, setEvidence] = useState<SkillEvidence[]>([]);
   const [history, setHistory] = useState<SkillHistoryPoint[]>([]);
   const [workspace, setWorkspace] = useState<SkillWorkspaceData | null>(null);
-  const [tab, setTab] = useState<"profile" | "rules">("profile");
+  const [tab, setTab] = useState<"profile" | "rules" | "overview">("profile");
   const [profileUnavailable, setProfileUnavailable] = useState(false);
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [loadingProfile, setLoadingProfile] = useState(false);
@@ -161,6 +162,7 @@ export default function SkillWorkspacePage() {
         {([
           ["profile", "รายบุคคล"],
           ["rules", "นโยบายรายแผนก"],
+          ["overview", "ภาพรวมแผนก"],
         ] as const).map(([key, label]) => (
           <button
             key={key}
@@ -177,6 +179,8 @@ export default function SkillWorkspacePage() {
       </div>
 
       {error && <div className="text-[12px] text-red bg-redbg rounded-lg px-3 py-2 mb-4">{error}</div>}
+
+      {tab === "overview" && <DepartmentSkillOverview />}
 
       {tab === "rules" && (
         <SkillPolicyRulesPanel
