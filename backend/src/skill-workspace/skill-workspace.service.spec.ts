@@ -84,6 +84,43 @@ describe("SkillWorkspaceService.getWorkspace policy gate", () => {
     const self = await makeService(rule).getWorkspace("u1", { callerId: "u1", callerRoles: ["employee"] });
     expect(self.verificationStatus).toBe("POLICY_APPLIED");
   });
+
+  const withPosition = (svc: SkillWorkspaceService, targets: [string, number][]) => {
+    (svc as any).evidenceSources.profileContext = jest.fn().mockResolvedValue({ isManager: false, positionTargets: new Map(targets) });
+    (svc as any).departments.getUserDepartment = jest.fn().mockResolvedValue({ department: "Solution", position: "Support Engineer" });
+    return svc;
+  };
+
+  it("scores against the position's skills when the department has no policy", async () => {
+    const result = await withPosition(makeService(null), [["Networking", 3]]).getWorkspace("u1");
+    expect(result.verificationStatus).toBe("POLICY_APPLIED");
+    expect(result.policySource).toBe("position");
+    expect(result.policy).toMatchObject({ mustHave: [], requiredCovered: 0, approvedBy: null });
+    expect(result.profileSkills.find((p) => p.skillName === "Networking")).toMatchObject({ layer: "role", targetLevel: 3 });
+    expect(result.scores?.skills.find((s) => s.skillName === "Networking")).toMatchObject({ level: 4, passed: true });
+    expect(result.scores?.positionMissing).toEqual([]);
+    expect(result.scores?.ready).toBe(true);
+  });
+
+  it("is not ready while a position skill is below target, and keeps course skills outside the position as extras", async () => {
+    const svc = withPosition(makeService(rule), [["Networking", 3], ["Incident", 2]]);
+    (svc as any).evidenceSources.deriveForUser = jest.fn().mockResolvedValue([
+      ...derived,
+      { ...derived[0], evidenceId: "course:c1", skillName: "Docker", source: "course", courseLevel: "101" },
+    ]);
+    const result = await svc.getWorkspace("u1");
+    expect(result.policySource).toBe("department");
+    expect(result.scores?.positionMissing).toEqual(["Incident"]);
+    expect(result.scores?.ready).toBe(false);
+    expect(result.scores?.skills.find((s) => s.skillName === "Docker")).toMatchObject({ layer: null, level: 1 });
+  });
+
+  it("still fails closed when neither a department policy nor position skills exist", async () => {
+    const result = await withPosition(makeService(null), []).getWorkspace("u1");
+    expect(result.verificationStatus).toBe("UNVERIFIED");
+    expect(result.scores).toBeNull();
+    expect(result.unavailableReason).toContain("Support Engineer");
+  });
 });
 
 describe("SkillWorkspaceService.learningPlan", () => {

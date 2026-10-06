@@ -103,6 +103,9 @@ export function SkillScoresPanel({ data, catalog = [], showRadar = true }: { dat
   }
 
   const { scores, policy } = data;
+  const byPosition = data.policySource === "position";
+  const positionMissing = scores.positionMissing ?? [];
+  const positionSkillCount = profile.filter((p) => p.layer === "role").length;
   const levelByName = new Map(scores.skills.map((s) => [s.skillName, s]));
   const ordered = [...extraSkills, ...profile.map((p) => p.skillName)];
   const radarNames = [...new Set(ordered)].slice(0, RADAR_MAX_AXES);
@@ -114,14 +117,22 @@ export function SkillScoresPanel({ data, catalog = [], showRadar = true }: { dat
   return (
     <div className="rounded-xl border border-gray-200 p-3 mb-4">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <div className="text-[12.5px] font-bold text-ink">ระดับทักษะตามนโยบายแผนก {policy.department}</div>
+        <div className="text-[12.5px] font-bold text-ink">
+          {byPosition ? `ระดับทักษะตามตำแหน่ง ${data.position ?? ""}` : `ระดับทักษะตามนโยบายแผนก ${policy.department}`}
+        </div>
         <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${scores.ready ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-700"}`}>
-          {scores.ready ? "ทักษะแผนกถึงเป้าหมาย" : "ทักษะแผนกยังไม่ถึงเป้าหมาย"}
+          {`ทักษะ${byPosition ? "ตำแหน่ง" : "แผนก"}${scores.ready ? "ถึงเป้าหมาย" : "ยังไม่ถึงเป้าหมาย"}`}
         </span>
       </div>
       <div className="text-[11px] text-muted mb-3">
-        ทักษะแผนกถึงเป้า {scores.passedCount}/{scores.requiredCovered} · นับหลักฐาน {policy.reassessMonths} เดือนล่าสุด
+        {byPosition ? (
+          <>ทักษะตำแหน่งถึงเป้า {positionSkillCount - positionMissing.length}/{positionSkillCount} · แผนกยังไม่มีนโยบายทักษะ</>
+        ) : (
+          <>ทักษะแผนกถึงเป้า {scores.passedCount}/{scores.requiredCovered}</>
+        )}
+        {" "}· นับหลักฐาน {policy.reassessMonths} เดือนล่าสุด
         {scores.mustHaveMissing.length > 0 && <span className="text-red"> · ยังไม่ถึงเป้า: {scores.mustHaveMissing.join(", ")}</span>}
+        {positionMissing.length > 0 && <span className="text-red"> · ทักษะตำแหน่งที่ยังไม่ถึงเป้า: {positionMissing.join(", ")}</span>}
         {scores.coreMissing.length > 0 && <span> · Core ที่ยังไม่ถึง L2: {scores.coreMissing.join(", ")}</span>}
       </div>
 

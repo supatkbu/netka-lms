@@ -1499,6 +1499,7 @@ export interface SkillLevelSummary {
   requiredCovered: number;
   mustHaveMissing: string[];
   coreMissing: string[];
+  positionMissing?: string[];
   ready: boolean;
   windowStart: string;
 }
@@ -1513,8 +1514,11 @@ export interface SkillWorkspaceData {
   // POLICY_APPLIED only when the employee's department has an admin-approved
   // department_skill_rules row (and, for an employee viewing themself, after
   // their manager's first assessment); otherwise UNVERIFIED and scores is null.
+  // department policy, or — when the department has none — the employee's
+  // position Target Levels (skill_target_levels) on their own.
   verificationStatus: "VERIFIED" | "UNVERIFIED" | "POLICY_APPLIED";
-  policy?: (Omit<DepartmentSkillRule, "id"> & { approvedBy: string | null; approvedAt: string }) | null;
+  policySource?: "department" | "position" | null;
+  policy?: (Omit<DepartmentSkillRule, "id"> & { approvedBy: string | null; approvedAt: string | null }) | null;
   profileSkills?: ProfileSkill[];
   scores?: SkillLevelSummary | null;
   unavailableReason?: string;

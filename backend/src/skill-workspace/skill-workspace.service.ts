@@ -27,6 +27,17 @@ export type WorkspaceViewer = { callerId?: string; callerRoles?: string[] };
 // ก่อนหน้านั้นยังเห็นโปรไฟล์ทักษะ (ชื่อทักษะ + ระดับเป้าหมาย) และคอร์สที่ควรเรียน
 export const SELF_VIEW_PENDING_REASON = "ระดับทักษะของคุณจะแสดงหลังหัวหน้าประเมินทักษะรอบแรก — ระหว่างนี้ดูทักษะที่ต้องมีและคอร์สที่ควรเรียนได้";
 
+// นโยบายที่ใช้เมื่อแผนกยังไม่มี department_skill_rules แต่ตำแหน่งมี Target Level แล้ว —
+// ไม่มีทักษะบังคับของแผนก (mustHave ว่าง, requiredCovered 0) ความพร้อมจึงวัดจากทักษะ
+// ตำแหน่ง + Core; ช่วงนับหลักฐาน 12 เดือนเท่าค่า default ของ department_skill_rules
+export const POSITION_ONLY_POLICY: Omit<SkillPolicy, "department"> = {
+  passScore: 65,
+  requiredCovered: 0,
+  reassessMonths: 12,
+  managerWeight: 40,
+  mustHave: [],
+};
+
 @Injectable()
 export class SkillWorkspaceService {
   private readonly logger = new Logger(SkillWorkspaceService.name);
@@ -312,34 +323,46 @@ export class SkillWorkspaceService {
     const position = userDept?.position ?? null;
     const rule = department ? await this.getRule(department) : null;
     const base = { employeeId, department, position, evidence, history, isMock: false };
-    if (!rule) {
+    const context = (await this.evidenceSources?.profileContext?.(employeeId, position)) ?? { isManager: false, positionTargets: new Map<string, number>() };
+    // ไม่มีนโยบายแผนก แต่ตำแหน่งมี Target Level ที่แอดมินตั้งไว้ (skill_target_levels) →
+    // คิดระดับตามทักษะของตำแหน่งได้เลย (ไม่มี mustHave ของแผนก) — พนักงานต้องมีทักษะ
+    // ตรงตามตำแหน่งของตัวเอง; ไม่มีทั้งสองอย่าง = UNVERIFIED เหมือนเดิม
+    if (!rule && context.positionTargets.size === 0) {
       return {
         ...base,
         verificationStatus: "UNVERIFIED" as const,
-        policy: null as (SkillPolicy & { approvedBy: string | null; approvedAt: Date }) | null,
+        policySource: null as "department" | "position" | null,
+        policy: null as (SkillPolicy & { approvedBy: string | null; approvedAt: Date | null }) | null,
         profileSkills: [] as ProfileSkill[],
         scores: null as SkillLevelSummary | null,
         unavailableReason: department
-          ? `แผนก ${department} ยังไม่มีนโยบายทักษะที่แอดมินอนุมัติ (ตั้งค่าได้ที่แท็บ "นโยบายรายแผนก")`
-          : "พนักงานคนนี้ยังไม่มีแผนกในระบบ จึงยังใช้นโยบายทักษะของแผนกไม่ได้",
+          ? `แผนก ${department} ยังไม่มีนโยบายทักษะที่แอดมินอนุมัติ และตำแหน่ง${position ? ` ${position}` : ""}ยังไม่มีทักษะที่กำหนด (ตั้งค่าได้ที่แท็บ "นโยบายรายแผนก" หรือ "ตั้ง Target Level ทักษะ")`
+          : position
+          ? `ตำแหน่ง ${position} ยังไม่มีทักษะที่กำหนด และพนักงานคนนี้ยังไม่มีแผนกในระบบ`
+          : "พนักงานคนนี้ยังไม่มีแผนกและตำแหน่งในระบบ จึงยังคิดระดับทักษะไม่ได้",
       };
     }
-    const policy: SkillPolicy = {
-      department: rule.department,
-      passScore: rule.passScore,
-      requiredCovered: rule.requiredCovered,
-      reassessMonths: rule.reassessMonths,
-      managerWeight: rule.managerWeight,
-      mustHave: (rule.mustHave ?? []).filter((skill) => skill && !isKpiSemanticSkill(skill)),
-    };
-    const context = (await this.evidenceSources?.profileContext?.(employeeId, position)) ?? { isManager: false, positionTargets: new Map<string, number>() };
+    const policySource: "department" | "position" = rule ? "department" : "position";
+    const policy: SkillPolicy = rule
+      ? {
+          department: rule.department,
+          passScore: rule.passScore,
+          requiredCovered: rule.requiredCovered,
+          reassessMonths: rule.reassessMonths,
+          managerWeight: rule.managerWeight,
+          mustHave: (rule.mustHave ?? []).filter((skill) => skill && !isKpiSemanticSkill(skill)),
+        }
+      : { ...POSITION_ONLY_POLICY, department: department ?? "" };
     const profileSkills = buildProfile(policy, context);
-    const applied = { ...policy, approvedBy: rule.updatedBy ?? rule.createdBy ?? null, approvedAt: rule.updatedAt };
+    const applied = rule
+      ? { ...policy, approvedBy: rule.updatedBy ?? rule.createdBy ?? null, approvedAt: rule.updatedAt as Date | null }
+      : { ...policy, approvedBy: null, approvedAt: null as Date | null };
 
     if (this.isSelfOnlyViewer(employeeId, viewer) && !evidence.some((e) => e.source === "manager")) {
       return {
         ...base,
         verificationStatus: "UNVERIFIED" as const,
+        policySource,
         policy: applied,
         profileSkills,
         scores: null as SkillLevelSummary | null,
@@ -349,6 +372,7 @@ export class SkillWorkspaceService {
     return {
       ...base,
       verificationStatus: "POLICY_APPLIED" as const,
+      policySource,
       policy: applied,
       profileSkills,
       scores: computeSkillLevels(evidence, policy, profileSkills),

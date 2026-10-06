@@ -81,6 +81,7 @@ export interface SkillLevelSummary {
   requiredCovered: number;
   mustHaveMissing: string[];
   coreMissing: string[];
+  positionMissing: string[]; // ทักษะตามตำแหน่ง (layer "role") ที่ยังไม่ถึงเป้า
   ready: boolean;
   windowStart: string;
 }
@@ -211,6 +212,7 @@ export function computeSkillLevels(
   const departmentSkills = skills.filter((s) => mustHaveSet.has(s.skillName));
   const mustHaveMissing = (policy.mustHave ?? []).filter((name) => !skills.find((s) => s.skillName === name)?.passed);
   const coreMissing = skills.filter((s) => s.layer === "core" && !s.passed).map((s) => s.skillName);
+  const positionMissing = skills.filter((s) => s.layer === "role" && !s.passed).map((s) => s.skillName);
   const passedCount = departmentSkills.filter((s) => s.passed).length;
   return {
     skills,
@@ -218,7 +220,9 @@ export function computeSkillLevels(
     requiredCovered: policy.requiredCovered,
     mustHaveMissing,
     coreMissing,
-    ready: passedCount >= policy.requiredCovered && mustHaveMissing.length === 0,
+    positionMissing,
+    // พนักงานต้องมีทักษะตรงตามตำแหน่งของตัวเอง — ทักษะตำแหน่งที่ยังไม่ถึงเป้าทำให้ยังไม่พร้อม
+    ready: passedCount >= policy.requiredCovered && mustHaveMissing.length === 0 && positionMissing.length === 0,
     windowStart: windowStart.toISOString(),
   };
 }

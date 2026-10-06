@@ -44,6 +44,26 @@ describe("SkillScoresPanel", () => {
     expect(screen.getAllByLabelText("ยังไม่ถึงเป้าหมาย")).toHaveLength(1);
   });
 
+  it("labels levels scored by the employee's position when the department has no policy", () => {
+    const skills = [lvl("Incident", 3, 3, "role"), lvl("Ticket", 1, 3, "role"), lvl("Docker", 1, null, null)];
+    const data = applied(skills);
+    render(
+      <SkillScoresPanel
+        data={{
+          ...data,
+          position: "Support Engineer",
+          policySource: "position",
+          policy: { ...policy, mustHave: [], requiredCovered: 0, approvedBy: null, approvedAt: null },
+          scores: { ...data.scores!, mustHaveMissing: [], positionMissing: ["Ticket"], ready: false },
+        }}
+      />
+    );
+    expect(screen.getByText("ระดับทักษะตามตำแหน่ง Support Engineer")).toBeTruthy();
+    expect(screen.getByText("ทักษะตำแหน่งยังไม่ถึงเป้าหมาย")).toBeTruthy();
+    expect(screen.getByText(/ทักษะตำแหน่งถึงเป้า 1\/2/)).toBeTruthy();
+    expect(screen.getByText(/ทักษะตำแหน่งที่ยังไม่ถึงเป้า: Ticket/)).toBeTruthy();
+  });
+
   it("opens the learning plan for a skill clicked on the radar or added from the catalog", () => {
     const { container } = render(
       <SkillScoresPanel
