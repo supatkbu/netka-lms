@@ -29,9 +29,8 @@ const ROLE_TABS: { role: Role; href: string; label: string }[] = [
   { role: "admin", href: "/admin", label: "แอดมิน" },
 ];
 
-// Admin's items are grouped into collapsible sections, and related pages
-// inside a section are nested one level deeper (see SidebarNav); the other
-// 3 roles stay a single ungrouped list (fewer than 10 items each).
+// Admin's items are grouped into collapsible sections (see SidebarNav); the
+// other 3 roles stay a single ungrouped list (fewer than 10 items each).
 const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
   employee: [
     {
@@ -78,42 +77,24 @@ const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
     {
       group: "จัดการรายวิชา",
       items: [
-        { href: "/admin/courses", label: "รายวิชาทั้งหมด", icon: ListChecks },
+        { href: "/admin/programs", label: "จัดการ Program", icon: Layers },
+        { href: "/admin/learning-tracks", label: "จัดการ Learning Track", icon: RouteIcon },
         { href: "/admin/new-course", label: "สร้างรายวิชาใหม่", icon: Plus },
-        {
-          label: "โครงสร้างหลักสูตร",
-          icon: Layers,
-          items: [
-            { href: "/admin/programs", label: "จัดการ Program", icon: Layers },
-            { href: "/admin/learning-tracks", label: "จัดการ Learning Track", icon: RouteIcon },
-          ],
-        },
-        {
-          label: "การลงทะเบียน",
-          icon: ClipboardList,
-          items: [
-            { href: "/admin/assign-course", label: "มอบหมายรายวิชา", icon: UserCog },
-            { href: "/admin/enrollment-requests", label: "อนุมัติคำขอลงทะเบียน", icon: ClipboardList },
-            { href: "/admin/training-sessions", label: "จัดการรอบอบรม (Onsite)", icon: CalendarClock },
-            { href: "/admin/reset-progress", label: "รีเซ็ตรายวิชาที่เรียน", icon: RefreshCw },
-          ],
-        },
-        {
-          label: "การวัดผล",
-          icon: FlaskConical,
-          items: [
-            { href: "/admin/practical-review", label: "ตรวจงานปฏิบัติ (Lab/Assignment)", icon: FlaskConical },
-            { href: "/admin/question-bank", label: "คลังคำถาม", icon: FileQuestion },
-          ],
-        },
+        { href: "/admin/assign-course", label: "มอบหมายรายวิชา", icon: UserCog },
+        { href: "/admin/courses", label: "รายวิชาทั้งหมด", icon: ListChecks },
+        { href: "/admin/reset-progress", label: "รีเซ็ตรายวิชาที่เรียน", icon: RefreshCw },
+        { href: "/admin/enrollment-requests", label: "อนุมัติคำขอลงทะเบียน", icon: ClipboardList },
+        { href: "/admin/training-sessions", label: "จัดการรอบอบรม (Onsite)", icon: CalendarClock },
+        { href: "/admin/practical-review", label: "ตรวจงานปฏิบัติ (Lab/Assignment)", icon: FlaskConical },
+        { href: "/admin/question-bank", label: "คลังคำถาม", icon: FileQuestion },
       ],
     },
     {
       group: "ทักษะและการพัฒนา",
       items: [
-        { href: "/admin/skill-workspace", label: "ทักษะและการพัฒนา", icon: Sparkles },
         { href: "/admin/skill-targets", label: "ตั้ง Target Level ทักษะ", icon: Target },
         { href: "/admin/skill-mapping", label: "Skill Mapping", icon: Sliders },
+        { href: "/admin/skill-workspace", label: "ทักษะและการพัฒนา", icon: Sparkles },
       ],
     },
     {
@@ -130,26 +111,17 @@ const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
       group: "กระดานสนทนา",
       items: [
         { href: "/admin/discussion", label: "กระดานสนทนา", icon: MessageCircle },
-        {
-          label: "ดูแลกระดาน",
-          icon: ShieldAlert,
-          items: [
-            { href: "/admin/discussion-insights", label: "ข้อมูลเชิงลึกกระดานสนทนา", icon: Activity },
-            { href: "/admin/discussion-moderation", label: "จัดการกระดานสนทนา", icon: ShieldAlert },
-          ],
-        },
+        { href: "/admin/discussion-insights", label: "ข้อมูลเชิงลึกกระดานสนทนา", icon: Activity },
+        { href: "/admin/discussion-moderation", label: "จัดการกระดานสนทนา", icon: ShieldAlert },
       ],
     },
     {
-      group: "รายงาน",
+      group: "ระบบและรายงาน",
       items: [
-        { href: "/admin/reports", label: "รายงาน / Analytics", icon: FileBarChart },
+        { href: "/admin/settings", label: "ตั้งค่าระบบ", icon: Settings },
         { href: "/admin/learning-results", label: "สรุปผลการเรียน/ผลสอบพนักงาน", icon: GraduationCap },
+        { href: "/admin/reports", label: "รายงาน / Analytics", icon: FileBarChart },
       ],
-    },
-    {
-      group: "ระบบ",
-      items: [{ href: "/admin/settings", label: "ตั้งค่าระบบ", icon: Settings }],
     },
   ],
 };
