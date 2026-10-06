@@ -11,7 +11,7 @@ import {
   UserCog, Settings, Layers, Route as RouteIcon, FileQuestion, FlaskConical, Target, Sliders, Eye, CalendarClock, Sparkles,
   Megaphone, MessageSquare, GraduationCap, Grid3x3, Radar,
 } from "lucide-react";
-import { NavItem } from "@/components/ui/NavItem";
+import { NavGroup, SidebarNav, findActiveHref } from "@/components/ui/SidebarNav";
 import { NetkaLogo } from "@/components/ui/NetkaLogo";
 import { NotificationBell } from "@/components/ui/NotificationBell";
 import { EmployeePreviewBanner } from "@/components/ui/EmployeePreviewBanner";
@@ -29,14 +29,9 @@ const ROLE_TABS: { role: Role; href: string; label: string }[] = [
   { role: "admin", href: "/admin", label: "แอดมิน" },
 ];
 
-type NavLeaf = { href: string; label: string; icon: any };
-// Admin's 21 items are grouped into sections with a small header per group
-// (see NETKA_IMPROVEMENTS.md §2.2); the other 3 roles stay a single
-// ungrouped list (fewer than 8 items each, grouping wouldn't help) — same
-// NavLeaf shape either way so the render loop below doesn't need two code
-// paths.
-type NavGroup = { group?: string; items: NavLeaf[] };
-
+// Admin's items are grouped into collapsible sections, and related pages
+// inside a section are nested one level deeper (see SidebarNav); the other
+// 3 roles stay a single ungrouped list (fewer than 10 items each).
 const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
   employee: [
     {
@@ -83,24 +78,42 @@ const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
     {
       group: "จัดการรายวิชา",
       items: [
-        { href: "/admin/programs", label: "จัดการ Program", icon: Layers },
-        { href: "/admin/learning-tracks", label: "จัดการ Learning Track", icon: RouteIcon },
-        { href: "/admin/new-course", label: "สร้างรายวิชาใหม่", icon: Plus },
-        { href: "/admin/assign-course", label: "มอบหมายรายวิชา", icon: UserCog },
         { href: "/admin/courses", label: "รายวิชาทั้งหมด", icon: ListChecks },
-        { href: "/admin/reset-progress", label: "รีเซ็ตรายวิชาที่เรียน", icon: RefreshCw },
-        { href: "/admin/enrollment-requests", label: "อนุมัติคำขอลงทะเบียน", icon: ClipboardList },
-        { href: "/admin/training-sessions", label: "จัดการรอบอบรม (Onsite)", icon: CalendarClock },
-        { href: "/admin/practical-review", label: "ตรวจงานปฏิบัติ (Lab/Assignment)", icon: FlaskConical },
-        { href: "/admin/question-bank", label: "คลังคำถาม", icon: FileQuestion },
+        { href: "/admin/new-course", label: "สร้างรายวิชาใหม่", icon: Plus },
+        {
+          label: "โครงสร้างหลักสูตร",
+          icon: Layers,
+          items: [
+            { href: "/admin/programs", label: "จัดการ Program", icon: Layers },
+            { href: "/admin/learning-tracks", label: "จัดการ Learning Track", icon: RouteIcon },
+          ],
+        },
+        {
+          label: "การลงทะเบียน",
+          icon: ClipboardList,
+          items: [
+            { href: "/admin/assign-course", label: "มอบหมายรายวิชา", icon: UserCog },
+            { href: "/admin/enrollment-requests", label: "อนุมัติคำขอลงทะเบียน", icon: ClipboardList },
+            { href: "/admin/training-sessions", label: "จัดการรอบอบรม (Onsite)", icon: CalendarClock },
+            { href: "/admin/reset-progress", label: "รีเซ็ตรายวิชาที่เรียน", icon: RefreshCw },
+          ],
+        },
+        {
+          label: "การวัดผล",
+          icon: FlaskConical,
+          items: [
+            { href: "/admin/practical-review", label: "ตรวจงานปฏิบัติ (Lab/Assignment)", icon: FlaskConical },
+            { href: "/admin/question-bank", label: "คลังคำถาม", icon: FileQuestion },
+          ],
+        },
       ],
     },
     {
       group: "ทักษะและการพัฒนา",
       items: [
+        { href: "/admin/skill-workspace", label: "ทักษะและการพัฒนา", icon: Sparkles },
         { href: "/admin/skill-targets", label: "ตั้ง Target Level ทักษะ", icon: Target },
         { href: "/admin/skill-mapping", label: "Skill Mapping", icon: Sliders },
-        { href: "/admin/skill-workspace", label: "ทักษะและการพัฒนา", icon: Sparkles },
       ],
     },
     {
@@ -117,17 +130,26 @@ const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
       group: "กระดานสนทนา",
       items: [
         { href: "/admin/discussion", label: "กระดานสนทนา", icon: MessageCircle },
-        { href: "/admin/discussion-insights", label: "ข้อมูลเชิงลึกกระดานสนทนา", icon: Activity },
-        { href: "/admin/discussion-moderation", label: "จัดการกระดานสนทนา", icon: ShieldAlert },
+        {
+          label: "ดูแลกระดาน",
+          icon: ShieldAlert,
+          items: [
+            { href: "/admin/discussion-insights", label: "ข้อมูลเชิงลึกกระดานสนทนา", icon: Activity },
+            { href: "/admin/discussion-moderation", label: "จัดการกระดานสนทนา", icon: ShieldAlert },
+          ],
+        },
       ],
     },
     {
-      group: "ระบบและรายงาน",
+      group: "รายงาน",
       items: [
-        { href: "/admin/settings", label: "ตั้งค่าระบบ", icon: Settings },
-        { href: "/admin/learning-results", label: "สรุปผลการเรียน/ผลสอบพนักงาน", icon: GraduationCap },
         { href: "/admin/reports", label: "รายงาน / Analytics", icon: FileBarChart },
+        { href: "/admin/learning-results", label: "สรุปผลการเรียน/ผลสอบพนักงาน", icon: GraduationCap },
       ],
+    },
+    {
+      group: "ระบบ",
+      items: [{ href: "/admin/settings", label: "ตั้งค่าระบบ", icon: Settings }],
     },
   ],
 };
@@ -179,10 +201,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       : session?.user?.name ?? "-";
   const viewedRoleLabel = activeTab === "employee" ? ROLE_LABEL.employee : ROLE_LABEL[activeTab];
   const navGroups = NAV_BY_ROLE[activeTab];
-  const flatNav = navGroups.flatMap((g) => g.items);
-  const activeHref = flatNav
-    .filter((n) => pathname === n.href || pathname?.startsWith(n.href + "/"))
-    .sort((a, b) => b.href.length - a.href.length)[0]?.href;
+  const activeHref = findActiveHref(navGroups, pathname);
 
   const adminSearchConfig = pathname?.startsWith("/admin/discussion")
     ? { placeholder: "ค้นหากระทู้...", destination: "/admin/discussion" }
@@ -214,18 +233,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button onClick={() => setSidebarOpen(false)} aria-label="ปิดเมนู" className="md:hidden text-muted"><X size={18} /></button>
           </div>
           <div className="px-3 flex flex-col gap-1 overflow-y-auto min-h-0">
-            {navGroups.map((g, i) => (
-              <div key={g.group ?? `ungrouped-${i}`} className={i > 0 ? "mt-2" : undefined}>
-                {g.group && (
-                  <div className="px-2.5 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wide text-gray-400">
-                    {g.group}
-                  </div>
-                )}
-                <div className="flex flex-col gap-1">
-                  {g.items.map((n) => <NavItem key={n.href} icon={n.icon} label={n.label} href={n.href} active={n.href === activeHref} />)}
-                </div>
-              </div>
-            ))}
+            <SidebarNav groups={navGroups} activeHref={activeHref} />
           </div>
         </div>
         <div className="p-4 m-3 rounded-xl shrink-0" style={{ background: "#f4f5f7" }}>

@@ -3,5 +3,5 @@
 import { ReportsView } from "@/components/ReportsView";
 
 export default function AdminReportsPage() {
-  return <ReportsView />;
+  return <ReportsView adminLinks />;
 }

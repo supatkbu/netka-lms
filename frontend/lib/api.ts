@@ -1070,6 +1070,55 @@ export interface LearningResultsResponse {
   };
 }
 
+export type AnalyticsDateRange = "last-month" | "last-quarter" | "last-year" | "all";
+export interface AnalyticsQuery { dateRange?: AnalyticsDateRange; department?: string }
+export interface AnalyticsKpi { value: number; previous: number | null }
+export type AnalyticsComplianceStatus = "passed" | "overdue" | "due-soon" | "in-progress" | "not-started";
+export type AnalyticsActivityStatus = "active" | "stalled" | "not-started" | "completed" | "no-enrollment";
+export interface AdminAnalytics {
+  generatedAt: string;
+  dateRange: AnalyticsDateRange;
+  department?: string;
+  period: { from: string | null; to: string };
+  options: { departments: string[] };
+  overview: {
+    kpis: Record<
+      "employees" | "activeLearners" | "enrollments" | "completions" | "examAttempts" | "examPassRate" | "avgScore" | "learningHours" | "certificates",
+      AnalyticsKpi
+    >;
+    monthly: { month: string; enrollments: number; completions: number; examAttempts: number; examPasses: number; activeLearners: number; learningHours: number }[];
+    activityMix: Record<AnalyticsActivityStatus, number>;
+  };
+  compliance: {
+    summary: { required: number; passed: number; inProgress: number; notStarted: number; overdue: number; dueSoon: number; rate: number | null };
+    departments: { department: string; employees: number; required: number; passed: number; outstanding: number; overdue: number; notStarted: number; rate: number | null }[];
+    courses: { courseId: string; title: string; required: number; passed: number; overdue: number; rate: number | null }[];
+    items: {
+      userId: string; name: string; department: string; courseId: string; courseTitle: string; mandatory: boolean;
+      dueDate?: string; daysLeft: number | null; status: AnalyticsComplianceStatus; progressPercent: number; lastActivityAt?: string;
+    }[];
+  };
+  courses: {
+    rows: {
+      courseId: string; code?: string; title: string; tag?: string; status: string;
+      learners: number; inProgress: number; passed: number; stalled: number; completionRate: number | null;
+      examTakers: number; attempts: number; passRate: number | null; firstAttemptPassRate: number | null; avgScore: number | null; passScore?: number;
+      chapters: { chapterId: string; title: string; order: number; lessons: number; started: number; completed: number }[];
+      biggestDropChapter?: string; flags: string[];
+    }[];
+    weakSkills: { courseId: string; courseTitle: string; skill: string; subSkill: string; answered: number; wrong: number; wrongRate: number }[];
+    zeroLearnerCount: number;
+  };
+  people: {
+    rows: {
+      userId: string; name: string; email?: string; department: string; position?: string;
+      enrolled: number; inProgress: number; passed: number; overdue: number; requiredOutstanding: number;
+      examAttempts: number; avgScore: number | null; learningHours: number;
+      lastActivityAt?: string; lastSeenAt?: string; activity: AnalyticsActivityStatus;
+    }[];
+  };
+}
+
 function toQueryString(query: object): string {
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(query)) if (v) params.set(k, String(v));
@@ -2422,6 +2471,10 @@ export const api = {
   learningResults: {
     list: (query: LearningResultsQuery) => request<LearningResultsResponse>(`/admin/learning-results${toQueryString(query)}`),
     exportXlsx: (query: LearningResultsQuery) => requestBlob(`/admin/learning-results/export${toQueryString(query)}`),
+  },
+  analytics: {
+    get: (query: AnalyticsQuery) => request<AdminAnalytics>(`/admin/analytics${toQueryString(query)}`),
+    exportXlsx: (query: AnalyticsQuery) => requestBlob(`/admin/analytics/export${toQueryString(query)}`),
   },
   notifications: {
     forUser: (userId: string) =>
