@@ -74,6 +74,7 @@ export default function ExecutivePage() {
   const [product, setProduct] = useState("");
   const [category, setCategory] = useState("");
   const [showAtRiskManagersOnly, setShowAtRiskManagersOnly] = useState(false);
+  const [showOverdueList, setShowOverdueList] = useState(false);
   const DEFAULT_DATE_RANGE = "last-quarter";
   const hasActiveFilters = dateRange !== DEFAULT_DATE_RANGE || department !== "" || product !== "" || category !== "";
   const clearFilters = () => {
@@ -152,6 +153,8 @@ export default function ExecutivePage() {
     },
     {
       label: "ผู้เรียนที่เกินกำหนด", v: `${summary.overdueLearners} คน`, icon: AlertTriangle, bg: "#FDECEA", color: "#B3261E",
+      onClick: summary.overdueLearners > 0 ? () => setShowOverdueList(true) : undefined,
+      sub: summary.overdueLearners > 0 ? "กดเพื่อดูรายชื่อ" : undefined,
     },
   ];
 
@@ -265,18 +268,87 @@ export default function ExecutivePage() {
       </div>
 
       <div className="grid grid-cols-3 md:grid-cols-6 gap-4 mb-6">
-        {cards.map((c) => (
-          <div key={c.label} className="rounded-2xl p-5 border border-gray-200 bg-white">
-            <div className="rounded-xl w-8 h-8 flex items-center justify-center mb-2" style={{ background: c.bg }}>
-              <c.icon size={16} color={c.color} />
+        {cards.map((c) => {
+          const body = (
+            <>
+              <div className="rounded-xl w-8 h-8 flex items-center justify-center mb-2" style={{ background: c.bg }}>
+                <c.icon size={16} color={c.color} />
+              </div>
+              <div className="text-[11.5px] text-muted">{c.label}</div>
+              <div className="text-2xl font-bold text-ink mt-1">{c.v}</div>
+              {c.sub && <div className={`text-[11px] mt-1 ${c.onClick ? "text-red font-semibold underline" : "text-muted"}`}>{c.sub}</div>}
+              <Trend value={c.trend} unit={c.unit ?? "%"} />
+            </>
+          );
+          return c.onClick ? (
+            <button
+              key={c.label}
+              type="button"
+              onClick={c.onClick}
+              className="rounded-2xl p-5 border border-gray-200 bg-white text-left hover:border-red hover:shadow-sm transition"
+            >
+              {body}
+            </button>
+          ) : (
+            <div key={c.label} className="rounded-2xl p-5 border border-gray-200 bg-white">
+              {body}
             </div>
-            <div className="text-[11.5px] text-muted">{c.label}</div>
-            <div className="text-2xl font-bold text-ink mt-1">{c.v}</div>
-            {c.sub && <div className="text-[11px] text-muted mt-1">{c.sub}</div>}
-            <Trend value={c.trend} unit={c.unit ?? "%"} />
-          </div>
-        ))}
+          );
+        })}
       </div>
+
+      {showOverdueList && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={() => setShowOverdueList(false)}>
+          <div
+            role="dialog"
+            aria-label="รายชื่อผู้เรียนที่เกินกำหนด"
+            className="rounded-xl bg-white p-5 w-[640px] max-w-[calc(100vw-32px)] max-h-[80vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-3">
+              <div className="text-[14px] font-bold text-ink flex items-center gap-1.5">
+                <AlertTriangle size={15} className="text-red" /> ผู้เรียนที่เกินกำหนด ({summary.overdueLearners} คน)
+              </div>
+              <button onClick={() => setShowOverdueList(false)} aria-label="ปิดรายชื่อผู้เรียนที่เกินกำหนด" className="text-muted">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="overflow-y-auto">
+              {(summary.overdueLearnerList ?? []).length === 0 ? (
+                <div className="text-[12px] text-muted py-6 text-center">ไม่พบรายชื่อ</div>
+              ) : (
+                <table className="w-full text-[12px]">
+                  <thead className="sticky top-0 bg-white">
+                    <tr className="text-left text-muted border-b border-gray-100">
+                      <th className="pb-2">พนักงาน</th>
+                      <th className="pb-2">แผนก</th>
+                      <th className="pb-2">หัวหน้างาน</th>
+                      <th className="pb-2">รายวิชาที่เกินกำหนด</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(summary.overdueLearnerList ?? []).map((p) => (
+                      <tr key={p.userId} className="border-b border-gray-50 last:border-0 align-top">
+                        <td className="py-2 font-semibold text-ink">{p.name}</td>
+                        <td className="py-2">{p.department ?? "-"}</td>
+                        <td className="py-2">{p.managerName ?? "-"}</td>
+                        <td className="py-2">
+                          {p.courses.map((c) => (
+                            <div key={c.courseId} className="mb-1 last:mb-0">
+                              <div className="text-ink">{c.title}</div>
+                              <div className="text-[11px] text-red">เกินกำหนด {c.daysOverdue} วัน (ครบ {c.dueDate})</div>
+                            </div>
+                          ))}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-3 gap-5 mb-6">
         <div className="rounded-2xl p-5 border border-gray-200 bg-white">

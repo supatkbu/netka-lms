@@ -73,6 +73,13 @@ export interface ExecutiveSummary {
   mandatoryCompliance: { rate: number; notPassed: number };
   assessmentPassRate: number;
   overdueLearners: number;
+  overdueLearnerList: {
+    userId: string;
+    name: string;
+    department?: string;
+    managerName?: string;
+    courses: { courseId: string; title: string; dueDate: string; daysOverdue: number }[];
+  }[];
   certification: { active: number; expiring: number; expired: number };
   departmentPerformance: {
     department: string;
@@ -421,14 +428,46 @@ export class DashboardService {
     // Matches "ผู้ผ่านแบบทดสอบครั้งแรก" — first attempt per (userId, courseId).
     const assessmentPassRate = current.assessmentPassRate;
 
-    const overdueLearners = (
+    const overdueEnrollments = (
       await this.enrollmentRepo
         .createQueryBuilder("e")
         .where("e.type = :type", { type: "assigned" })
         .andWhere("e.status != :status", { status: "passed" })
         .andWhere("e.dueDate < :today", { today: new Date().toISOString().slice(0, 10) })
         .getMany()
-    ).filter((e) => inScope(e.userId) && courseInScope(e.courseId)).length;
+    ).filter((e) => inScope(e.userId) && courseInScope(e.courseId));
+    // The card reads "N คน" — count distinct people, not enrollment rows
+    // (previously one person with 2 overdue courses showed as "2 คน").
+    // overdueLearnerList is the exact roster behind that number, so the
+    // card's click-through list can never disagree with the count.
+    const todayMs = new Date(new Date().toISOString().slice(0, 10)).getTime();
+    const overdueByUser = new Map<string, typeof overdueEnrollments>();
+    for (const e of overdueEnrollments) {
+      if (!overdueByUser.has(e.userId)) overdueByUser.set(e.userId, []);
+      overdueByUser.get(e.userId)!.push(e);
+    }
+    const overdueLearnerList = [...overdueByUser.entries()]
+      .map(([userId, rows]) => {
+        const kcUser = keycloakUserById.get(userId);
+        const managerId = managerIdByEmployee.get(userId);
+        const managerKcUser = managerId ? keycloakUserById.get(managerId) : undefined;
+        return {
+          userId,
+          name: displayName(kcUser),
+          department: deptByUser.get(userId),
+          managerName: managerKcUser ? displayName(managerKcUser) : undefined,
+          courses: rows
+            .map((e) => ({
+              courseId: e.courseId,
+              title: courseById.get(e.courseId)?.title ?? `รายวิชา #${e.courseId}`,
+              dueDate: String(e.dueDate).slice(0, 10),
+              daysOverdue: Math.max(1, Math.round((todayMs - new Date(String(e.dueDate).slice(0, 10)).getTime()) / 86_400_000)),
+            }))
+            .sort((a, b) => b.daysOverdue - a.daysOverdue),
+        };
+      })
+      .sort((a, b) => b.courses[0].daysOverdue - a.courses[0].daysOverdue || a.name.localeCompare(b.name));
+    const overdueLearners = overdueLearnerList.length;
 
     // Certification expiry — same 3-month validity rule as the certificates page.
     const now = Date.now();
@@ -687,6 +726,7 @@ export class DashboardService {
       mandatoryCompliance,
       assessmentPassRate,
       overdueLearners,
+      overdueLearnerList,
       certification: { active: certActive, expiring: certExpiring, expired: certExpired },
       departmentPerformance,
       employeeResults,

@@ -1624,6 +1624,15 @@ export interface ExecutiveSummary {
   mandatoryCompliance: { rate: number; notPassed: number };
   assessmentPassRate: number;
   overdueLearners: number;
+  // Exact roster behind overdueLearners (one entry per person) — shown when
+  // the executive clicks the "ผู้เรียนที่เกินกำหนด" card.
+  overdueLearnerList?: {
+    userId: string;
+    name: string;
+    department?: string;
+    managerName?: string;
+    courses: { courseId: string; title: string; dueDate: string; daysOverdue: number }[];
+  }[];
   certification: { active: number; expiring: number; expired: number };
   departmentPerformance: {
     department: string;
