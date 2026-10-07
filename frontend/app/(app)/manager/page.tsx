@@ -66,6 +66,36 @@ function downloadCsv(filename: string, rows: (string | number)[][]) {
   URL.revokeObjectURL(url);
 }
 
+// Why a course put this member on the "ต้องติดตาม" list — same thresholds as
+// backend common/member-health.ts classifyHealth.
+function watchReason(c: { health: MemberHealth; daysOverdue?: number; dueDate?: string; failedAttempts: number; progressPercent: number }): string {
+  if (c.health === "urgent") return `เกินกำหนด ${c.daysOverdue ?? "-"} วัน${c.dueDate ? ` (ครบ ${c.dueDate})` : ""}`;
+  if (c.health === "at-risk") return `สอบไม่ผ่าน ${c.failedAttempts} ครั้ง`;
+  if (c.health === "watch") return `เรียนช้า — เริ่มเกิน 14 วัน ความคืบหน้า ${c.progressPercent}%`;
+  return "ปกติ";
+}
+
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-label={title}
+        className="rounded-xl bg-white p-5 w-[680px] max-w-[calc(100vw-32px)] max-h-[80vh] flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-3 gap-3">
+          <div className="text-[14px] font-bold text-ink">{title}</div>
+          <button onClick={onClose} aria-label={`ปิด ${title}`} className="text-muted shrink-0">
+            <X size={16} />
+          </button>
+        </div>
+        <div className="overflow-y-auto">{children}</div>
+      </div>
+    </div>
+  );
+}
+
 export default function ManagerPage() {
   const { data: session } = useSession();
   const { managerId, isPreviewing, managers, selected, setSelected } = useEffectiveManagerId();
@@ -79,6 +109,8 @@ export default function ManagerPage() {
 
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const [rosterSelectedId, setRosterSelectedId] = useState("");
+  const [showWatchList, setShowWatchList] = useState(false);
+  const [detailUserId, setDetailUserId] = useState<string | null>(null);
 
   const [extendingId, setExtendingId] = useState<string | null>(null);
   const [extendDate, setExtendDate] = useState("");
@@ -267,7 +299,11 @@ export default function ManagerPage() {
       sub: unverifiedGapCount > 0 ? `${unverifiedGapCount} คนไม่มีหลักฐานทักษะที่ผ่านการรับรอง` : undefined,
       tone: unverifiedGapCount > 0 ? undefined : highGapCount > 0 ? "red" : "teal",
     },
-    { label: "พนักงานต้องติดตาม", v: `${watchAndUp} คน`, tone: watchAndUp > 0 ? "red" : "teal" },
+    {
+      label: "พนักงานต้องติดตาม", v: `${watchAndUp} คน`, tone: watchAndUp > 0 ? "red" : "teal",
+      onClick: watchAndUp > 0 ? () => setShowWatchList(true) : undefined,
+      sub: watchAndUp > 0 ? "กดเพื่อดูรายชื่อ" : undefined,
+    },
     { label: "ชั่วโมงการเรียน", v: summary.learningHours.toLocaleString(), trend: summary.trends?.learningHours, unit: "" as const },
   ];
 
@@ -342,27 +378,34 @@ export default function ManagerPage() {
               <Combobox
                 items={summary.members.map((m) => ({ key: m.userId, label: safeDisplayName(m.userDisplayName), subLabel: m.position }))}
                 value={rosterSelectedId}
-                onChange={setRosterSelectedId}
+                onChange={(id) => {
+                  setRosterSelectedId(id);
+                  if (id) setDetailUserId(id);
+                }}
                 ariaLabel="ค้นหาพนักงานเพื่อดูรายละเอียด"
                 placeholder="ค้นหาพนักงานเพื่อดูรายละเอียด..."
                 clearLabel="— เลือกพนักงานเพื่อดูรายละเอียด —"
               />
             </div>
-            {rosterSelectedId &&
-              (() => {
-                const m = summary.members.find((x) => x.userId === rosterSelectedId);
-                if (!m) return null;
-                const lastUpdate = lastActivityByUser[m.userId];
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+              {summary.members.map((m) => {
+                const health: MemberHealth = summary.watchList?.find((w) => w.userId === m.userId)?.health ?? "normal";
                 return (
-                  <div className="rounded-xl border border-gray-100 px-3 py-2.5">
-                    <div className="text-[12.5px] font-semibold text-ink">{safeDisplayName(m.userDisplayName)}</div>
-                    <div className="text-[11px] text-muted">{m.position ?? "-"}</div>
-                    <div className="text-[10.5px] text-muted mt-1">
-                      อัปเดตล่าสุด: {lastUpdate ? new Date(lastUpdate).toLocaleDateString("th-TH") : "ยังไม่มีข้อมูล"}
+                  <button
+                    key={m.userId}
+                    type="button"
+                    onClick={() => setDetailUserId(m.userId)}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-gray-100 px-3 py-2 text-left hover:border-teal transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-semibold text-ink truncate">{safeDisplayName(m.userDisplayName)}</div>
+                      <div className="text-[10.5px] text-muted truncate">{m.position ?? "-"}</div>
                     </div>
-                  </div>
+                    {health !== "normal" && <Pill tone={HEALTH_META[health].tone}>{HEALTH_META[health].label}</Pill>}
+                  </button>
                 );
-              })()}
+              })}
+            </div>
           </>
         )}
       </div>
@@ -387,20 +430,141 @@ export default function ManagerPage() {
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4 mb-6">
-        {cards.map((c) => (
-          <div key={c.label} className="rounded-2xl p-5 border border-gray-200 bg-white">
-            <div className="text-[11.5px] text-muted">{c.label}</div>
-            <div
-              className="text-2xl font-bold mt-1"
-              style={{ color: c.tone === "red" ? "#B3261E" : c.tone === "amber" ? "#B45309" : c.tone === "teal" ? "#0F766E" : "#14213D" }}
+        {cards.map((c) => {
+          const body = (
+            <>
+              <div className="text-[11.5px] text-muted">{c.label}</div>
+              <div
+                className="text-2xl font-bold mt-1"
+                style={{ color: c.tone === "red" ? "#B3261E" : c.tone === "amber" ? "#B45309" : c.tone === "teal" ? "#0F766E" : "#14213D" }}
+              >
+                {c.v}
+              </div>
+              {c.sub && <div className={`text-[11px] mt-1 ${c.onClick ? "text-red font-semibold underline" : "text-muted"}`}>{c.sub}</div>}
+              <Trend value={c.trend} unit={c.unit ?? "%"} />
+            </>
+          );
+          return c.onClick ? (
+            <button
+              key={c.label}
+              type="button"
+              onClick={c.onClick}
+              className="rounded-2xl p-5 border border-gray-200 bg-white text-left hover:border-red hover:shadow-sm transition"
             >
-              {c.v}
+              {body}
+            </button>
+          ) : (
+            <div key={c.label} className="rounded-2xl p-5 border border-gray-200 bg-white">
+              {body}
             </div>
-            {c.sub && <div className="text-[11px] text-muted mt-1">{c.sub}</div>}
-            <Trend value={c.trend} unit={c.unit ?? "%"} />
-          </div>
-        ))}
+          );
+        })}
       </div>
+
+      {showWatchList && (
+        <Modal title={`พนักงานต้องติดตาม (${watchAndUp} คน)`} onClose={() => setShowWatchList(false)}>
+          {(summary.watchList ?? []).length === 0 ? (
+            <div className="text-[12px] text-muted py-6 text-center">ไม่พบรายชื่อ</div>
+          ) : (
+            <table className="w-full text-[12px]">
+              <thead className="sticky top-0 bg-white">
+                <tr className="text-left text-muted border-b border-gray-100">
+                  <th className="pb-2">พนักงาน</th>
+                  <th className="pb-2">สถานะ</th>
+                  <th className="pb-2">รายวิชาที่ต้องติดตาม</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(summary.watchList ?? []).map((p) => (
+                  <tr key={p.userId} className="border-b border-gray-50 last:border-0 align-top">
+                    <td className="py-2">
+                      <button
+                        type="button"
+                        onClick={() => { setShowWatchList(false); setDetailUserId(p.userId); }}
+                        className="font-semibold text-ink underline decoration-dotted text-left"
+                      >
+                        {safeDisplayName(p.userDisplayName)}
+                      </button>
+                      {p.position && <div className="text-[10.5px] text-muted">{p.position}</div>}
+                    </td>
+                    <td className="py-2"><Pill tone={HEALTH_META[p.health].tone}>{HEALTH_META[p.health].label}</Pill></td>
+                    <td className="py-2">
+                      {p.courses.map((c) => (
+                        <div key={c.courseId} className="mb-1 last:mb-0">
+                          <div className="text-ink">{c.courseCode} · {c.courseTitle}</div>
+                          <div className="text-[11px]" style={{ color: HEALTH_META[c.health].color }}>{watchReason(c)}</div>
+                        </div>
+                      ))}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Modal>
+      )}
+
+      {detailUserId && (() => {
+        const m = summary.members.find((x) => x.userId === detailUserId);
+        if (!m) return null;
+        const watch = summary.watchList?.find((w) => w.userId === m.userId);
+        const health: MemberHealth = watch?.health ?? "normal";
+        const rows = summary.individualProgress.filter((r) => r.userId === m.userId);
+        const lastUpdate = lastActivityByUser[m.userId];
+        return (
+          <Modal title={safeDisplayName(m.userDisplayName)} onClose={() => setDetailUserId(null)}>
+            <div className="flex items-center gap-2 flex-wrap mb-3 text-[12px]">
+              <span className="text-muted">{m.position ?? "-"}</span>
+              <Pill tone={HEALTH_META[health].tone}>{HEALTH_META[health].label}</Pill>
+              <span className="text-[11px] text-muted">
+                อัปเดตล่าสุด: {lastUpdate ? new Date(lastUpdate).toLocaleDateString("th-TH") : "ยังไม่มีข้อมูล"}
+              </span>
+            </div>
+            {watch && watch.courses.length > 0 && (
+              <div className="rounded-lg bg-[#FDECEA] px-3 py-2 mb-3 text-[11.5px]">
+                <div className="font-semibold text-red mb-1">เรื่องที่ต้องติดตาม</div>
+                {watch.courses.map((c) => (
+                  <div key={c.courseId}>{c.courseCode} · {c.courseTitle} — {watchReason(c)}</div>
+                ))}
+              </div>
+            )}
+            <div className="text-[12.5px] font-semibold text-ink mb-1.5">รายวิชาที่ลงทะเบียน ({rows.length})</div>
+            {rows.length === 0 ? (
+              <div className="text-[12px] text-muted py-4 text-center">ไม่มีรายวิชาในช่วงเวลา/ตัวกรองที่เลือก</div>
+            ) : (
+              <table className="w-full text-[12px]">
+                <thead className="sticky top-0 bg-white">
+                  <tr className="text-left text-muted border-b border-gray-100">
+                    <th className="pb-2">รายวิชา</th>
+                    <th className="pb-2">ความคืบหน้า</th>
+                    <th className="pb-2">คะแนนล่าสุด</th>
+                    <th className="pb-2">กำหนดส่ง</th>
+                    <th className="pb-2">สถานะ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => {
+                    const meta = statusMeta(r);
+                    return (
+                      <tr key={r.enrollmentId} className="border-b border-gray-50 last:border-0">
+                        <td className="py-1.5">
+                          <div className="font-semibold text-ink">{r.courseCode}</div>
+                          <div className="text-[11px] text-muted">{r.courseTitle}</div>
+                        </td>
+                        <td className="py-1.5">{r.progressPercent}%</td>
+                        <td className="py-1.5">{r.latestScore != null ? `${r.latestScore}%` : "-"}{r.totalAttempts > 0 && <span className="text-[10.5px] text-muted"> (ทำ {r.totalAttempts} ครั้ง)</span>}</td>
+                        <td className="py-1.5">{r.dueDate ?? "-"}</td>
+                        <td className="py-1.5"><Pill tone={meta.tone}>{meta.label}</Pill></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+            <div className="text-[10.5px] text-muted mt-2">รายวิชาแสดงตามช่วงเวลา/Product/สถานะที่เลือกไว้ด้านบน</div>
+          </Modal>
+        );
+      })()}
 
       {/* Group Score (TEAM_GROUP_SCORING_DESIGN.md §5.3) — same shared
           formula/settings the executive sees for this same team in

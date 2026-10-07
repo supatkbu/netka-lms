@@ -38,6 +38,23 @@ interface Alert {
 // Score and must not drift into a second implementation).
 export type { MemberHealth };
 
+export interface WatchListEntry {
+  userId: string;
+  userDisplayName?: string;
+  position?: string;
+  health: MemberHealth;
+  courses: {
+    courseId: string;
+    courseCode: string;
+    courseTitle: string;
+    health: MemberHealth;
+    progressPercent: number;
+    failedAttempts: number;
+    dueDate?: string;
+    daysOverdue?: number;
+  }[];
+}
+
 export interface TeamDashboardSummary {
   teamSize: number;
   members: { userId: string; userDisplayName?: string; position?: string }[];
@@ -60,6 +77,7 @@ export interface TeamDashboardSummary {
   productReadiness: { tag: string; passedCount: number; completionRate: number }[];
   learningFunnel: { assigned: number; attempted: number; passed: number };
   healthSummary: Record<MemberHealth, number>;
+  watchList: WatchListEntry[];
   // Group Score (TEAM_GROUP_SCORING_DESIGN.md) — same formula/settings the
   // executive sees for this manager's team in managerSummary[], so the two
   // dashboards can never disagree on this team's number. null when nobody on
@@ -829,6 +847,44 @@ export class TeamService {
     for (const userId of memberIds) {
       healthSummary[worstHealthByMember.get(userId) ?? "normal"]++;
     }
+    // Exact roster behind the "พนักงานต้องติดตาม" card (watch + at-risk +
+    // urgent) — built from the same healthSourceEnrollments as
+    // healthSummary, so the list can never disagree with the count. Each
+    // member lists only the courses that are themselves non-normal.
+    const watchList = memberIds
+      .filter((userId) => (worstHealthByMember.get(userId) ?? "normal") !== "normal")
+      .map((userId) => {
+        const m = memberById.get(userId);
+        const courses = healthSourceEnrollments
+          .filter((e) => e.userId === userId)
+          .map((e) => ({ e, health: classifyHealth(e) }))
+          .filter(({ health }) => health !== "normal")
+          .map(({ e, health }) => {
+            const course = courseById.get(e.courseId);
+            return {
+              courseId: e.courseId,
+              courseCode: course?.code ?? e.courseId,
+              courseTitle: course?.title ?? "-",
+              health,
+              progressPercent: e.progressPercent ?? 0,
+              failedAttempts: failedAttemptsByKey.get(`${e.userId}::${e.courseId}`) ?? 0,
+              dueDate: e.dueDate,
+              daysOverdue:
+                health === "urgent" && e.dueDate
+                  ? Math.max(1, Math.floor((new Date(today).getTime() - new Date(e.dueDate).getTime()) / (24 * 60 * 60 * 1000)))
+                  : undefined,
+            };
+          })
+          .sort((a, b) => HEALTH_RANK[b.health] - HEALTH_RANK[a.health]);
+        return {
+          userId,
+          userDisplayName: m?.userDisplayName,
+          position: m?.position,
+          health: worstHealthByMember.get(userId)!,
+          courses,
+        };
+      })
+      .sort((a, b) => HEALTH_RANK[b.health] - HEALTH_RANK[a.health]);
 
     const alerts: Alert[] = [];
     if (overdueEnrollments.length > 0) {
@@ -876,6 +932,7 @@ export class TeamService {
       productReadiness,
       learningFunnel,
       healthSummary,
+      watchList,
       groupScore: groupScoreResult?.groupScore ?? null,
       groupScoreModel: "hybrid",
       passedMemberCount: groupScoreResult?.passedMemberCount ?? 0,

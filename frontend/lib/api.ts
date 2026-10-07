@@ -1230,6 +1230,24 @@ export interface TeamDashboardSummary {
   productReadiness: { tag: string; passedCount: number; completionRate: number }[];
   learningFunnel: { assigned: number; attempted: number; passed: number };
   healthSummary: Record<MemberHealth, number>;
+  // Exact roster behind the "พนักงานต้องติดตาม" card (watch/at-risk/urgent),
+  // each with only the courses that made them non-normal.
+  watchList?: {
+    userId: string;
+    userDisplayName?: string;
+    position?: string;
+    health: MemberHealth;
+    courses: {
+      courseId: string;
+      courseCode: string;
+      courseTitle: string;
+      health: MemberHealth;
+      progressPercent: number;
+      failedAttempts: number;
+      dueDate?: string;
+      daysOverdue?: number;
+    }[];
+  }[];
   // Group Score (TEAM_GROUP_SCORING_DESIGN.md) — this manager's own team,
   // computed with the exact same shared formula the executive sees for this
   // same team in ExecutiveSummary's managerSummary[]. null = nobody on the
