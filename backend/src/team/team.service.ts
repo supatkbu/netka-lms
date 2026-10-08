@@ -115,6 +115,8 @@ export interface TeamDashboardSummary {
   }[];
 }
 
+// Every learner role tier (tiers are exclusive, see listEmployees); admin is not a learner tier.
+const EMPLOYEE_TIERS = ["employee", "manager", "executive"] as const;
 const MONTH_NAMES_TH = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 const RANGE_DAYS: Record<string, number> = { "last-month": 30, "last-quarter": 90, "last-year": 365 };
 
@@ -404,19 +406,26 @@ export class TeamService {
   // something else gave it a manager first. Now sourced from every real
   // Keycloak user holding the real employee realm role, enriched with whichever position is on file (same
   // UserDepartment-wins-over-TeamMembership priority as withDeptPosition).
+  //
+  // Role tiers are exclusive — promoting someone to manager/executive swaps
+  // their `employee` realm role out (see KeycloakAdminClient's tier update),
+  // so reading the `employee` role alone made every promoted person vanish
+  // from the "view as" picker and every admin employee picker. Every learner
+  // tier is read and de-duplicated; admin-only accounts stay excluded.
   async listEmployees(): Promise<{ userId: string; userDisplayName?: string; position?: string }[]> {
-    const [users, memberships, depts] = await Promise.all([
-      this.keycloakAdmin.listUsersWithRole("employee"),
+    const [tierUsers, memberships, depts] = await Promise.all([
+      Promise.all(EMPLOYEE_TIERS.map((tier) => this.keycloakAdmin.listUsersWithRole(tier))),
       this.membershipRepo.find(),
       this.departments.listAllUserDepartments(),
     ]);
+    const users = Array.from(new Map(tierUsers.flat().map((u) => [u.id, u])).values());
     const membershipByUser = new Map(memberships.map((m) => [m.userId, m]));
     const deptByUser = new Map(depts.map((d) => [d.userId, d]));
     return users.map((u) => ({
       userId: u.id,
       userDisplayName: displayName(u),
       position: deptByUser.get(u.id)?.position || membershipByUser.get(u.id)?.position,
-    }));
+    })).sort((a, b) => (a.userDisplayName ?? "").localeCompare(b.userDisplayName ?? "", "th"));
   }
 
   // --- Enrollment requests (real approve/reject workflow) ---
