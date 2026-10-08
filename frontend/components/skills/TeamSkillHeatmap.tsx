@@ -27,8 +27,8 @@ export function TeamSkillHeatmap({ rows, onSelect }: { rows: TeamSkillRow[]; onS
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-3 text-[11px] text-muted">
         <span><span className="inline-block w-3 h-3 rounded-sm bg-green-100 align-middle mr-1" />ถึงเป้า</span>
-        <span><span className="inline-block w-3 h-3 rounded-sm bg-amber-100 align-middle mr-1" />ขาด 1 ระดับ</span>
-        <span><span className="inline-block w-3 h-3 rounded-sm bg-red-50 align-middle mr-1" />ขาด 2 ระดับขึ้นไป</span>
+        <span><span className="inline-block w-3 h-3 rounded-sm bg-amber-100 align-middle mr-1" />ต่ำกว่าเป้า 1 ระดับ</span>
+        <span><span className="inline-block w-3 h-3 rounded-sm bg-red-50 align-middle mr-1" />ต่ำกว่าเป้า 2 ระดับขึ้นไป</span>
         <span>* = ต้องประเมินใหม่</span>
       </div>
       <div className="overflow-x-auto rounded-xl border border-gray-200">

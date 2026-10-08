@@ -7,7 +7,7 @@ import {
   AlertTriangle, CalendarClock, ClipboardList, Download, FileBarChart, MessageSquare, Search, ShieldAlert, ThumbsUp, TrendingDown, TrendingUp, X,
 } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, Cell, LabelList, CartesianGrid, XAxis, YAxis, Tooltip } from "recharts";
-import { api, MemberHealth, ProfileSummary, TeamDashboardSummary } from "@/lib/api";
+import { api, MemberHealth, ProfileSummary, TeamDashboardSummary, TeamSkillRow } from "@/lib/api";
 import { AtRiskMembersList, GroupScoreDisplay } from "@/components/ui/GroupScorePanel";
 import { Pill } from "@/components/ui/Pill";
 import { ManagerPreviewBanner } from "@/components/ui/ManagerPreviewBanner";
@@ -110,6 +110,8 @@ export default function ManagerPage() {
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const [rosterSelectedId, setRosterSelectedId] = useState("");
   const [showWatchList, setShowWatchList] = useState(false);
+  const [showMandatoryList, setShowMandatoryList] = useState(false);
+  const [showSkillMatrix, setShowSkillMatrix] = useState(false);
   const [detailUserId, setDetailUserId] = useState<string | null>(null);
 
   const [extendingId, setExtendingId] = useState<string | null>(null);
@@ -142,26 +144,23 @@ export default function ManagerPage() {
     reload: reloadTeam,
   } = useAsyncData<{
     summary: TeamDashboardSummary;
-    highGapCount: number;
-    unverifiedGapCount: number;
+    skillRows: TeamSkillRow[] | null;
     managerProfile: ProfileSummary;
   } | null>(async () => {
     if (!managerId) return null;
-    const [s, gaps, profile] = await Promise.all([
+    // Skill readiness comes from Skill Workspace (real L0–L5 levels vs the
+    // position's target) — the old skillGap.teamSummary endpoint returns
+    // UNVERIFIED for everyone by design, so it could never show anything.
+    // null = the request itself failed (shown as "โหลดไม่สำเร็จ", not as a gap).
+    const [s, skillRows, profile] = await Promise.all([
       api.team.getDashboard(managerId, dateRange, product || undefined, status || undefined),
-      api.skillGap.teamSummary(managerId).catch(() => []),
+      api.skillWorkspace.team(managerId).catch(() => null),
       api.profile.getSummary(managerId),
     ]);
-    return {
-      summary: s,
-      highGapCount: gaps.filter((g) => g.bucket === "สูง").length,
-      unverifiedGapCount: gaps.filter((g) => g.verificationStatus === "UNVERIFIED").length,
-      managerProfile: profile,
-    };
+    return { summary: s, skillRows, managerProfile: profile };
   }, [managerId, dateRange, product, status]);
   const summary = teamLoad?.summary ?? null;
-  const highGapCount = teamLoad?.highGapCount ?? 0;
-  const unverifiedGapCount = teamLoad?.unverifiedGapCount ?? 0;
+  const skillRows = teamLoad?.skillRows ?? null;
   const managerProfile = teamLoad?.managerProfile ?? null;
   // Real "อัปเดตล่าสุด" timestamp — set only when a real load actually
   // completed (teamLoad is null while managerId isn't ready yet), same as
@@ -275,36 +274,139 @@ export default function ManagerPage() {
   const rateTone = (rate: number): "teal" | "amber" | "red" =>
     rate >= TARGET ? "teal" : rate >= TARGET * 0.6 ? "amber" : "red";
 
-  // notPassed === 0 together with rate === 0 can only mean "nothing assigned
-  // yet" (if any assigned enrollment existed and wasn't passed, notPassed
-  // would be > 0) — same "0% because no data" vs "0% because it was failed"
-  // distinction just fixed on Department Insights, derived here from fields
-  // already on hand instead of a red pill implying a compliance problem
-  // that doesn't actually exist yet.
-  const mandatoryHasData = !(summary.mandatoryCompliance.rate === 0 && summary.mandatoryCompliance.notPassed === 0);
+  // --- KPI cards ---------------------------------------------------------
+  // Everything below is derived from summary.individualProgress — the same
+  // enrollment set completionRate/mandatoryCompliance are computed from on
+  // the backend — so the X/Y counts can never disagree with the percentages.
+  const progressRows = summary.individualProgress;
+  const passedRowCount = progressRows.filter((r) => r.status === "passed").length;
 
-  const cards = [
-    { label: "สมาชิกในทีม", v: `${summary.teamSize} คน`, sub: `ใช้งานอยู่ ${summary.activeLearners} คน`, trend: summary.trends?.activeLearners, unit: "" as const },
-    { label: "อัตราเรียนจบ", v: `${summary.completionRate}%`, trend: summary.trends?.completionRate, tone: rateTone(summary.completionRate) },
+  // รายวิชาบังคับ: counted per PERSON for the headline (a manager acts on
+  // people), with the per-course % kept as the secondary line.
+  const assignedByUser = new Map<string, typeof progressRows>();
+  for (const r of progressRows) {
+    if (r.type !== "assigned") continue;
+    assignedByUser.set(r.userId, [...(assignedByUser.get(r.userId) ?? []), r]);
+  }
+  const mandatoryNotPassed = Array.from(assignedByUser.entries())
+    .map(([userId, rows]) => ({ userId, name: safeDisplayName(rows[0].userDisplayName), position: rows[0].position, rows: rows.filter((r) => r.status !== "passed") }))
+    .filter((m) => m.rows.length > 0)
+    .sort((a, b) => b.rows.length - a.rows.length);
+  const mandatoryPeople = assignedByUser.size;
+  const mandatoryPeoplePassed = mandatoryPeople - mandatoryNotPassed.length;
+
+  // ต้องติดตาม: tone follows the worst level present, not just "any > 0".
+  const hs = summary.healthSummary;
+  const watchTone: "red" | "amber" | "teal" = hs.urgent + hs["at-risk"] > 0 ? "red" : hs.watch > 0 ? "amber" : "teal";
+  const watchBreakdown = [
+    hs.urgent > 0 ? `เร่งด่วน ${hs.urgent}` : null,
+    hs["at-risk"] > 0 ? `เสี่ยง ${hs["at-risk"]}` : null,
+    hs.watch > 0 ? `ต้องติดตาม ${hs.watch}` : null,
+  ].filter(Boolean).join(" · ");
+
+  // ความพร้อมทักษะ (Skill Workspace): ready=null means the member's
+  // department has no approved skill policy yet — shown grey as "ไม่มีข้อมูล",
+  // never red, because it is a setup gap, not the employee's shortfall.
+  const skillState = (row: TeamSkillRow): "ready" | "gap1" | "gap2" | "none" => {
+    if (row.ready === null) return "none";
+    if (row.ready) return "ready";
+    const missing = row.skills.filter((sk) => sk.targetLevel !== null && !sk.passed).length;
+    return missing >= 2 ? "gap2" : "gap1";
+  };
+  const skillCounts = { ready: 0, gap1: 0, gap2: 0, none: 0 };
+  const missingBySkill = new Map<string, number>();
+  let staleMembers = 0;
+  for (const row of skillRows ?? []) {
+    skillCounts[skillState(row)]++;
+    if (row.skills.some((sk) => sk.stale)) staleMembers++;
+    for (const sk of row.skills) {
+      if (sk.targetLevel !== null && !sk.passed) missingBySkill.set(sk.skillName, (missingBySkill.get(sk.skillName) ?? 0) + 1);
+    }
+  }
+  const skillRated = (skillRows?.length ?? 0) - skillCounts.none;
+  const topMissing = Array.from(missingBySkill.entries()).sort((a, b) => b[1] - a[1])[0];
+  const skillTone: "teal" | "amber" | "red" | undefined =
+    skillRated === 0 ? undefined : skillCounts.gap2 > 0 ? "red" : skillCounts.gap1 > 0 ? "amber" : "teal";
+
+  type Card = {
+    label: string;
+    v: string;
+    tone?: "teal" | "amber" | "red";
+    subs?: string[];
+    bar?: { color: string; count: number; label: string }[];
+    onClick?: () => void;
+    linkText?: string;
+    trend?: number;
+    unit?: "%" | "";
+  };
+  const cards: Card[] = [
     {
-      label: "การปฏิบัติตามรายวิชาบังคับ",
-      v: mandatoryHasData ? `${summary.mandatoryCompliance.rate}%` : "ยังไม่มีวิชาบังคับ",
-      sub: mandatoryHasData ? `เหลือ ${summary.mandatoryCompliance.notPassed} คนยังไม่ผ่าน` : undefined,
-      trend: summary.trends?.mandatoryComplianceRate,
-      tone: mandatoryHasData ? rateTone(summary.mandatoryCompliance.rate) : undefined,
-    },
-    {
-      label: "สถานะ Skill Gap",
-      v: unverifiedGapCount > 0 ? "ยังไม่มีข้อมูลยืนยัน" : `${highGapCount} คนมี Gap สูง`,
-      sub: unverifiedGapCount > 0 ? `${unverifiedGapCount} คนไม่มีหลักฐานทักษะที่ผ่านการรับรอง` : undefined,
-      tone: unverifiedGapCount > 0 ? undefined : highGapCount > 0 ? "red" : "teal",
-    },
-    {
-      label: "พนักงานต้องติดตาม", v: `${watchAndUp} คน`, tone: watchAndUp > 0 ? "red" : "teal",
+      label: "พนักงานต้องติดตาม",
+      v: `${watchAndUp} คน`,
+      tone: watchTone,
+      subs: watchBreakdown ? [watchBreakdown] : ["ทุกคนอยู่ในเกณฑ์ปกติ"],
       onClick: watchAndUp > 0 ? () => setShowWatchList(true) : undefined,
-      sub: watchAndUp > 0 ? "กดเพื่อดูรายชื่อ" : undefined,
+      linkText: watchAndUp > 0 ? "กดเพื่อดูรายชื่อ" : undefined,
     },
-    { label: "ชั่วโมงการเรียน", v: summary.learningHours.toLocaleString(), trend: summary.trends?.learningHours, unit: "" as const },
+    mandatoryPeople === 0
+      ? { label: "รายวิชาบังคับ", v: "ยังไม่มีวิชาบังคับ", subs: ["ยังไม่ได้มอบหมายรายวิชาบังคับในช่วงนี้"] }
+      : {
+          label: "รายวิชาบังคับ",
+          v: `ผ่านครบ ${mandatoryPeoplePassed}/${mandatoryPeople} คน`,
+          tone: rateTone(summary.mandatoryCompliance.rate),
+          subs: [`${summary.mandatoryCompliance.rate}% ของรายวิชาบังคับ`],
+          trend: summary.trends?.mandatoryComplianceRate,
+          onClick: mandatoryNotPassed.length > 0 ? () => setShowMandatoryList(true) : undefined,
+          linkText: mandatoryNotPassed.length > 0 ? "กดเพื่อดูคนที่ยังไม่ผ่าน" : undefined,
+        },
+    skillRows === null
+      ? { label: "ความพร้อมทักษะ", v: "โหลดไม่สำเร็จ", subs: ["ลองรีเฟรชหน้าอีกครั้ง"] }
+      : skillRated === 0
+        ? {
+            label: "ความพร้อมทักษะ",
+            v: "ยังไม่ได้ตั้งเป้าทักษะ",
+            subs: ["แจ้งแอดมินตั้งนโยบายทักษะแผนก หรือ Target Level ตามตำแหน่ง"],
+            linkText: skillRows.length > 0 ? "ดูรายละเอียด" : undefined,
+            onClick: skillRows.length > 0 ? () => setShowSkillMatrix(true) : undefined,
+          }
+        : {
+            label: "ความพร้อมทักษะ",
+            v: `ถึงเป้า ${skillCounts.ready}/${skillRows.length} คน`,
+            tone: skillTone,
+            bar: [
+              { color: "#0F766E", count: skillCounts.ready, label: "ถึงเป้า" },
+              { color: "#C88A00", count: skillCounts.gap1, label: "ยังไม่ถึงเป้า 1 ทักษะ" },
+              { color: "#B3261E", count: skillCounts.gap2, label: "ยังไม่ถึงเป้า 2 ทักษะขึ้นไป" },
+              { color: "#D1D5DB", count: skillCounts.none, label: "ยังไม่มีข้อมูล" },
+            ],
+            subs: [
+              topMissing ? `ยังไม่ถึงเป้ามากสุด: ${topMissing[0]} (${topMissing[1]} คน)` : "",
+              staleMembers > 0 ? `ต้องประเมินใหม่ ${staleMembers} คน` : "",
+            ].filter(Boolean),
+            onClick: () => setShowSkillMatrix(true),
+            linkText: "กดเพื่อดูรายละเอียด",
+          },
+    {
+      label: "อัตราเรียนจบ",
+      v: `${summary.completionRate}%`,
+      tone: rateTone(summary.completionRate),
+      subs: [`ผ่าน ${passedRowCount} จาก ${progressRows.length} รายวิชา · เป้า ${TARGET}%`],
+      trend: summary.trends?.completionRate,
+    },
+    {
+      label: "ชั่วโมงหลักสูตรที่เรียนจบ",
+      v: `${summary.learningHours.toLocaleString()} ชม.`,
+      subs: summary.teamSize > 0 ? [`เฉลี่ย ${(summary.learningHours / summary.teamSize).toFixed(1)} ชม./คน`] : undefined,
+      trend: summary.trends?.learningHours,
+      unit: "",
+    },
+    {
+      label: "สมาชิกในทีม",
+      v: `${summary.teamSize} คน`,
+      subs: [`มีรายวิชาในช่วงนี้ ${summary.activeLearners} คน`],
+      trend: summary.trends?.activeLearners,
+      unit: "",
+    },
   ];
 
   const filteredProgress = summary.individualProgress
@@ -340,7 +442,11 @@ export default function ManagerPage() {
       <div className="flex items-center justify-between mb-1 flex-wrap gap-3">
         <div>
           <h1 className="font-bold text-2xl text-ink">แดชบอร์ดทีม</h1>
-          <div className="text-[14px] font-semibold text-ink mt-1 break-words">{session?.user?.name ?? "-"}</div>
+          {/* While an admin previews a manager, the header names that manager
+              (whose team and position are shown), not the admin's session. */}
+          <div className="text-[14px] font-semibold text-ink mt-1 break-words">
+            {(isPreviewing ? managers.find((m) => m.managerId === managerId)?.managerDisplayName : session?.user?.name) ?? "-"}
+          </div>
           <div className="text-[12px] text-muted">{managerProfile?.teamInfo?.position ?? "-"}</div>
           <p className="text-[13px] text-muted mt-1">
             {summary.teamSize === 0
@@ -431,17 +537,37 @@ export default function ManagerPage() {
 
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4 mb-6">
         {cards.map((c) => {
+          // Pure figures ("3 คน", "39.3%", "57 ชม.") get the big size; values that
+          // mix words and numbers ("ผ่านครบ 1/7 คน") a medium size; text-only
+          // states ("ยังไม่ได้ตั้งเป้าทักษะ") a small one — so nothing wraps into a
+          // tall block. The label reserves two lines so every value sits on the
+          // same row, and the link is pinned to the bottom of the card.
+          const valueSize = /^[\d.,]+\s*(%|คน|ชม\.)?$/.test(c.v)
+            ? "text-2xl leading-tight"
+            : /\d/.test(c.v)
+              ? "text-[19px] leading-tight"
+              : "text-[15px] leading-snug";
           const body = (
             <>
-              <div className="text-[11.5px] text-muted">{c.label}</div>
+              <div className="text-[11.5px] leading-snug text-muted min-h-[2.6em]">{c.label}</div>
               <div
-                className="text-2xl font-bold mt-1"
+                className={`font-bold mt-1 ${valueSize}`}
                 style={{ color: c.tone === "red" ? "#B3261E" : c.tone === "amber" ? "#B45309" : c.tone === "teal" ? "#0F766E" : "#14213D" }}
               >
                 {c.v}
               </div>
-              {c.sub && <div className={`text-[11px] mt-1 ${c.onClick ? "text-red font-semibold underline" : "text-muted"}`}>{c.sub}</div>}
+              {c.bar && (
+                <div className="flex h-2 w-full rounded-full overflow-hidden mt-2 gap-px" aria-hidden="true">
+                  {c.bar.filter((seg) => seg.count > 0).map((seg) => (
+                    <div key={seg.label} title={`${seg.label} ${seg.count} คน`} style={{ flexGrow: seg.count, background: seg.color }} />
+                  ))}
+                </div>
+              )}
+              {c.subs?.map((line) => (
+                <div key={line} className="text-[11px] leading-snug text-muted mt-1.5">{line}</div>
+              ))}
               <Trend value={c.trend} unit={c.unit ?? "%"} />
+              {c.linkText && <div className="text-[11px] leading-snug mt-auto pt-2 text-red font-semibold underline">{c.linkText}</div>}
             </>
           );
           return c.onClick ? (
@@ -449,17 +575,118 @@ export default function ManagerPage() {
               key={c.label}
               type="button"
               onClick={c.onClick}
-              className="rounded-2xl p-5 border border-gray-200 bg-white text-left hover:border-red hover:shadow-sm transition"
+              className="flex flex-col justify-start h-full rounded-2xl p-5 border border-gray-200 bg-white text-left hover:border-red hover:shadow-sm transition"
             >
               {body}
             </button>
           ) : (
-            <div key={c.label} className="rounded-2xl p-5 border border-gray-200 bg-white">
+            <div key={c.label} className="flex flex-col h-full rounded-2xl p-5 border border-gray-200 bg-white">
               {body}
             </div>
           );
         })}
       </div>
+
+      {showMandatoryList && (
+        <Modal title={`รายวิชาบังคับที่ยังไม่ผ่าน (${mandatoryNotPassed.length} คน)`} onClose={() => setShowMandatoryList(false)}>
+          <table className="w-full text-[12px]">
+            <thead className="sticky top-0 bg-white">
+              <tr className="text-left text-muted border-b border-gray-100">
+                <th className="pb-2">พนักงาน</th>
+                <th className="pb-2">รายวิชาบังคับที่ยังไม่ผ่าน</th>
+              </tr>
+            </thead>
+            <tbody>
+              {mandatoryNotPassed.map((m) => (
+                <tr key={m.userId} className="border-b border-gray-50 last:border-0 align-top">
+                  <td className="py-2">
+                    <button
+                      type="button"
+                      onClick={() => { setShowMandatoryList(false); setDetailUserId(m.userId); }}
+                      className="font-semibold text-ink underline decoration-dotted text-left"
+                    >
+                      {m.name}
+                    </button>
+                    {m.position && <div className="text-[10.5px] text-muted">{m.position}</div>}
+                  </td>
+                  <td className="py-2">
+                    {m.rows.map((r) => {
+                      const meta = statusMeta(r);
+                      return (
+                        <div key={r.enrollmentId} className="mb-1 last:mb-0 flex items-center gap-2 flex-wrap">
+                          <span className="text-ink">{r.courseCode} · {r.courseTitle}</span>
+                          <span className="text-[11px] text-muted">{r.progressPercent}%{r.dueDate ? ` · ครบ ${r.dueDate}` : ""}</span>
+                          <Pill tone={meta.tone}>{meta.label}</Pill>
+                        </div>
+                      );
+                    })}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Modal>
+      )}
+
+      {showSkillMatrix && skillRows && (
+        <Modal title="ความพร้อมทักษะของทีม" onClose={() => setShowSkillMatrix(false)}>
+          <div className="flex items-center gap-3 flex-wrap mb-3 text-[11px] text-muted">
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: "#0F766E" }} /> ถึงเป้า</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: "#C88A00" }} /> ต่ำกว่าเป้า</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: "#D1D5DB" }} /> ยังไม่มีข้อมูล</span>
+            <span>⏱ ต้องประเมินใหม่ · ตัวเลข = ระดับปัจจุบัน/เป้า (L0–L5)</span>
+          </div>
+          <table className="w-full text-[12px]">
+            <thead className="sticky top-0 bg-white">
+              <tr className="text-left text-muted border-b border-gray-100">
+                <th className="pb-2">พนักงาน</th>
+                <th className="pb-2">ทักษะ (ปัจจุบัน/เป้า)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {skillRows.map((row) => {
+                const state = skillState(row);
+                const stateMeta = {
+                  ready: { label: "ถึงเป้า", tone: "teal" as const },
+                  gap1: { label: "ยังไม่ถึงเป้า 1 ทักษะ", tone: "amber" as const },
+                  gap2: { label: "ยังไม่ถึงเป้า 2 ทักษะขึ้นไป", tone: "red" as const },
+                  none: { label: "ยังไม่มีข้อมูล", tone: "neutral" as const },
+                }[state];
+                const targeted = row.skills.filter((sk) => sk.targetLevel !== null);
+                return (
+                  <tr key={row.userId} className="border-b border-gray-50 last:border-0 align-top">
+                    <td className="py-2 pr-3 w-[38%]">
+                      <div className="font-semibold text-ink">{safeDisplayName(row.userDisplayName)}</div>
+                      {row.position && <div className="text-[10.5px] text-muted">{row.position}</div>}
+                      <div className="mt-1"><Pill tone={stateMeta.tone}>{stateMeta.label}</Pill></div>
+                    </td>
+                    <td className="py-2">
+                      {state === "none" || targeted.length === 0 ? (
+                        <div className="text-[11px] text-muted">ยังไม่มีนโยบายทักษะแผนกหรือ Target Level ตามตำแหน่ง</div>
+                      ) : (
+                        <div className="flex flex-wrap gap-1">
+                          {targeted.map((sk) => (
+                            <span
+                              key={sk.skillName}
+                              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px]"
+                              style={{ background: sk.passed ? "#E6F4F1" : "#FDF3E1", color: sk.passed ? "#0F766E" : "#8A5A00" }}
+                            >
+                              {sk.skillName} <b>L{sk.level}/L{sk.targetLevel}</b>{sk.stale && " ⏱"}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <div className="mt-3 text-right">
+            <Link href="/manager/skills" className="text-[12px] font-semibold text-teal underline">ไปที่หน้าทักษะของทีม →</Link>
+          </div>
+        </Modal>
+      )}
 
       {showWatchList && (
         <Modal title={`พนักงานต้องติดตาม (${watchAndUp} คน)`} onClose={() => setShowWatchList(false)}>

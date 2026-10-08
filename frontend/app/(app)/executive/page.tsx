@@ -329,8 +329,11 @@ export default function ExecutivePage() {
                   <tbody>
                     {(summary.overdueLearnerList ?? []).map((p) => (
                       <tr key={p.userId} className="border-b border-gray-50 last:border-0 align-top">
-                        <td className="py-2 font-semibold text-ink">{p.name}</td>
-                        <td className="py-2">{p.department ?? "-"}</td>
+                        <td className="py-2">
+                          <div className="font-semibold text-ink">{p.name}</div>
+                          {p.accountDeleted && <div className="text-[10.5px] text-muted">บัญชีถูกลบแล้ว</div>}
+                        </td>
+                        <td className="py-2">{p.department ?? "ไม่ระบุแผนก"}</td>
                         <td className="py-2">{p.managerName ?? "-"}</td>
                         <td className="py-2">
                           {p.courses.map((c) => (

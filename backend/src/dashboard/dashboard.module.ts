@@ -78,6 +78,9 @@ export interface ExecutiveSummary {
     name: string;
     department?: string;
     managerName?: string;
+    // The Keycloak account no longer exists — name comes from the last
+    // display name the system recorded for this userId.
+    accountDeleted?: boolean;
     courses: { courseId: string; title: string; dueDate: string; daysOverdue: number }[];
   }[];
   certification: { active: number; expiring: number; expired: number };
@@ -255,6 +258,7 @@ export class DashboardService {
     const managerIdByEmployee = new Map(allTeamMemberships.map((m) => [m.userId, m.managerId]));
 
     const deptByUser = new Map(allUserDepts.map((u) => [u.userId, u.department]));
+    const rawDeptByUser = new Map(rawUserDepts.map((u) => [u.userId, u.department]));
     // Previously `!department || ...` — when no department filter was
     // selected ("ทั้งหมด"), this let through EVERY enrollment/attempt/
     // certificate row unconditionally, including ones belonging to userIds
@@ -435,7 +439,36 @@ export class DashboardService {
         .andWhere("e.status != :status", { status: "passed" })
         .andWhere("e.dueDate < :today", { today: new Date().toISOString().slice(0, 10) })
         .getMany()
-    ).filter((e) => inScope(e.userId) && courseInScope(e.courseId));
+    ).filter(
+      (e) =>
+        courseInScope(e.courseId) &&
+        // Every overdue mandatory enrollment is listed — including people with
+        // no department row yet, accounts kept out of the KPI rollups, and
+        // since-deleted accounts — so the executive sees every real overdue
+        // record instead of a silently shortened list. A department filter
+        // still narrows to that department.
+        (!department || rawDeptByUser.get(e.userId) === department)
+    );
+    // Display name for userIds Keycloak no longer knows: the newest non-empty
+    // name recorded anywhere for that id (enrollment row, team membership,
+    // org audit log), never the raw UUID.
+    const missingNameIds = [...new Set(overdueEnrollments.map((e) => e.userId))].filter((id) => !keycloakUserById.has(id));
+    const recordedNameById = new Map<string, string>();
+    for (const e of overdueEnrollments) if (e.userDisplayName && !recordedNameById.has(e.userId)) recordedNameById.set(e.userId, e.userDisplayName);
+    for (const m of rawTeamMemberships) if (m.userDisplayName && !recordedNameById.has(m.userId)) recordedNameById.set(m.userId, m.userDisplayName);
+    const stillMissing = missingNameIds.filter((id) => !recordedNameById.has(id));
+    if (stillMissing.length > 0) {
+      const auditRows: { userId: string; name: string }[] = await this.enrollmentRepo.manager
+        .query(
+          `SELECT DISTINCT ON ("targetUserId") "targetUserId"::text AS "userId", "targetUserDisplayName" AS name
+             FROM org_audit_logs
+            WHERE "targetUserId"::text = ANY($1) AND COALESCE("targetUserDisplayName", '') <> ''
+            ORDER BY "targetUserId", "createdAt" DESC`,
+          [stillMissing]
+        )
+        .catch(() => []);
+      for (const r of auditRows) recordedNameById.set(r.userId, r.name);
+    }
     // The card reads "N คน" — count distinct people, not enrollment rows
     // (previously one person with 2 overdue courses showed as "2 คน").
     // overdueLearnerList is the exact roster behind that number, so the
@@ -449,12 +482,13 @@ export class DashboardService {
     const overdueLearnerList = [...overdueByUser.entries()]
       .map(([userId, rows]) => {
         const kcUser = keycloakUserById.get(userId);
-        const managerId = managerIdByEmployee.get(userId);
+        const managerId = rawTeamMemberships.find((m) => m.userId === userId)?.managerId;
         const managerKcUser = managerId ? keycloakUserById.get(managerId) : undefined;
         return {
           userId,
-          name: displayName(kcUser),
-          department: deptByUser.get(userId),
+          name: kcUser ? displayName(kcUser) : recordedNameById.get(userId) ?? "ไม่ทราบชื่อ",
+          accountDeleted: !kcUser,
+          department: rawDeptByUser.get(userId),
           managerName: managerKcUser ? displayName(managerKcUser) : undefined,
           courses: rows
             .map((e) => ({
