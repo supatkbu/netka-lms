@@ -14,7 +14,7 @@ describe("TeamService employee preview candidates", () => {
     };
     const service = new TeamService(
       membershipRepo as any, {} as any, {} as any, {} as any, {} as any, {} as any,
-      keycloakAdmin as any, {} as any, departments as any, {} as any, {} as any
+      keycloakAdmin as any, {} as any, departments as any, {} as any, {} as any, {} as any, {} as any
     );
 
     await expect(service.listEmployees()).resolves.toEqual([
@@ -22,6 +22,31 @@ describe("TeamService employee preview candidates", () => {
     ]);
     expect(keycloakAdmin.listUsersWithRole).toHaveBeenCalledWith("employee");
     expect(keycloakAdmin.listAllUsers).not.toHaveBeenCalled();
+  });
+
+  it("includes promoted managers/executives (tiers are exclusive) once each, but never admin-only accounts", async () => {
+    const byRole: Record<string, any[]> = {
+      employee: [{ id: "e1", username: "e1", firstName: "Somchai", lastName: "A" }],
+      manager: [{ id: "m1", username: "m1", firstName: "Khatawut", lastName: "Thongyoy" }],
+      executive: [
+        { id: "x1", username: "x1", firstName: "Anan", lastName: "B" },
+        { id: "m1", username: "m1", firstName: "Khatawut", lastName: "Thongyoy" },
+      ],
+      admin: [{ id: "a1", username: "admin.test", firstName: "Admin", lastName: "Test" }],
+    };
+    const keycloakAdmin = {
+      listUsersWithRole: jest.fn((role: string) => Promise.resolve(byRole[role] ?? [])),
+      listAllUsers: jest.fn(),
+    };
+    const service = new TeamService(
+      { find: jest.fn().mockResolvedValue([]) } as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+      keycloakAdmin as any, {} as any, { listAllUserDepartments: jest.fn().mockResolvedValue([]) } as any,
+      {} as any, {} as any, {} as any, {} as any
+    );
+
+    const result = await service.listEmployees();
+    expect(result.map((r) => r.userId)).toEqual(["x1", "m1", "e1"]);
+    expect(keycloakAdmin.listUsersWithRole).not.toHaveBeenCalledWith("admin");
   });
 });
 
@@ -43,7 +68,7 @@ describe("TeamService.listTeam display-name backfill", () => {
     };
     const service = new TeamService(
       membershipRepo as any, {} as any, {} as any, {} as any, {} as any, {} as any,
-      keycloakAdmin as any, {} as any, departments as any, {} as any, {} as any
+      keycloakAdmin as any, {} as any, departments as any, {} as any, {} as any, {} as any, {} as any
     );
     return { service, membershipRepo, keycloakAdmin };
   };
@@ -105,7 +130,7 @@ describe("TeamService.listManagers display-name backfill", () => {
     };
     const service = new TeamService(
       membershipRepo as any, {} as any, {} as any, {} as any, {} as any, {} as any,
-      keycloakAdmin as any, {} as any, {} as any, {} as any, {} as any
+      keycloakAdmin as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any
     );
     return { service, membershipRepo, keycloakAdmin };
   };
