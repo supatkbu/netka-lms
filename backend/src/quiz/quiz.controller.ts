@@ -1,5 +1,5 @@
-import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Query, Req } from "@nestjs/common";
-import { IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, ValidateNested } from "class-validator";
+import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Put, Query, Req } from "@nestjs/common";
+import { IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Min, ValidateNested } from "class-validator";
 import { Type } from "class-transformer";
 import { QuizService } from "./quiz.service";
 import { Roles } from "../auth/roles.guard";
@@ -126,6 +126,14 @@ class SaveDraftAnswerDto {
 
   @IsInt()
   choiceIndex: number;
+}
+
+class SetAssignmentDto {
+  // null/omitted = clear the pin (back to the random set draw).
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  setIndex?: number | null;
 }
 
 class CorrectAttemptDto {
@@ -262,6 +270,19 @@ export class QuizController {
   @Roles("admin")
   unpublish(@Param("id") courseId: string) {
     return this.service.setPublishStatus(courseId, "draft");
+  }
+
+  // Admin pins which question set (e.g. NET501 form A/B/C) a learner gets.
+  @Get("sets")
+  @Roles("admin")
+  getSetAssignments(@Param("id") courseId: string) {
+    return this.service.getSetAssignments(courseId);
+  }
+
+  @Put("sets/:userId")
+  @Roles("admin")
+  setSetAssignment(@Param("id") courseId: string, @Param("userId") userId: string, @Body() dto: SetAssignmentDto, @Req() req: any) {
+    return this.service.setSetAssignment(courseId, userId, dto.setIndex ?? null, req.user?.sub);
   }
 
   @Post("start")

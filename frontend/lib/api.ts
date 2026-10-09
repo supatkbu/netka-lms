@@ -1007,6 +1007,26 @@ export interface UserGoal {
   weeklyHoursGoal: number;
 }
 
+// Admin "เลือกชุดข้อสอบรายคน" — GET /courses/:id/quiz/sets. setIndex is
+// 0-based (0 = ชุด A); null = no pin, the learner gets the random draw.
+export interface QuizSetLearner {
+  userId: string;
+  userDisplayName?: string;
+  enrollmentStatus: string;
+  assignedSetIndex: number | null;
+  attemptCount: number;
+  lastSetIndex: number | null;
+  lastAttemptedAt: string | null;
+  lastScore: number | null;
+}
+
+export interface QuizSetAssignments {
+  courseId: string;
+  questionsPerSet: number;
+  totalSets: number;
+  learners: QuizSetLearner[];
+}
+
 export interface QuizAttemptRecord {
   quizAttemptId: string;
   userId: string;
@@ -2499,6 +2519,12 @@ export const api = {
       request<QuizAttemptRecord[]>(`/quiz-attempts?userId=${userId}&courseId=${courseId}`),
     correct: (attemptId: string, data: { score?: number; passed?: boolean }) =>
       request<QuizAttemptRecord>(`/quiz-attempts/${attemptId}`, { method: "PATCH", body: JSON.stringify(data) }),
+    setAssignments: (courseId: string) => request<QuizSetAssignments>(`/courses/${courseId}/quiz/sets`),
+    assignSet: (courseId: string, userId: string, setIndex: number | null) =>
+      request<{ userId: string; courseId: string; assignedSetIndex: number | null }>(
+        `/courses/${courseId}/quiz/sets/${encodeURIComponent(userId)}`,
+        { method: "PUT", body: JSON.stringify({ setIndex }) }
+      ),
   },
   learningResults: {
     list: (query: LearningResultsQuery) => request<LearningResultsResponse>(`/admin/learning-results${toQueryString(query)}`),

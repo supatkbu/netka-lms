@@ -218,6 +218,10 @@ export class EnrollmentsService {
     return this.repo.find({ where: { userId }, order: { createdAt: "DESC" } });
   }
 
+  async findAllForCourse(courseId: string): Promise<Enrollment[]> {
+    return this.repo.find({ where: { courseId }, order: { createdAt: "ASC" } });
+  }
+
   // Real "is this user enrolled" check — same direct-repo-lookup shape as
   // isPrerequisiteSatisfied above, added for Discussion's "course"
   // visibility level (see DiscussionTopicService.canView).

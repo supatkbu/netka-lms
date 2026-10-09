@@ -4,6 +4,7 @@ import { MoreThan, Repository } from "typeorm";
 import { Quiz, QuizPublishStatus, QuizQuestion } from "./quiz.entity";
 import { QuizAttempt } from "./quiz-attempt.entity";
 import { PresentedQuestion, QuizAttemptDraft } from "./quiz-attempt-draft.entity";
+import { QuizSetAssignment } from "./quiz-set-assignment.entity";
 import { EnrollmentsService } from "../enrollments/enrollments.service";
 import { CertificatesService } from "../certificates/certificates.service";
 import { ContentService } from "../content/content.service";
@@ -54,6 +55,7 @@ export class QuizService {
     @InjectRepository(Quiz) private quizRepo: Repository<Quiz>,
     @InjectRepository(QuizAttempt) private attemptRepo: Repository<QuizAttempt>,
     @InjectRepository(QuizAttemptDraft) private draftRepo: Repository<QuizAttemptDraft>,
+    @InjectRepository(QuizSetAssignment) private setAssignmentRepo: Repository<QuizSetAssignment>,
     @InjectRepository(ManagerCourseEvaluation) private managerEvalRepo: Repository<ManagerCourseEvaluation>,
     private enrollments: EnrollmentsService,
     private certificates: CertificatesService,
@@ -272,15 +274,27 @@ export class QuizService {
   // the random draw whenever more than one set exists, so two consecutive
   // attempts never hand back the identical question set — still uniform
   // random among every OTHER set, not a fixed round-robin order.
+  // forcedSetIndex (an admin's QuizSetAssignment for this learner) wins over
+  // the random draw whenever it names a set that actually exists — e.g.
+  // NET501's certification retake must use the specific other form the
+  // admin picked, not merely "a different one".
+  private countQuestionSets(totalQuestions: number, questionsPerSet: number): number {
+    const SET_SIZE = questionsPerSet > 0 ? questionsPerSet : 20;
+    return totalQuestions > 0 && totalQuestions % SET_SIZE === 0 ? totalQuestions / SET_SIZE : 1;
+  }
+
   private pickQuestionSetRange(
     totalQuestions: number,
     questionsPerSet: number,
-    excludeSetIndex?: number | null
+    excludeSetIndex?: number | null,
+    forcedSetIndex?: number | null
   ): { start: number; end: number } {
     const SET_SIZE = questionsPerSet > 0 ? questionsPerSet : 20;
-    const totalSets = totalQuestions > 0 && totalQuestions % SET_SIZE === 0 ? totalQuestions / SET_SIZE : 1;
+    const totalSets = this.countQuestionSets(totalQuestions, questionsPerSet);
     let chosenSet: number;
-    if (totalSets > 1 && excludeSetIndex != null && excludeSetIndex >= 0 && excludeSetIndex < totalSets) {
+    if (totalSets > 1 && forcedSetIndex != null && forcedSetIndex >= 0 && forcedSetIndex < totalSets) {
+      chosenSet = forcedSetIndex;
+    } else if (totalSets > 1 && excludeSetIndex != null && excludeSetIndex >= 0 && excludeSetIndex < totalSets) {
       const pool = Array.from({ length: totalSets }, (_, i) => i).filter((i) => i !== excludeSetIndex);
       chosenSet = pool[Math.floor(Math.random() * pool.length)];
     } else {
@@ -345,9 +359,10 @@ export class QuizService {
   // exactly one place so the two callers can never drift out of sync.
   private buildPresentedQuestions(
     quiz: Quiz,
-    excludeSetIndex?: number | null
+    excludeSetIndex?: number | null,
+    forcedSetIndex?: number | null
   ): { questionOrder: number[]; questions: PresentedQuestion[] } {
-    const { start, end } = this.pickQuestionSetRange(quiz.questions.length, quiz.questionsPerSet, excludeSetIndex);
+    const { start, end } = this.pickQuestionSetRange(quiz.questions.length, quiz.questionsPerSet, excludeSetIndex, forcedSetIndex);
     const readyIndices = quiz.questions
       .map((_, i) => i)
       .filter((i) => i >= start && i < end && this.isQuestionReady(quiz.questions[i].status));
@@ -410,7 +425,8 @@ export class QuizService {
     const lastAttempt = userId
       ? await this.attemptRepo.findOne({ where: { userId, courseId }, order: { attemptedAt: "DESC" } })
       : null;
-    const { questionOrder, questions } = this.buildPresentedQuestions(quiz, lastAttempt?.setIndex);
+    const forced = userId ? await this.setAssignmentRepo.findOneBy({ userId, courseId }) : null;
+    const { questionOrder, questions } = this.buildPresentedQuestions(quiz, lastAttempt?.setIndex, forced?.setIndex);
 
     return {
       quizId: quiz.quizId,
@@ -483,7 +499,8 @@ export class QuizService {
       draftId = existing.draftId;
     } else {
       const lastAttempt = await this.attemptRepo.findOne({ where: { userId, courseId }, order: { attemptedAt: "DESC" } });
-      const built = this.buildPresentedQuestions(quiz, lastAttempt?.setIndex);
+      const forced = await this.setAssignmentRepo.findOneBy({ userId, courseId });
+      const built = this.buildPresentedQuestions(quiz, lastAttempt?.setIndex, forced?.setIndex);
       questionOrder = built.questionOrder;
       questions = built.questions;
       const saved = await this.draftRepo.save({ userId, courseId, questionOrder, presentedQuestions: questions, answers: {} });
@@ -510,6 +527,59 @@ export class QuizService {
       draftId,
       answers,
     };
+  }
+
+  // Admin view for pinning a question set per learner: how many sets the
+  // quiz splits into, plus every enrolled learner's pinned set (if any) and
+  // the set their latest attempt actually used.
+  async getSetAssignments(courseId: string) {
+    const quiz = await this.quizRepo.findOneBy({ courseId });
+    if (!quiz) throw new NotFoundException("รายวิชานี้ยังไม่มีแบบทดสอบ");
+    const totalSets = this.countQuestionSets(quiz.questions.length, quiz.questionsPerSet);
+    const [enrollments, assignments, attempts] = await Promise.all([
+      this.enrollments.findAllForCourse(courseId),
+      this.setAssignmentRepo.findBy({ courseId }),
+      this.attemptRepo.find({ where: { courseId }, order: { attemptedAt: "DESC" } }),
+    ]);
+    const assignedByUser = new Map(assignments.map((a) => [a.userId, a.setIndex]));
+    const learners = enrollments
+      .filter((e) => e.status !== "withdrawn")
+      .map((e) => {
+        const mine = attempts.filter((a) => a.userId === e.userId);
+        return {
+          userId: e.userId,
+          userDisplayName: e.userDisplayName,
+          enrollmentStatus: e.status,
+          assignedSetIndex: assignedByUser.get(e.userId) ?? null,
+          attemptCount: mine.length,
+          lastSetIndex: mine[0]?.setIndex ?? null,
+          lastAttemptedAt: mine[0]?.attemptedAt ?? null,
+          lastScore: mine[0]?.score ?? null,
+        };
+      });
+    return { courseId, questionsPerSet: quiz.questionsPerSet, totalSets, learners };
+  }
+
+  // setIndex null = back to the random draw. Any in-progress draft is
+  // discarded either way, since it froze its question set at start time
+  // and would otherwise keep serving the old set until submitted.
+  async setSetAssignment(courseId: string, userId: string, setIndex: number | null, assignedBy?: string) {
+    const quiz = await this.quizRepo.findOneBy({ courseId });
+    if (!quiz) throw new NotFoundException("รายวิชานี้ยังไม่มีแบบทดสอบ");
+    if (setIndex != null) {
+      const totalSets = this.countQuestionSets(quiz.questions.length, quiz.questionsPerSet);
+      if (totalSets < 2) throw new BadRequestException("แบบทดสอบนี้มีชุดเดียว เลือกชุดไม่ได้");
+      if (!Number.isInteger(setIndex) || setIndex < 0 || setIndex >= totalSets) {
+        throw new BadRequestException(`ชุดข้อสอบต้องอยู่ระหว่าง 1–${totalSets}`);
+      }
+    }
+    await this.draftRepo.delete({ userId, courseId });
+    if (setIndex == null) {
+      await this.setAssignmentRepo.delete({ userId, courseId });
+      return { userId, courseId, assignedSetIndex: null };
+    }
+    await this.setAssignmentRepo.upsert({ userId, courseId, setIndex, assignedBy }, ["userId", "courseId"]);
+    return { userId, courseId, assignedSetIndex: setIndex };
   }
 
   // Autosave for one answered question (Section: "บันทึกคำตอบชั่วคราว") — a

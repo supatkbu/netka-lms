@@ -13,6 +13,7 @@ import { EmployeeGoalPanel } from "@/components/admin/EmployeeGoalPanel";
 import { EmployeeIdpPanel } from "@/components/admin/EmployeeIdpPanel";
 import { EmployeeFeedbackPanel } from "@/components/admin/EmployeeFeedbackPanel";
 import { QuizAttemptCorrectionPanel } from "@/components/admin/QuizAttemptCorrectionPanel";
+import { QuizSetAssignmentPanel } from "@/components/admin/QuizSetAssignmentPanel";
 import { Pill } from "@/components/ui/Pill";
 
 const TABS = [
@@ -328,7 +329,12 @@ export default function AdminUsersPage() {
         </div>
       )}
 
-      {tab === "quiz" && <QuizAttemptCorrectionPanel courses={courses} />}
+      {tab === "quiz" && (
+        <>
+          <QuizSetAssignmentPanel courses={courses} />
+          <QuizAttemptCorrectionPanel courses={courses} />
+        </>
+      )}
     </div>
   );
 }
