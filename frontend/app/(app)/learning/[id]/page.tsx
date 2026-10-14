@@ -15,6 +15,7 @@ import { api, Chapter, ContentFile, Course, DocumentReadProgress, Enrollment, Le
 import { LoopBanner } from "@/components/ui/LoopBanner";
 import { KnowledgeCheckPanel } from "@/components/learning/KnowledgeCheckPanel";
 import { TrainingSessionPicker } from "@/components/learning/TrainingSessionPicker";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 // Browsers have no built-in inline renderer for Office formats — pointing an
 // <iframe> at a blob: URL for one of these just triggers a download instead
@@ -80,6 +81,7 @@ export default function LearningPage() {
   const params = useParams<{ id: string }>();
   const { data: session } = useSession();
   const { userId, selectedEmployee } = useEffectiveUserId();
+  const { confirm, confirmDialog } = useConfirm();
   const effectiveDisplayName = selectedEmployee?.userDisplayName ?? session?.user?.name ?? "";
 
   const [course, setCourse] = useState<Course | null>(null);
@@ -193,6 +195,11 @@ export default function LearningPage() {
   const [answers, setAnswers] = useState<number[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // Quiz-modal UX guards: confirm before submit / before abandoning an attempt,
+  // and surface (instead of swallowing) a failed draft-answer autosave.
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
+  const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
+  const [draftSaveFailed, setDraftSaveFailed] = useState(false);
   const [result, setResult] = useState<{
     score: number;
     passed: boolean;
@@ -535,7 +542,14 @@ export default function LearningPage() {
   // exactly what the page's own initial load effects already do.
   const handleSelfReset = async () => {
     if (!userId) return;
-    if (!window.confirm("ต้องการรีเซ็ตบทเรียนและสิทธิ์ทำแบบทดสอบของรายวิชานี้ใช่หรือไม่? คุณต้องเริ่มเรียนใหม่ตั้งแต่บทที่ 1")) return;
+    const ok = await confirm({
+      title: "รีเซ็ตบทเรียนของฉัน?",
+      message: "ความคืบหน้าและสิทธิ์ทำแบบทดสอบของรายวิชานี้จะถูกล้าง คุณต้องเริ่มเรียนใหม่ตั้งแต่บทที่ 1 และทำย้อนกลับไม่ได้",
+      confirmLabel: "รีเซ็ตบทเรียน",
+      cancelLabel: "ไม่รีเซ็ต",
+      destructive: true,
+    });
+    if (!ok) return;
     setSelfResetting(true);
     setSelfResetError(null);
     try {
@@ -1186,7 +1200,19 @@ export default function LearningPage() {
       next[displayIndex] = choiceIndex;
       return next;
     });
-    if (userId) api.quiz.saveDraftAnswer(params.id, userId, displayIndex, choiceIndex).catch(() => {});
+    if (userId) {
+      api.quiz
+        .saveDraftAnswer(params.id, userId, displayIndex, choiceIndex)
+        .then(() => setDraftSaveFailed(false))
+        .catch(() => setDraftSaveFailed(true));
+    }
+  };
+
+  // Close button: a finished attempt closes straight away; an in-progress one
+  // asks first, since closing abandons the attempt (see closeQuizModal).
+  const requestCloseQuizModal = () => {
+    if (result) closeQuizModal();
+    else setConfirmCloseOpen(true);
   };
 
   const closeQuizModal = () => {
@@ -1199,6 +1225,9 @@ export default function LearningPage() {
     if (!result && userId) api.quiz.abandon(params.id, userId).catch(() => {});
     setQuizModalOpen(false);
     setSecondsLeft(null);
+    setConfirmSubmitOpen(false);
+    setConfirmCloseOpen(false);
+    setDraftSaveFailed(false);
   };
 
   // Same fix as certificates/page.tsx: every API route requires a Bearer
@@ -1694,11 +1723,11 @@ export default function LearningPage() {
             (isLessonLocked/isChapterLocked) ปุ่มจะไม่มีทางพาไปยังเนื้อหาที่
             sidebar เองยังล็อกอยู่ */}
         {selectedLesson && (
-          <div className="rounded-2xl border border-gray-200 px-4 py-3 mb-4 flex items-center justify-between gap-3">
+          <div className="rounded-2xl border border-gray-200 px-4 py-3 mb-4 flex flex-wrap items-center justify-between gap-3">
             <button
               onClick={() => prevLessonInChapter && setSelectedLessonId(prevLessonInChapter.lessonId)}
               disabled={!prevLessonInChapter}
-              className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-[12px] font-semibold text-ink disabled:opacity-30 disabled:cursor-not-allowed hover:bg-gray-50"
+              className="flex items-center gap-1.5 rounded-lg px-3 py-2 min-h-[44px] text-[14px] font-semibold text-ink disabled:opacity-30 disabled:cursor-not-allowed hover:bg-gray-50"
             >
               <ChevronLeft size={15} /> บทเรียนก่อนหน้า
             </button>
@@ -1708,7 +1737,7 @@ export default function LearningPage() {
                 onClick={() => !nextLessonLocked && setSelectedLessonId(nextLessonInChapter.lessonId)}
                 disabled={nextLessonLocked}
                 title={nextLessonLocked ? "ต้องเรียน Lesson นี้ให้จบก่อน" : undefined}
-                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-[12px] font-bold disabled:opacity-40 disabled:cursor-not-allowed ${
+                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 min-h-[44px] text-[14px] font-bold disabled:opacity-40 disabled:cursor-not-allowed ${
                   completedLessonIds.includes(selectedLesson.lessonId)
                     ? "bg-teal text-white"
                     : "bg-gray-100 text-ink hover:bg-gray-200"
@@ -1721,7 +1750,7 @@ export default function LearningPage() {
                 onClick={() => !nextChapterLocked && setSelectedChapterId(nextChapter.chapterId)}
                 disabled={nextChapterLocked}
                 title={nextChapterLocked ? "ต้องกดว่าเรียนจบบทนี้ก่อน" : undefined}
-                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-[12px] font-bold disabled:opacity-40 disabled:cursor-not-allowed ${
+                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 min-h-[44px] text-[14px] font-bold disabled:opacity-40 disabled:cursor-not-allowed ${
                   completedChapterIds.includes(selectedChapterId!)
                     ? "bg-teal text-white"
                     : "bg-gray-100 text-ink hover:bg-gray-200"
@@ -1730,10 +1759,23 @@ export default function LearningPage() {
                 ไปบทถัดไป: {nextChapter.title} <ArrowRight size={14} />
               </button>
             ) : isLastLessonOfChapter ? (
-              <span className="flex items-center gap-1.5 text-[12px] font-semibold text-muted">
+              <span className="flex items-center gap-1.5 text-[14px] font-semibold text-muted">
                 <CheckCircle2 size={14} className="text-teal" /> นี่คือบทเรียนสุดท้ายของรายวิชานี้
               </span>
             ) : null}
+
+            {/* Visible reason for a locked "next" button — the title= tooltip
+                above never shows on touch devices. */}
+            {(nextLessonInChapter ? nextLessonLocked : nextChapter ? nextChapterLocked : false) && (
+              <p role="status" className="w-full text-[14px] text-muted">
+                🔒{" "}
+                {nextLessonInChapter
+                  ? currentLessonVideoDone
+                    ? "ต้องเรียนบทเรียนนี้ให้จบก่อน จึงไปบทถัดไปได้"
+                    : "ต้องดูวิดีโอให้ครบ 100% ก่อน จึงไปบทถัดไปได้"
+                  : "ต้องกด \"ทำเครื่องหมายว่าเรียนจบบทนี้\" ก่อน จึงไปบทถัดไปได้"}
+              </p>
+            )}
           </div>
         )}
 
@@ -2033,12 +2075,18 @@ export default function LearningPage() {
         </div>
       )}
 
+      {confirmDialog}
+
       {quizModalOpen && quiz && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={closeQuizModal}>
+        // No backdrop onClick: a stray click outside the box used to abandon
+        // the whole attempt. Closing now only happens via the X + confirm.
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div
             ref={quizModalRef}
-            className="flex h-[85vh] w-full max-w-2xl flex-col overflow-y-auto rounded-2xl bg-white"
-            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label={quiz.title || "แบบทดสอบท้ายรายวิชา"}
+            className="relative flex h-[85vh] w-full max-w-2xl flex-col overflow-y-auto rounded-2xl bg-white"
           >
             <div className="sticky top-0 z-10 flex items-center justify-between border-b border-gray-100 bg-white px-5 py-3.5">
               <span className="flex items-center gap-2 text-[13.5px] font-bold text-ink">
@@ -2054,11 +2102,16 @@ export default function LearningPage() {
                   </span>
                 )}
                 {secondsLeft !== null && !result && (
-                  <span className="text-[12px] font-semibold tabular-nums" style={{ color: secondsLeft <= 60 ? "#B3261E" : "#0F766E" }}>
+                  <span
+                    role="timer"
+                    aria-live={secondsLeft === 300 || secondsLeft <= 60 ? "assertive" : "off"}
+                    className="text-[14px] font-semibold tabular-nums"
+                    style={{ color: secondsLeft <= 60 ? "#B3261E" : "#0F766E" }}
+                  >
                     เหลือเวลา {String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:{String(secondsLeft % 60).padStart(2, "0")}
                   </span>
                 )}
-                <button onClick={closeQuizModal} className="text-muted hover:text-ink" aria-label="ปิดแบบทดสอบ">
+                <button onClick={requestCloseQuizModal} className="p-2 text-muted hover:text-ink" aria-label="ปิดแบบทดสอบ">
                   <X size={18} />
                 </button>
               </div>
@@ -2162,7 +2215,7 @@ export default function LearningPage() {
                   >
                     {quiz.questions.map((q, i) => (
                       <div key={i} className="rounded-xl border border-gray-100 p-3.5">
-                        <div className="text-[12.5px] font-semibold text-ink mb-2.5">
+                        <div className="text-[16px] font-semibold text-ink mb-2.5">
                           {i + 1}. {q.questionText}
                         </div>
                         <div className="flex flex-col gap-1.5">
@@ -2170,7 +2223,7 @@ export default function LearningPage() {
                             <button
                               key={ci}
                               onClick={() => handleAnswerSelect(i, ci)}
-                              className={`text-left rounded-lg px-3 py-2 text-[12.5px] border ${
+                              className={`text-left rounded-lg px-3 py-2.5 min-h-[44px] text-[16px] border ${
                                 answers[i] === ci
                                   ? "bg-tealbg border-teal text-teal font-semibold"
                                   : "border-gray-200 text-ink hover:bg-gray-50"
@@ -2183,17 +2236,68 @@ export default function LearningPage() {
                       </div>
                     ))}
                   </div>
-                  {submitError && <div className="text-[12px] text-red mb-3">{submitError}</div>}
+                  {draftSaveFailed && (
+                    <div role="alert" className="text-[14px] text-red mb-3">
+                      บันทึกคำตอบล่าสุดไม่สำเร็จ — ตรวจสอบการเชื่อมต่อ แล้วเลือกคำตอบข้อนั้นอีกครั้ง
+                    </div>
+                  )}
+                  {submitError && <div role="alert" className="text-[14px] text-red mb-3">{submitError}</div>}
+                  <div className="mb-2 text-[14px] text-muted">
+                    ตอบแล้ว {answers.filter((a) => a != null && a >= 0).length} / {quiz.questions.length} ข้อ
+                  </div>
                   <button
-                    onClick={submitQuiz}
+                    onClick={() => setConfirmSubmitOpen(true)}
                     disabled={submitting}
-                    className="rounded-lg px-5 py-2.5 bg-teal text-white text-[13px] font-bold disabled:opacity-50"
+                    className="rounded-lg px-5 py-3 min-h-[44px] bg-teal text-white text-[16px] font-bold disabled:opacity-50"
                   >
                     {submitting ? "กำลังส่งคำตอบ..." : "ส่งคำตอบ"}
                   </button>
                 </>
               )}
             </div>
+
+            {!result && (confirmSubmitOpen || confirmCloseOpen) && (() => {
+              const unanswered = quiz.questions
+                .map((_, i) => i)
+                .filter((i) => answers[i] == null || answers[i] < 0);
+              const closing = confirmCloseOpen;
+              const dismiss = () => {
+                setConfirmSubmitOpen(false);
+                setConfirmCloseOpen(false);
+              };
+              return (
+                <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4">
+                  <div role="alertdialog" aria-modal="true" aria-labelledby="quiz-confirm-title" className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
+                    <h2 id="quiz-confirm-title" className="text-[18px] font-bold text-ink mb-2">
+                      {closing ? "ออกจากแบบทดสอบ?" : "ส่งคำตอบ?"}
+                    </h2>
+                    <p className="text-[16px] text-ink mb-2">
+                      {closing
+                        ? "การออกจะยกเลิกรอบนี้ คำตอบที่ทำไว้จะไม่ถูกส่ง และเมื่อเริ่มใหม่ข้อสอบจะถูกสุ่มใหม่"
+                        : `ตอบแล้ว ${quiz.questions.length - unanswered.length} จาก ${quiz.questions.length} ข้อ ส่งแล้วแก้ไขไม่ได้`}
+                    </p>
+                    {!closing && unanswered.length > 0 && (
+                      <p className="text-[14px] text-red mb-2">ยังไม่ได้ตอบข้อ: {unanswered.map((i) => i + 1).join(", ")}</p>
+                    )}
+                    <div className="mt-4 flex flex-wrap justify-end gap-2">
+                      <button onClick={dismiss} className="rounded-lg px-4 py-2.5 min-h-[44px] border border-gray-300 text-[16px] font-semibold text-ink">
+                        {closing ? "ทำข้อสอบต่อ" : "กลับไปตรวจ"}
+                      </button>
+                      <button
+                        onClick={() => {
+                          dismiss();
+                          if (closing) closeQuizModal();
+                          else submitQuiz();
+                        }}
+                        className={`rounded-lg px-4 py-2.5 min-h-[44px] text-[16px] font-bold text-white ${closing ? "bg-red" : "bg-teal"}`}
+                      >
+                        {closing ? "ออกจากข้อสอบ" : "ยืนยันส่ง"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
