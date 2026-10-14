@@ -15,6 +15,7 @@ import {
 } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
 import { LoopBanner } from "@/components/ui/LoopBanner";
+import { Skeleton, SkeletonCards, SkeletonRows } from "@/components/ui/Skeleton";
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
 import { getDueStatus } from "@/lib/dueStatus";
 import { averagePathProgress, bangkokDateKey, buildDashboardEnrollments, dashboardCourseHref, deriveDashboardDeadlines, finiteNumber, getAppRoles, POINTS_POLICY_TEXT, profileInitials, safePercent } from "@/lib/dashboard-model";
@@ -398,7 +399,18 @@ export default function DashboardPage() {
   const canViewEmployeeDashboard = appRoles.includes("employee") || appRoles.includes("admin");
   if (!canViewEmployeeDashboard) return <div role="alert" className="p-8 text-sm text-red">คุณไม่มีสิทธิ์ดูแดชบอร์ดพนักงาน</div>;
   if (isAdmin && employeeListError) return <div role="alert" className="p-8 text-sm text-red">{employeeListError}</div>;
-  if (!userId || loading || employeeListLoading) return <div role="status" aria-live="polite" className="p-8 text-sm text-muted">กำลังโหลดข้อมูล...</div>;
+  // Skeleton mirrors the loaded layout (greeting, KPI cards, "continue learning"
+  // hero, course list) so the page doesn't read as frozen/blank while the 11
+  // parallel requests in load() settle, and doesn't jump when data arrives.
+  if (!userId || loading || employeeListLoading) return (
+    <div className="p-4 lg:p-8 max-w-6xl mx-auto min-w-0" aria-busy="true">
+      <Skeleton className="h-8 w-64 mb-2" />
+      <Skeleton className="h-4 w-40 mb-6" />
+      <SkeletonCards count={4} className="mb-6" />
+      <Skeleton className="h-40 w-full rounded-2xl mb-6" />
+      <SkeletonRows count={5} />
+    </div>
+  );
   if (error)
     return (
       <div role="alert" className="p-8 text-sm text-red">
