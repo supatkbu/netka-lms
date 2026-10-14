@@ -16,6 +16,7 @@ import { LoopBanner } from "@/components/ui/LoopBanner";
 import { KnowledgeCheckPanel } from "@/components/learning/KnowledgeCheckPanel";
 import { TrainingSessionPicker } from "@/components/learning/TrainingSessionPicker";
 import { ProgressRing } from "@/components/learning/ProgressRing";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 // Browsers have no built-in inline renderer for Office formats — pointing an
 // <iframe> at a blob: URL for one of these just triggers a download instead
@@ -46,6 +47,7 @@ export default function LegacyLearningView() {
   const params = useParams<{ id: string }>();
   const { data: session } = useSession();
   const { userId, selectedEmployee } = useEffectiveUserId();
+  const { confirm, confirmDialog } = useConfirm();
   const effectiveDisplayName = selectedEmployee?.userDisplayName ?? session?.user?.name ?? "";
 
   const [course, setCourse] = useState<Course | null>(null);
@@ -535,7 +537,14 @@ export default function LegacyLearningView() {
   // exactly what the page's own initial load effects already do.
   const handleSelfReset = async () => {
     if (!userId) return;
-    if (!window.confirm("ต้องการรีเซ็ตบทเรียนและสิทธิ์ทำแบบทดสอบของรายวิชานี้ใช่หรือไม่? คุณต้องเริ่มเรียนใหม่ตั้งแต่บทที่ 1")) return;
+    const ok = await confirm({
+      title: "รีเซ็ตบทเรียนของฉัน?",
+      message: "ความคืบหน้าและสิทธิ์ทำแบบทดสอบของรายวิชานี้จะถูกล้าง คุณต้องเริ่มเรียนใหม่ตั้งแต่บทที่ 1 และทำย้อนกลับไม่ได้",
+      confirmLabel: "รีเซ็ตบทเรียน",
+      cancelLabel: "ไม่รีเซ็ต",
+      destructive: true,
+    });
+    if (!ok) return;
     setSelfResetting(true);
     setSelfResetError(null);
     try {
@@ -2218,6 +2227,8 @@ export default function LegacyLearningView() {
           </div>
         </div>
       )}
+
+      {confirmDialog}
 
       {quizModalOpen && quiz && (
         // No backdrop onClick: a stray click outside the box used to abandon
