@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { Skeleton, SkeletonCards, SkeletonRows } from "@/components/ui/Skeleton";
 import { Award, Play, Sparkles } from "lucide-react";
 import { api, Course, CourseLevel, Enrollment, ProfileSummary, RecommendedCourse } from "@/lib/api";
 import CourseCard, { LEVEL_COLOR, LEVEL_LABEL, getCourseCardCtaLabel, getOverviewDueLabel } from "@/components/CourseCard";
@@ -186,7 +187,15 @@ function CatalogContent() {
     sortBy,
   });
 
-  if (loading || employeeListLoading) return <div className="p-8 text-sm text-muted" role="status">กำลังโหลดข้อมูลรายวิชาของผู้ใช้...</div>;
+  if (loading || employeeListLoading) return (
+    <div className="p-4 lg:p-8 max-w-6xl mx-auto min-w-0" aria-busy="true">
+      <Skeleton className="h-8 w-48 mb-2" />
+      <Skeleton className="h-4 w-72 mb-6" />
+      <SkeletonCards count={4} className="mb-6" />
+      <Skeleton className="h-11 w-full mb-4" />
+      <SkeletonRows count={5} />
+    </div>
+  );
   if (loadError || employeeListError) return (
     <div className="p-8" role="alert">
       <p className="text-sm text-red-700">โหลด Course Catalog ไม่สำเร็จ: {loadError ?? employeeListError}</p>
