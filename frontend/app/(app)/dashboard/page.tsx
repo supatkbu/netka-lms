@@ -556,12 +556,12 @@ export default function DashboardPage() {
   return (
     <div className="p-8 max-w-6xl mx-auto">
       {partialWarnings.length > 0 && (
-        <div role="status" className="mb-4 rounded-xl border border-amber/30 bg-amberbg px-4 py-3 text-[12px]" style={{ color: "#7A4A12" }}>
+        <div role="status" className="mb-4 rounded-xl border border-amber/30 bg-amberbg px-4 py-3 text-[14px]" style={{ color: "#7A4A12" }}>
           ข้อมูลบางส่วนไม่สมบูรณ์: {partialWarnings.join(" · ")}
         </div>
       )}
       {normalized.unresolved.length > 0 && (
-        <div role="status" className="mb-4 rounded-xl border border-gray-200 bg-white px-4 py-3 text-[12px] text-muted">
+        <div role="status" className="mb-4 rounded-xl border border-gray-200 bg-white px-4 py-3 text-[14px] text-muted">
           ไม่แสดงรายการลงทะเบียน {normalized.unresolved.length} รายการ เพราะไม่พบ Course ID ที่ตรงกัน
         </div>
       )}
@@ -572,7 +572,7 @@ export default function DashboardPage() {
             สวัสดี{effectiveDisplayName ? <>, <span style={{ whiteSpace: "nowrap" }}>{effectiveDisplayName}</span></> : ""} 👋
           </h1>
           {profile.teamInfo && (
-            <p className="text-[12.5px] text-muted mt-1">
+            <p className="text-[14px] text-muted mt-1">
               {profile.teamInfo.position && <>{profile.teamInfo.position}</>}
               {profile.teamInfo.managerDisplayName && <> · หัวหน้างาน: {profile.teamInfo.managerDisplayName}</>}
             </p>
@@ -585,23 +585,23 @@ export default function DashboardPage() {
                   onChange={(e) => setGoalText(e.target.value)}
                   rows={2}
                   placeholder="เช่น เรียนให้ครบ 5 รายวิชา และเพิ่ม NDPP Skill"
-                  className="rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]"
+                  className="rounded-lg border border-gray-200 px-3 py-2 text-[14px]"
                 />
                 <div className="flex gap-2">
-                  <button onClick={saveGoal} disabled={savingGoal} className="rounded-lg px-3 py-1.5 bg-ink text-white text-[11.5px] font-semibold disabled:opacity-50">
+                  <button onClick={saveGoal} disabled={savingGoal} className="rounded-lg px-3 py-1.5 bg-ink text-white text-[13px] font-semibold disabled:opacity-50">
                     {savingGoal ? "กำลังบันทึก..." : "บันทึก"}
                   </button>
-                  <button onClick={() => setEditingGoal(false)} className="rounded-lg px-3 py-1.5 border border-gray-200 text-[11.5px] font-semibold">
+                  <button onClick={() => setEditingGoal(false)} className="rounded-lg px-3 py-1.5 border border-gray-200 text-[13px] font-semibold">
                     ยกเลิก
                   </button>
                 </div>
               </div>
             ) : (
               <div className="rounded-lg px-3 py-2 flex items-start justify-between gap-2 border" style={{ maxWidth: 420, background: "#fff7ed", borderColor: "#fbd8d5" }}>
-                <span className="text-[12px]" style={{ color: "#7A4A12" }}>
+                <span className="text-[14px]" style={{ color: "#7A4A12" }}>
                   {profile.quarterlyGoalText || "ยังไม่ได้ตั้งเป้าหมายไตรมาสนี้"}
                 </span>
-                <button onClick={() => setEditingGoal(true)} className="shrink-0 text-[11.5px] font-semibold text-amber flex items-center gap-1" aria-label={profile.quarterlyGoalText ? "แก้ไขเป้าหมายไตรมาสนี้" : "ตั้งเป้าหมายไตรมาสนี้"}>
+                <button onClick={() => setEditingGoal(true)} className="shrink-0 text-[13px] font-semibold text-amber flex items-center gap-1" aria-label={profile.quarterlyGoalText ? "แก้ไขเป้าหมายไตรมาสนี้" : "ตั้งเป้าหมายไตรมาสนี้"}>
                   {profile.quarterlyGoalText ? <Pencil size={13} aria-hidden="true" /> : <><Plus size={13} aria-hidden="true" /> ตั้งเป้าหมาย</>}
                 </button>
               </div>
@@ -614,13 +614,13 @@ export default function DashboardPage() {
       <div className="flex gap-2 my-5" style={{ maxWidth: 420 }}>
         <button
           onClick={() => setTab("overview")}
-          className={`flex-1 flex items-center justify-center gap-1.5 rounded-[10px] px-4 py-2.5 text-[12.5px] font-bold border transition-all ${tab === "overview" ? "bg-brand-primary text-white border-brand-primary shadow-[0_4px_14px_rgba(238,41,30,0.35)]" : "bg-white text-gray-600 border-gray-200"}`}
+          className={`flex-1 flex items-center justify-center gap-1.5 rounded-[10px] px-4 py-2.5 text-[14px] font-bold border transition-all ${tab === "overview" ? "bg-brand-primary text-white border-brand-primary shadow-[0_4px_14px_rgba(238,41,30,0.35)]" : "bg-white text-gray-600 border-gray-200"}`}
         >
           <LayoutGrid size={14} aria-hidden="true" /> ภาพรวมของฉัน
         </button>
         <button
           onClick={() => setTab("growth")}
-          className={`flex-1 flex items-center justify-center gap-1.5 rounded-[10px] px-4 py-2.5 text-[12.5px] font-bold border transition-all ${tab === "growth" ? "bg-brand-primary text-white border-brand-primary shadow-[0_4px_14px_rgba(238,41,30,0.35)]" : "bg-white text-gray-600 border-gray-200"}`}
+          className={`flex-1 flex items-center justify-center gap-1.5 rounded-[10px] px-4 py-2.5 text-[14px] font-bold border transition-all ${tab === "growth" ? "bg-brand-primary text-white border-brand-primary shadow-[0_4px_14px_rgba(238,41,30,0.35)]" : "bg-white text-gray-600 border-gray-200"}`}
         >
           <Route size={14} aria-hidden="true" /> เส้นทาง &amp; ทักษะ
         </button>
@@ -639,12 +639,12 @@ export default function DashboardPage() {
                     : "bg-white"
                 }`}
               >
-                <div className="flex items-center gap-1.5 mb-1 text-[11.5px] font-semibold text-gray-500">
+                <div className="flex items-center gap-1.5 mb-1 text-[13px] font-semibold text-gray-500">
                   <k.icon size={14} className={k.tone === "red" ? "text-red" : k.tone === "amber" ? "text-amber" : "text-teal"} />
                   <span>{k.label}</span>
                 </div>
                 <div className="text-[26px] font-extrabold leading-tight text-gray-900" style={{ color: k.tone === "red" ? "#B3261E" : undefined }}>{k.v}</div>
-                {k.sub && <div className="text-[10.5px] text-muted mt-0.5">{k.sub}</div>}
+                {k.sub && <div className="text-[13px] text-muted mt-0.5">{k.sub}</div>}
               </div>
             ))}
           </div>
@@ -662,12 +662,12 @@ export default function DashboardPage() {
                       {continueProgress >= 100 ? "เรียนจบเนื้อหาแล้ว — รอทำแบบทดสอบ" : "เรียนต่อจากจุดที่ค้าง"}
                     </Pill>
                     <div className="text-[19px] font-semibold text-white mt-2.5">{continueCourse.title}</div>
-                    <div className="text-[12.5px] mt-1" style={{ color: "#B8C0D4" }}>
+                    <div className="text-[14px] mt-1" style={{ color: "#B8C0D4" }}>
                       {continueCourse.code} • {continueProgress >= 100 ? "เนื้อหาครบแล้ว เหลือแค่ทำแบบทดสอบ" : `เหลืออีก ${100 - continueProgress}%`}
                     </div>
                     <button
                       onClick={() => router.push(dashboardCourseHref(continueLearning.courseId, continueLearning.status))}
-                      className={`flex items-center gap-2 mt-4 rounded-lg px-4 py-2 text-white text-[13px] font-bold ${
+                      className={`flex items-center gap-2 mt-4 rounded-lg px-4 py-2 text-white text-[14px] font-bold ${
                         continueProgress >= 100 ? "bg-teal" : "bg-amber"
                       }`}
                     >
@@ -693,9 +693,9 @@ export default function DashboardPage() {
                 </>
               ) : (
                 <div>
-                  <div className="text-[13.5px] text-white">ยังไม่มีรายวิชาที่กำลังเรียน — เลือกรายวิชาใหม่จากเมนู &quot;เลือกรายวิชา&quot;</div>
+                  <div className="text-[14px] text-white">ยังไม่มีรายวิชาที่กำลังเรียน — เลือกรายวิชาใหม่จากเมนู &quot;เลือกรายวิชา&quot;</div>
                   <Link href="/catalog">
-                    <button className="mt-3 bg-white text-ink font-bold text-[13px] px-4 py-2 rounded-lg shadow hover:shadow-md transition">
+                    <button className="mt-3 bg-white text-ink font-bold text-[14px] px-4 py-2 rounded-lg shadow hover:shadow-md transition">
                       เลือกรายวิชาเลย →
                     </button>
                   </Link>
@@ -708,9 +708,9 @@ export default function DashboardPage() {
               <div className="card-surface rounded-2xl p-5 bg-white">
                 <div className="flex items-center gap-2 mb-2">
                   <Target size={16} className="text-teal" />
-                  <span className="text-[13px] font-bold text-ink">เวลาเรียนสัปดาห์นี้</span>
+                  <span className="text-[14px] font-bold text-ink">เวลาเรียนสัปดาห์นี้</span>
                 </div>
-                <div className="text-[13px] text-ink font-semibold">
+                <div className="text-[14px] text-ink font-semibold">
                   {Math.round(finiteNumber(profile.weeklyHoursActual) * 60)} นาที / {finiteNumber(profile.weeklyHoursGoal)} ชั่วโมง
                 </div>
                 <div className="rounded-full h-1.5 bg-gray-100 mt-2 overflow-hidden">
@@ -722,9 +722,9 @@ export default function DashboardPage() {
                 <div className="card-surface rounded-2xl p-5 bg-white">
                   <div className="flex items-center gap-2 mb-2">
                     <Video size={16} className="text-teal" />
-                    <span className="text-[13px] font-bold text-ink">วิดีโอที่ดูจบแล้ว</span>
+                    <span className="text-[14px] font-bold text-ink">วิดีโอที่ดูจบแล้ว</span>
                   </div>
-                  <div className="text-[13px] text-ink font-semibold">
+                  <div className="text-[14px] text-ink font-semibold">
                     {profile.videosCompleted} / {profile.videosTotal} คลิป
                   </div>
                   <div className="rounded-full h-1.5 bg-gray-100 mt-2 overflow-hidden">
@@ -741,7 +741,7 @@ export default function DashboardPage() {
           {activeEnrollments.length > 0 && (
             <div className="card-surface rounded-2xl bg-white overflow-hidden mb-8">
               <div className="px-5 py-3 border-b border-gray-200">
-                <span className="text-[13.5px] font-bold text-ink">รายวิชาที่ลงทะเบียนเรียนทั้งหมด ({activeEnrollments.length})</span>
+                <span className="text-[14px] font-bold text-ink">รายวิชาที่ลงทะเบียนเรียนทั้งหมด ({activeEnrollments.length})</span>
               </div>
               <div className="flex flex-col">
                 {activeEnrollments.slice((enrolledPage - 1) * DASHBOARD_TABLE_PAGE_SIZE, enrolledPage * DASHBOARD_TABLE_PAGE_SIZE).map(({ enrollment: e, course: c }) => {
@@ -757,8 +757,8 @@ export default function DashboardPage() {
                       className="flex items-center justify-between gap-3 px-5 py-3 border-b border-gray-50 last:border-0 hover:bg-gray-50"
                     >
                       <div className="min-w-0">
-                        <div className="text-[12.5px] font-semibold text-ink truncate">{c.title}</div>
-                        <div className="text-[10.5px] text-muted mt-0.5">
+                        <div className="text-[14px] font-semibold text-ink truncate">{c.title}</div>
+                        <div className="text-[13px] text-muted mt-0.5">
                           {e.type === "assigned" ? "ได้รับมอบหมาย" : "ลงทะเบียนเอง"}
                           {e.status === "passed" && " · ผ่านแล้ว"}
                           {awaitingQuiz && " · เรียนจบเนื้อหาแล้ว รอทำแบบทดสอบ"}
@@ -774,7 +774,7 @@ export default function DashboardPage() {
                             }}
                           />
                         </div>
-                        <span className="text-[11.5px] text-muted w-9 text-right" title="ความคืบหน้าคำนวณจากกิจกรรมบังคับของรายวิชา เช่น วิดีโอ บทอ่าน แบบทดสอบ และ Lab">{progress}%</span>
+                        <span className="text-[13px] text-muted w-9 text-right" title="ความคืบหน้าคำนวณจากกิจกรรมบังคับของรายวิชา เช่น วิดีโอ บทอ่าน แบบทดสอบ และ Lab">{progress}%</span>
                       </div>
                     </Link>
                   );
@@ -789,9 +789,9 @@ export default function DashboardPage() {
           {assigned.length > 0 && (
             <div className="card-surface rounded-2xl bg-white overflow-hidden mb-8">
               <div className="px-5 py-3 border-b border-gray-200">
-                <span className="text-[13.5px] font-bold text-ink">รายวิชาที่ได้รับมอบหมาย</span>
+                <span className="text-[14px] font-bold text-ink">รายวิชาที่ได้รับมอบหมาย</span>
               </div>
-              <table className="w-full text-[12.5px]">
+              <table className="w-full text-[14px]">
                 <thead>
                   <tr className="text-left text-muted border-b border-gray-100">
                     <th className="px-5 py-2">รายวิชา</th>
@@ -828,7 +828,7 @@ export default function DashboardPage() {
                           {/* "ระบุเหตุผลการมอบหมาย" (Workflow 22) — only set for
                               a real one-off manager/admin assignment, not
                               self-enroll or department-policy auto-sync. */}
-                          {e.reason && <div className="text-[10.5px] text-muted font-normal mt-0.5">เหตุผล: {e.reason}</div>}
+                          {e.reason && <div className="text-[13px] text-muted font-normal mt-0.5">เหตุผล: {e.reason}</div>}
                         </td>
                         <td className="py-2.5 text-muted">{source}</td>
                         <td className="py-2.5">
@@ -842,7 +842,7 @@ export default function DashboardPage() {
                               ถ่วงน้ำหนัก (Lesson/Assessment/Lab/ผลประเมินหัวหน้า),
                               แสดงคู่กับความคืบหน้าด้านบน ไม่ได้แทนที่ */}
                           {overallProgressByCourse[e.courseId] != null && (
-                            <div className="text-[10px] text-muted mt-0.5" title="Overall Progress ถ่วงน้ำหนัก: บทเรียน/แบบทดสอบ/งานปฏิบัติ/ผลประเมินหัวหน้า">
+                            <div className="text-[13px] text-muted mt-0.5" title="Overall Progress ถ่วงน้ำหนัก: บทเรียน/แบบทดสอบ/งานปฏิบัติ/ผลประเมินหัวหน้า">
                               Overall {overallProgressByCourse[e.courseId]}%
                             </div>
                           )}
@@ -868,14 +868,14 @@ export default function DashboardPage() {
             <div className="card-surface rounded-2xl bg-white p-5">
               <div className="flex items-center gap-2 mb-3">
                 <Calendar size={15} className="text-teal" />
-                <span className="text-[13.5px] font-bold text-ink">ปฏิทินการเรียน — {MONTH_NAMES_TH[month]} {year + 543}</span>
+                <span className="text-[14px] font-bold text-ink">ปฏิทินการเรียน — {MONTH_NAMES_TH[month]} {year + 543}</span>
               </div>
               <div className="grid grid-cols-7 gap-1 text-center">
                 {WEEKDAY_TH.map((w) => (
-                  <div key={w} className="text-[10px] text-muted font-semibold pb-1">{w}</div>
+                  <div key={w} className="text-[13px] text-muted font-semibold pb-1">{w}</div>
                 ))}
                 {calendarCells.map((day, i) => (
-                  <div key={i} className="relative text-[11px] py-1.5 rounded" style={{ background: day === bangkokToday ? "#FBF1DC" : "transparent" }}>
+                  <div key={i} className="relative text-[13px] py-1.5 rounded" style={{ background: day === bangkokToday ? "#FBF1DC" : "transparent" }}>
                     {day ?? ""}
                     {day && dueDatesThisMonth.has(day) && (
                       <div
@@ -890,7 +890,7 @@ export default function DashboardPage() {
               {upcomingDeadlines.length > 0 && (
                 <div className="mt-3 pt-3 border-t border-gray-100 flex flex-col gap-1.5">
                   {upcomingDeadlines.map((d) => (
-                    <div key={d.key} className="flex items-center justify-between gap-2 text-[11px]">
+                    <div key={d.key} className="flex items-center justify-between gap-2 text-[13px]">
                       <span className="text-ink truncate">{d.title} <span className="text-muted">· {d.typeLabel}</span></span>
                       <span className={`shrink-0 font-semibold ${d.overdue ? "text-red" : d.daysLeft <= 7 ? "text-amber" : "text-muted"}`}>
                         {formatDueDateLabel(d.daysLeft, d.dueDate)}
@@ -906,11 +906,11 @@ export default function DashboardPage() {
             <div className="lg:col-span-2 card-surface rounded-2xl bg-white p-5">
               <div className="flex items-center gap-2 mb-3">
                 <Bell size={16} className="text-amber" />
-                <span className="text-[13.5px] font-bold text-ink">การแจ้งเตือนและคำแนะนำ</span>
+                <span className="text-[14px] font-bold text-ink">การแจ้งเตือนและคำแนะนำ</span>
                 {notices.length > 0 && <Pill tone="red">{notices.length}</Pill>}
               </div>
               {notices.length === 0 && recommendedCourses.length === 0 ? (
-                <div className="text-[12px] text-muted">ไม่มีการแจ้งเตือนหรือคำแนะนำใหม่</div>
+                <div className="text-[14px] text-muted">ไม่มีการแจ้งเตือนหรือคำแนะนำใหม่</div>
               ) : (
                 <div className="flex flex-col gap-2">
                   {notices.map((n, i) => (
@@ -919,7 +919,7 @@ export default function DashboardPage() {
                       type="button"
                       onClick={() => n.href && router.push(n.href)}
                       disabled={!n.href}
-                      className="w-full text-left flex items-center gap-2 rounded-lg px-3 py-2 text-[12px] disabled:cursor-default"
+                      className="w-full text-left flex items-center gap-2 rounded-lg px-3 py-2 text-[14px] disabled:cursor-default"
                       style={{
                         background: n.tone === "red" ? "#FDECEA" : n.tone === "amber" ? "#FBF1DC" : "#E6F4F2",
                         color: n.tone === "red" ? "#B3261E" : n.tone === "amber" ? "#7A4A12" : "#0F766E",
@@ -935,7 +935,7 @@ export default function DashboardPage() {
                       className="text-left rounded-lg border border-gray-100 px-3 py-2 hover:bg-gray-50 flex items-center gap-2"
                     >
                       <Sparkles size={13} className="text-teal shrink-0" />
-                      <span className="text-[12px] text-ink">
+                      <span className="text-[14px] text-ink">
                         <span className="font-semibold">{r.course.title}</span>{" "}
                         <span className="text-muted">— เพราะ {r.competencyName} ของคุณยังต่ำกว่าเป้าหมาย {r.gapScore}%</span>
                       </span>
@@ -948,7 +948,7 @@ export default function DashboardPage() {
 
           <div className="flex items-center gap-2">
             <ChevronRight size={13} className="text-muted" />
-            <button onClick={() => router.push("/catalog")} className="text-[12.5px] text-teal font-semibold underline">
+            <button onClick={() => router.push("/catalog")} className="text-[14px] text-teal font-semibold underline">
               เลือกเรียนรายวิชาเพิ่มเติม
             </button>
           </div>
@@ -962,13 +962,13 @@ export default function DashboardPage() {
               <div role="img" aria-label={`รูปโปรไฟล์ของ ${effectiveDisplayName ?? "ผู้ใช้"}`} className="w-11 h-11 rounded-full bg-ink text-white flex items-center justify-center font-bold text-[15px] shrink-0">
                 {profileInitials(effectiveDisplayName)}
               </div>
-              <div className="text-[12px] min-w-0">
+              <div className="text-[14px] min-w-0">
                 <div className="text-muted">ตำแหน่งปัจจุบัน</div>
                 <div className="font-semibold text-ink truncate">{profile?.teamInfo?.position ?? "ยังไม่มีข้อมูลตำแหน่ง"}</div>
                 <div className="text-muted mt-1.5">หัวหน้างาน</div>
                 <div className="font-semibold text-ink">{profile?.teamInfo?.managerDisplayName ?? "ยังไม่ได้กำหนดหัวหน้างาน กรุณาติดต่อ HR หรือผู้ดูแลระบบ"}</div>
                 {!profile?.teamInfo?.managerId && isAdmin && (
-                  <Link href="/admin/users" className="mt-2 inline-flex rounded-lg border border-teal px-2 py-1 text-[11px] font-semibold text-teal">กำหนดหัวหน้างาน</Link>
+                  <Link href="/admin/users" className="mt-2 inline-flex rounded-lg border border-teal px-2 py-1 text-[13px] font-semibold text-teal">กำหนดหัวหน้างาน</Link>
                 )}
                 {profile?.teamInfo?.mentorDisplayName && (
                   <>
@@ -988,15 +988,15 @@ export default function DashboardPage() {
               which just repeated the same rows with no extra info worth a
               whole second table). */}
           {pathsByTag.size === 0 && (
-            <div className="card-surface rounded-2xl bg-white p-5 mb-6 text-center text-[12.5px] text-muted">
+            <div className="card-surface rounded-2xl bg-white p-5 mb-6 text-center text-[14px] text-muted">
               ยังไม่มีเส้นทางการเรียนรู้ — ยังไม่ได้ลงทะเบียนเรียนรายวิชาใดเลย
             </div>
           )}
           {Array.from(pathsByTag.entries()).map(([tagName, tagCourses]) => (
             <div key={tagName} className="card-surface rounded-2xl bg-white p-5 mb-6">
               <div className="flex items-center justify-between gap-3 mb-5">
-                <div className="text-[13.5px] font-bold text-ink">เส้นทางการเรียนรู้ ({tagName})</div>
-                <div className="text-[11px] text-muted" aria-label={`ปลดล็อกแล้ว ${tagCourses.filter((course) => !course.locked).length} จาก ${tagCourses.length} รายวิชา`}>
+                <div className="text-[14px] font-bold text-ink">เส้นทางการเรียนรู้ ({tagName})</div>
+                <div className="text-[13px] text-muted" aria-label={`ปลดล็อกแล้ว ${tagCourses.filter((course) => !course.locked).length} จาก ${tagCourses.length} รายวิชา`}>
                   ปลดล็อกแล้ว {tagCourses.filter((course) => !course.locked).length} จาก {tagCourses.length} รายวิชา
                 </div>
               </div>
@@ -1012,7 +1012,7 @@ export default function DashboardPage() {
                     <div className="flex flex-col items-center gap-1.5 w-[130px]">
                       <div
                         aria-label={passedCourse ? `${c.title} ผ่านแล้ว` : locked ? `${c.title} ถูกล็อก` : `ขั้นปัจจุบัน ${i + 1}: ${c.title}`}
-                        className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-[13px] border-2 ${
+                        className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-[14px] border-2 ${
                           passedCourse
                             ? "bg-teal border-teal text-white"
                             : inProgressCourse
@@ -1024,13 +1024,13 @@ export default function DashboardPage() {
                       >
                         {passedCourse ? <CheckCircle2 size={16} /> : locked ? <Lock size={14} /> : i + 1}
                       </div>
-                      <div className="text-[11px] font-semibold text-ink text-center">{c.title}</div>
+                      <div className="text-[13px] font-semibold text-ink text-center">{c.title}</div>
                       <Pill tone={passedCourse ? "teal" : locked ? "neutral" : inProgressCourse ? "amber" : "neutral"}>
                         {passedCourse ? "ผ่านแล้ว" : inProgressCourse ? "กำลังเรียน" : locked ? "ล็อก" : "ยังไม่เริ่ม"}
                       </Pill>
-                      <div className="text-[11px] text-muted">{progress}%</div>
+                      <div className="text-[13px] text-muted">{progress}%</div>
                       {locked && c.prerequisites?.[0] && (
-                        <Link href={`/course/${c.prerequisites[0].courseId}`} className="text-[10px] text-teal underline text-center" aria-label={c.lockReason}>
+                        <Link href={`/course/${c.prerequisites[0].courseId}`} className="text-[13px] text-teal underline text-center" aria-label={c.lockReason}>
                           {c.lockReason ?? `ต้องผ่าน ${c.prerequisites[0].code ?? c.prerequisites[0].courseId} · ${c.prerequisites[0].title ?? ""} ก่อน`}
                         </Link>
                       )}
@@ -1063,13 +1063,13 @@ export default function DashboardPage() {
             <div className="card-surface rounded-2xl bg-white p-5 mb-6">
               <div className="flex items-center gap-2 mb-1">
                 <Sparkles size={15} className="text-teal" />
-                <span className="text-[13.5px] font-bold text-ink">เส้นทางการเรียนรู้ที่แนะนำ (ตาม Skill Gap)</span>
+                <span className="text-[14px] font-bold text-ink">เส้นทางการเรียนรู้ที่แนะนำ (ตาม Skill Gap)</span>
               </div>
-              <div className="text-[11.5px] text-muted mb-4">แนะนำจากทักษะที่ยังต่ำกว่าเป้าหมาย — ยังไม่ได้ลงทะเบียนเรียน</div>
+              <div className="text-[13px] text-muted mb-4">แนะนำจากทักษะที่ยังต่ำกว่าเป้าหมาย — ยังไม่ได้ลงทะเบียนเรียน</div>
               <div className="flex flex-col gap-4">
                 {learningPath.map((track) => (
                   <div key={track.trackName}>
-                    <div className="text-[12px] font-semibold text-ink mb-2">{track.trackName}</div>
+                    <div className="text-[14px] font-semibold text-ink mb-2">{track.trackName}</div>
                     <div className="flex items-center flex-wrap gap-2">
                       {track.steps.map((step, i) => (
                         <Fragment key={step.courseId}>
@@ -1079,7 +1079,7 @@ export default function DashboardPage() {
                             title={`เพราะ ${step.competencyName} ยังต่ำกว่าเป้าหมาย ${step.gapScore}%`}
                           >
                             <Pill tone="neutral">{step.level}</Pill>
-                            <div className="text-[10.5px] font-semibold text-ink text-center line-clamp-2">
+                            <div className="text-[13px] font-semibold text-ink text-center line-clamp-2">
                               {step.titleTh ?? step.courseId}
                             </div>
                           </Link>
@@ -1097,11 +1097,11 @@ export default function DashboardPage() {
               it to a top-3-gaps summary for anyone who wants the space back. */}
           <div className="card-surface rounded-2xl bg-white p-5 mb-6">
             <div className="flex items-center justify-between mb-3">
-              <div className="text-[13.5px] font-bold text-ink">ความพร้อมด้านทักษะ (Competency Framework)</div>
+              <div className="text-[14px] font-bold text-ink">ความพร้อมด้านทักษะ (Competency Framework)</div>
               {skillGaps.length > 0 && (
                 <button
                   onClick={() => setSkillDetailExpanded((v) => !v)}
-                  className="flex items-center gap-1 text-[12px] font-semibold text-teal"
+                  className="flex items-center gap-1 text-[14px] font-semibold text-teal"
                 >
                   {skillDetailExpanded ? "ย่อ" : "ดู Radar Chart แบบเต็ม"}
                   <ChevronDown size={13} className={skillDetailExpanded ? "rotate-180 transition-transform" : "transition-transform"} />
@@ -1109,16 +1109,16 @@ export default function DashboardPage() {
               )}
             </div>
             {skillGaps.length === 0 ? (
-              <div className="text-[12.5px] text-muted py-4 text-center">
+              <div className="text-[14px] text-muted py-4 text-center">
                 <div className="text-[18px] font-bold text-ink">—</div>
                 <div>{skillStatus?.status === "NOT_CONFIGURED" ? "ยังไม่ได้กำหนดกรอบทักษะสำหรับการคำนวณ" : "ยังไม่ได้ประเมิน: ไม่มีหลักฐานทักษะที่ผ่านการรับรอง"}</div>
                 <div className="mt-1">ขั้นตอนถัดไป: {skillStatus?.nextAction ?? "ตรวจสอบการตั้งค่ากรอบทักษะกับผู้ดูแลระบบ"}</div>
               </div>
             ) : !skillDetailExpanded ? (
               <div className="flex flex-col gap-2">
-                <div className="text-[11.5px] text-muted mb-1">ทักษะที่ควรพัฒนาก่อน (ต่ำสุด 3 อันดับ)</div>
+                <div className="text-[13px] text-muted mb-1">ทักษะที่ควรพัฒนาก่อน (ต่ำสุด 3 อันดับ)</div>
                 {lowestSkills.map((s) => (
-                  <div key={s.competencyId} className="flex items-center justify-between text-[12.5px]">
+                  <div key={s.competencyId} className="flex items-center justify-between text-[14px]">
                     <span className="text-ink">{s.competencyName}</span>
                     <span className={s.gapScore > 40 ? "text-red font-semibold" : "text-muted"}>{s.proficiencyScore}% พร้อม</span>
                   </div>
@@ -1140,7 +1140,7 @@ export default function DashboardPage() {
                   </ResponsiveContainer>
                 </div>
                 <div className="overflow-y-auto" style={{ maxHeight: 240 }}>
-                  <table className="w-full text-[12px]">
+                  <table className="w-full text-[14px]">
                     <thead>
                       <tr className="text-left text-muted border-b border-gray-100">
                         <th className="pb-1.5 font-medium">ทักษะ</th>
@@ -1152,7 +1152,7 @@ export default function DashboardPage() {
                       {Array.from(skillGapsByCategory.entries()).map(([category, items]) => (
                         <Fragment key={category}>
                           <tr>
-                            <td colSpan={3} className="pt-2.5 pb-1 text-[10.5px] font-bold uppercase tracking-wide text-teal">
+                            <td colSpan={3} className="pt-2.5 pb-1 text-[13px] font-bold uppercase tracking-wide text-teal">
                               {category}
                             </td>
                           </tr>
@@ -1182,13 +1182,13 @@ export default function DashboardPage() {
             {quizSkillSummary && (quizSkillSummary.strengths.length > 0 || quizSkillSummary.gaps.length > 0) && (
               <div className="grid grid-cols-2 gap-4 mt-4 pt-4 border-t border-gray-100">
                 <div>
-                  <div className="text-[11px] font-bold text-teal mb-1">จุดเด่นจากแบบทดสอบ</div>
+                  <div className="text-[13px] font-bold text-teal mb-1">จุดเด่นจากแบบทดสอบ</div>
                   {quizSkillSummary.strengths.length === 0 ? (
-                    <div className="text-[11.5px] text-muted">ยังไม่มีจุดที่โดดเด่นชัดเจน</div>
+                    <div className="text-[13px] text-muted">ยังไม่มีจุดที่โดดเด่นชัดเจน</div>
                   ) : (
                     <div className="flex flex-col gap-1">
                       {quizSkillSummary.strengths.map((s) => (
-                        <div key={s.subSkill} className="text-[12px] text-ink">
+                        <div key={s.subSkill} className="text-[14px] text-ink">
                           {s.subSkill} <span className="text-muted">({s.correctCount}/{s.totalCount})</span>
                         </div>
                       ))}
@@ -1196,13 +1196,13 @@ export default function DashboardPage() {
                   )}
                 </div>
                 <div>
-                  <div className="text-[11px] font-bold text-red mb-1">ยังขาดจากแบบทดสอบ</div>
+                  <div className="text-[13px] font-bold text-red mb-1">ยังขาดจากแบบทดสอบ</div>
                   {quizSkillSummary.gaps.length === 0 ? (
-                    <div className="text-[11.5px] text-muted">ไม่มีจุดที่ต้องพัฒนาเพิ่มตอนนี้</div>
+                    <div className="text-[13px] text-muted">ไม่มีจุดที่ต้องพัฒนาเพิ่มตอนนี้</div>
                   ) : (
                     <div className="flex flex-col gap-1">
                       {quizSkillSummary.gaps.map((s) => (
-                        <div key={s.subSkill} className="text-[12px] text-ink">
+                        <div key={s.subSkill} className="text-[14px] text-ink">
                           {s.subSkill} <span className="text-muted">({s.correctCount}/{s.totalCount})</span>
                         </div>
                       ))}
@@ -1221,29 +1221,29 @@ export default function DashboardPage() {
             <div className="lg:col-span-2 card-surface rounded-2xl bg-white p-5">
               <div className="flex items-center gap-2 mb-3">
                 <Rocket size={16} className="text-teal" />
-                <span className="text-[13.5px] font-bold text-ink">การเติบโตในสายอาชีพ</span>
+                <span className="text-[14px] font-bold text-ink">การเติบโตในสายอาชีพ</span>
               </div>
               {readiness?.careerGoal ? (
                 <div className="mb-4 rounded-xl bg-[#F5F6F8] p-3.5">
                   <div className="flex items-center justify-between flex-wrap gap-2">
-                    <span className="text-[13px] font-bold text-ink">{readiness.careerGoal.targetPosition}</span>
+                    <span className="text-[14px] font-bold text-ink">{readiness.careerGoal.targetPosition}</span>
                     {readiness.careerGoal.managerApproved && <Pill tone="teal">หัวหน้างานอนุมัติแล้ว</Pill>}
                   </div>
-                  <div className="text-[11.5px] text-muted mt-1">
+                  <div className="text-[13px] text-muted mt-1">
                     พร้อม {readiness.careerGoal.readinessPercent}% (ผ่านแล้ว {readiness.careerGoal.coursesPassedForGoal}/{readiness.careerGoal.coursesRequired} รายวิชา)
                   </div>
                 </div>
               ) : (
-                <div className="text-[12px] text-muted mb-4">{profile?.teamInfo?.managerId ? "ยังไม่ได้ตั้งเป้าหมายตำแหน่งถัดไป — ให้หัวหน้างานกำหนดในหน้าแผนพัฒนา" : "ต้องกำหนดหัวหน้างานก่อน จึงจะกำหนดและทบทวนตำแหน่งเป้าหมายได้"}</div>
+                <div className="text-[14px] text-muted mb-4">{profile?.teamInfo?.managerId ? "ยังไม่ได้ตั้งเป้าหมายตำแหน่งถัดไป — ให้หัวหน้างานกำหนดในหน้าแผนพัฒนา" : "ต้องกำหนดหัวหน้างานก่อน จึงจะกำหนดและทบทวนตำแหน่งเป้าหมายได้"}</div>
               )}
               <div className="flex items-center justify-between gap-2 mb-2">
-                <div className="text-[12px] font-semibold text-ink">รายการตรวจสอบความพร้อมในสายอาชีพ</div>
+                <div className="text-[14px] font-semibold text-ink">รายการตรวจสอบความพร้อมในสายอาชีพ</div>
                 {readiness && <Pill tone={readiness.overallStatus === "APPROVED" ? "teal" : readiness.overallStatus === "READY_FOR_REVIEW" ? "amber" : "neutral"}>{readiness.overallStatus}</Pill>}
               </div>
               {readiness && (
                 <div className="grid grid-cols-1 gap-2">
                   {readiness.criteria.map((criterion) => (
-                    <div key={criterion.key} className="rounded-xl border border-gray-100 p-3 text-[11.5px]">
+                    <div key={criterion.key} className="rounded-xl border border-gray-100 p-3 text-[13px]">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-ink">{criterion.requirement}</span>
                         <Pill tone={criterion.status === "MET" ? "teal" : criterion.status === "IN_PROGRESS" || criterion.status === "PENDING" ? "amber" : "neutral"}>{criterion.status}</Pill>
@@ -1259,13 +1259,13 @@ export default function DashboardPage() {
             <div className="card-surface rounded-2xl bg-white p-5 h-full flex flex-col">
               <div className="flex items-center gap-2 mb-3">
                 <Route size={16} className="text-teal" />
-                <span className="text-[13.5px] font-bold text-ink">Development Plan</span>
+                <span className="text-[14px] font-bold text-ink">Development Plan</span>
               </div>
               <div className="flex flex-col gap-2.5 mb-3 overflow-y-auto" style={{ maxHeight: 180 }}>
                 {widgetErrors.includes("development-plan") ? (
                   <WidgetLoadError onRetry={retryDevelopmentPlan} />
                 ) : planItems.length === 0 ? (
-                  <div className="text-[11.5px] text-muted">ยังไม่มีเป้าหมายพัฒนา — เพิ่มด้านล่างได้เลย</div>
+                  <div className="text-[13px] text-muted">ยังไม่มีเป้าหมายพัฒนา — เพิ่มด้านล่างได้เลย</div>
                 ) : (
                   planItems.map((item) => (
                     <button
@@ -1273,17 +1273,17 @@ export default function DashboardPage() {
                       onClick={() => item.status !== "completed" && advanceGoalStatus(item)}
                       className="text-left rounded-xl border border-gray-100 p-2.5 hover:bg-gray-50"
                     >
-                      <div className="text-[12px] font-semibold text-ink">{item.title}</div>
-                      {item.description && <div className="mt-1 text-[10.5px] text-muted">{item.description}</div>}
-                      {item.responsibleDisplayName && <div className="mt-1 text-[10.5px] text-muted">ผู้รับผิดชอบ: {item.responsibleDisplayName}</div>}
+                      <div className="text-[14px] font-semibold text-ink">{item.title}</div>
+                      {item.description && <div className="mt-1 text-[13px] text-muted">{item.description}</div>}
+                      {item.responsibleDisplayName && <div className="mt-1 text-[13px] text-muted">ผู้รับผิดชอบ: {item.responsibleDisplayName}</div>}
                       <div className="flex items-center justify-between mt-1">
                         <Pill tone={item.status === "completed" ? "teal" : item.status === "in_progress" ? "amber" : "neutral"}>
                           {STATUS_LABEL[item.status]}
                         </Pill>
-                        {item.deadline && <span className="text-[10.5px] text-muted">กำหนด {item.deadline}</span>}
+                        {item.deadline && <span className="text-[13px] text-muted">กำหนด {item.deadline}</span>}
                       </div>
                       {item.mentorDisplayName && (
-                        <div className="text-[10.5px] text-muted mt-1">Mentor: {item.mentorDisplayName}</div>
+                        <div className="text-[13px] text-muted mt-1">Mentor: {item.mentorDisplayName}</div>
                       )}
                       <div className="rounded-full h-1 mt-1.5" style={{ background: "#EEF0F3" }}>
                         <div className="rounded-full h-1" style={{ width: `${item.progressPercent}%`, background: "#EE291E" }} />
@@ -1298,19 +1298,19 @@ export default function DashboardPage() {
                   onChange={(e) => setNewPlanGoalTitle(e.target.value)}
                   placeholder="ชื่อเป้าหมายพัฒนา"
                   aria-label="ชื่อเป้าหมายพัฒนา"
-                  className="rounded-lg border border-gray-200 px-2 py-1.5 text-[11.5px]"
+                  className="rounded-lg border border-gray-200 px-2 py-1.5 text-[13px]"
                 />
-                <textarea value={newPlanGoalDescription} onChange={(e) => setNewPlanGoalDescription(e.target.value)} placeholder="รายละเอียด" aria-label="รายละเอียดเป้าหมายพัฒนา" className="rounded-lg border border-gray-200 px-2 py-1.5 text-[11.5px]" rows={2} />
-                <input value={newPlanGoalResponsible} onChange={(e) => setNewPlanGoalResponsible(e.target.value)} placeholder="ผู้รับผิดชอบ" aria-label="ผู้รับผิดชอบเป้าหมายพัฒนา" className="rounded-lg border border-gray-200 px-2 py-1.5 text-[11.5px]" />
+                <textarea value={newPlanGoalDescription} onChange={(e) => setNewPlanGoalDescription(e.target.value)} placeholder="รายละเอียด" aria-label="รายละเอียดเป้าหมายพัฒนา" className="rounded-lg border border-gray-200 px-2 py-1.5 text-[13px]" rows={2} />
+                <input value={newPlanGoalResponsible} onChange={(e) => setNewPlanGoalResponsible(e.target.value)} placeholder="ผู้รับผิดชอบ" aria-label="ผู้รับผิดชอบเป้าหมายพัฒนา" className="rounded-lg border border-gray-200 px-2 py-1.5 text-[13px]" />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="date"
                   value={newPlanGoalDeadline}
                   onChange={(e) => setNewPlanGoalDeadline(e.target.value)}
                   aria-label="วันครบกำหนดเป้าหมายพัฒนา"
-                  className="rounded-lg border border-gray-200 px-2 py-1.5 text-[11.5px]"
+                  className="rounded-lg border border-gray-200 px-2 py-1.5 text-[13px]"
                 />
-                <select value={newPlanGoalStatus} onChange={(e) => setNewPlanGoalStatus(e.target.value as DevelopmentPlanItemView["status"])} aria-label="สถานะเป้าหมายพัฒนา" className="rounded-lg border border-gray-200 px-2 py-1.5 text-[11.5px]">
+                <select value={newPlanGoalStatus} onChange={(e) => setNewPlanGoalStatus(e.target.value as DevelopmentPlanItemView["status"])} aria-label="สถานะเป้าหมายพัฒนา" className="rounded-lg border border-gray-200 px-2 py-1.5 text-[13px]">
                   <option value="not_started">ยังไม่เริ่ม</option><option value="in_progress">กำลังดำเนินการ</option><option value="completed">เสร็จแล้ว</option>
                 </select>
                 </div>
@@ -1330,26 +1330,26 @@ export default function DashboardPage() {
             <div className="hidden lg:block lg:col-span-2" />
             <div className="flex flex-col gap-4">
               <SidebarCard title="Feedback จากหัวหน้างานและ Mentor" icon={<MessageSquare size={14} className="text-teal" />}>
-                {ackError && <div className="text-[10.5px] text-red bg-redbg rounded-lg px-2 py-1 mb-2">{ackError}</div>}
+                {ackError && <div className="text-[13px] text-red bg-redbg rounded-lg px-2 py-1 mb-2">{ackError}</div>}
                 {feedbackNotes.length === 0 ? (
-                  <div className="text-[11.5px] text-muted">ยังไม่มี Feedback</div>
+                  <div className="text-[13px] text-muted">ยังไม่มี Feedback</div>
                 ) : (
                   <div className="flex flex-col gap-2.5 overflow-y-auto pr-1" style={{ maxHeight: 260 }}>
                     {feedbackNotes.map((f) => (
-                      <div key={f.feedbackId} className="text-[12px]">
+                      <div key={f.feedbackId} className="text-[14px]">
                         <div className="flex items-center gap-1.5">
                           <span className="font-semibold text-ink">{f.authorDisplayName ?? f.authorId}</span>
                           <Pill tone={f.authorRole === "manager" ? "amber" : "teal"}>
                             {f.authorRole === "manager" ? "หัวหน้างาน" : "Mentor"}
                           </Pill>
                         </div>
-                        <div className="text-[11.5px] text-ink mt-0.5">{f.text}</div>
+                        <div className="text-[13px] text-ink mt-0.5">{f.text}</div>
                         <div className="flex items-center gap-2 mt-1">
-                          <span className="text-[10.5px] text-muted">{new Date(f.createdAt).toLocaleDateString("th-TH")}</span>
+                          <span className="text-[13px] text-muted">{new Date(f.createdAt).toLocaleDateString("th-TH")}</span>
                           <button
                             onClick={() => !f.acknowledged && acknowledgeFeedback(f.feedbackId)}
                             disabled={f.acknowledged || acknowledgingId === f.feedbackId}
-                            className={`text-[10.5px] font-semibold rounded px-1.5 py-0.5 disabled:opacity-100 ${
+                            className={`text-[13px] font-semibold rounded px-1.5 py-0.5 disabled:opacity-100 ${
                               f.acknowledged ? "text-muted bg-gray-100 cursor-default" : "text-amber underline"
                             }`}
                           >
@@ -1365,17 +1365,17 @@ export default function DashboardPage() {
               <SidebarCard title="ใบประกาศนียบัตรและ Badge" icon={<Award size={14} className="text-teal" />}>
                 <div className="flex flex-col gap-2 mb-3">
                   {certificates.length === 0 ? (
-                    <div className="text-[11.5px] text-muted">ยังไม่มีใบประกาศนียบัตร — จะได้รับเมื่อผ่านรายวิชาและเงื่อนไขการประเมินครบถ้วน</div>
+                    <div className="text-[13px] text-muted">ยังไม่มีใบประกาศนียบัตร — จะได้รับเมื่อผ่านรายวิชาและเงื่อนไขการประเมินครบถ้วน</div>
                   ) : (
                     certificates.map((cert) => (
-                      <div key={cert.certificateId} className="flex items-center gap-2 text-[12px]">
+                      <div key={cert.certificateId} className="flex items-center gap-2 text-[14px]">
                         <CheckCircle2 size={13} className="text-teal shrink-0" />
                         <span className="text-ink">{cert.courseTitle}</span>
                       </div>
                     ))
                   )}
                 </div>
-                <div className="text-[11px] text-muted mb-1.5">
+                <div className="text-[13px] text-muted mb-1.5">
                   Badge ปลดล็อกแล้ว {badgesEarned}/{badgesTotal}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -1384,9 +1384,9 @@ export default function DashboardPage() {
                       key={b.id}
                       aria-label={`${b.label}: ${b.status === "UNLOCKED" ? "ปลดล็อกแล้ว" : "ยังล็อก"}, ความคืบหน้า ${b.progressCurrent} จาก ${b.progressRequired}`}
                       title={b.earned && b.earnedAt ? `ได้รับเมื่อ ${new Date(b.earnedAt).toLocaleDateString("th-TH")}` : `${b.description} — ${b.progressCurrent}/${b.progressRequired}`}
-                      className={`text-[10.5px] font-semibold px-2 py-1 rounded-full ${b.earned ? "bg-tealbg text-teal" : "bg-gray-100 text-gray-400"}`}
+                      className={`text-[13px] font-semibold px-2 py-1 rounded-full ${b.earned ? "bg-tealbg text-teal" : "bg-gray-100 text-gray-400"}`}
                     >
-                      <span>{b.label}</span><span className="ml-1 text-[9.5px]">{b.status} · {b.progressCurrent}/{b.progressRequired}</span>
+                      <span>{b.label}</span><span className="ml-1 text-[13px]">{b.status} · {b.progressCurrent}/{b.progressRequired}</span>
                     </span>
                   ))}
                 </div>
@@ -1408,7 +1408,7 @@ function TablePager({ page, setPage, total, pageSize }: { page: number; setPage:
       <button
         onClick={() => setPage(Math.max(1, page - 1))}
         disabled={page === 1}
-        className="rounded-lg px-3 py-1.5 border border-gray-200 text-[12.5px] font-semibold disabled:opacity-40"
+        className="rounded-lg px-3 py-1.5 border border-gray-200 text-[14px] font-semibold disabled:opacity-40"
       >
         ก่อนหน้า
       </button>
@@ -1416,7 +1416,7 @@ function TablePager({ page, setPage, total, pageSize }: { page: number; setPage:
         <button
           key={p}
           onClick={() => setPage(p)}
-          className="rounded-lg px-3 py-1.5 text-[12.5px] font-semibold"
+          className="rounded-lg px-3 py-1.5 text-[14px] font-semibold"
           style={{ background: p === page ? "#14213D" : "transparent", color: p === page ? "#fff" : "#6B7280" }}
         >
           {p}
@@ -1425,7 +1425,7 @@ function TablePager({ page, setPage, total, pageSize }: { page: number; setPage:
       <button
         onClick={() => setPage(Math.min(pageCount, page + 1))}
         disabled={page === pageCount}
-        className="rounded-lg px-3 py-1.5 border border-gray-200 text-[12.5px] font-semibold disabled:opacity-40"
+        className="rounded-lg px-3 py-1.5 border border-gray-200 text-[14px] font-semibold disabled:opacity-40"
       >
         ถัดไป
       </button>
@@ -1434,7 +1434,7 @@ function TablePager({ page, setPage, total, pageSize }: { page: number; setPage:
 }
 
 function WidgetLoadError({ onRetry }: { onRetry: () => void }) {
-  return <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11.5px] text-red-700">
+  return <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-700">
     <div>ไม่สามารถโหลดข้อมูลส่วนนี้ได้</div>
     <button type="button" onClick={onRetry} className="mt-2 rounded border border-red-300 bg-white px-2 py-1 font-semibold">ลองใหม่</button>
   </div>;
@@ -1445,7 +1445,7 @@ function MetricCard({ icon: Icon, label, value, title }: { icon: any; label: str
     <div className="card-surface rounded-2xl bg-white p-4 flex flex-col items-center justify-center text-center" title={title}>
       <Icon size={18} className="text-teal mb-1.5" />
       <div className="text-[17px] font-bold text-ink">{value}</div>
-      <div className="text-[10px] text-muted mt-0.5">{label}</div>
+      <div className="text-[13px] text-muted mt-0.5">{label}</div>
     </div>
   );
 }
@@ -1455,7 +1455,7 @@ function SidebarCard({ title, icon, children }: { title: string; icon: React.Rea
     <div className="card-surface rounded-2xl bg-white p-4">
       <div className="flex items-center gap-2 mb-2.5">
         {icon}
-        <span className="text-[12.5px] font-bold text-ink">{title}</span>
+        <span className="text-[14px] font-bold text-ink">{title}</span>
       </div>
       {children}
     </div>
