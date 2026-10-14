@@ -9,6 +9,7 @@ import { api, Certificate, Chapter, ContentFile, Course, CourseRating, CourseRat
 import { computeCertificateGap } from "@/lib/certificateGap";
 import CourseDetailDemo from "@/components/CourseDetailDemo";
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 // Real course-detail page, parameterized by the [id] dynamic route segment —
 // renders the CourseDetailDemo visual design (hero, learning outcomes,
@@ -32,6 +33,7 @@ export default function CourseDetailPage() {
   const router = useRouter();
   const { data: session } = useSession();
   const { userId, selectedEmployee, isPreviewing } = useEffectiveUserId();
+  const { confirm, confirmDialog } = useConfirm();
   const effectiveDisplayName = selectedEmployee?.userDisplayName ?? session?.user?.name ?? undefined;
 
   const [course, setCourse] = useState<Course | null>(null);
@@ -269,7 +271,14 @@ export default function CourseDetailPage() {
 
   const handleWithdraw = async () => {
     if (!enrollment) return;
-    if (!window.confirm("ยืนยันยกเลิกการลงทะเบียนรายวิชานี้?")) return;
+    const ok = await confirm({
+      title: "ยกเลิกการลงทะเบียนรายวิชานี้?",
+      message: "คุณจะเข้าเรียนรายวิชานี้ไม่ได้จนกว่าจะลงทะเบียนใหม่",
+      confirmLabel: "ยกเลิกลงทะเบียน",
+      cancelLabel: "ไม่ยกเลิก",
+      destructive: true,
+    });
+    if (!ok) return;
     setWithdrawing(true);
     setWithdrawError(null);
     try {
@@ -315,6 +324,8 @@ export default function CourseDetailPage() {
   if (!course) return <div className="p-8 text-sm text-red">ไม่พบรายวิชานี้</div>;
 
   return (
+    <>
+    {confirmDialog}
     <CourseDetailDemo
       course={course}
       readOnly={isPreviewing}
@@ -364,5 +375,6 @@ export default function CourseDetailPage() {
       onRatingCommentChange={setRatingComment}
       onSubmitRating={handleRate}
     />
+    </>
   );
 }

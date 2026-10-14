@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { CalendarClock } from "lucide-react";
 import { api, TrainingSessionWithCounts } from "@/lib/api";
 import { TrainingSessionRoundCard } from "./TrainingSessionRoundCard";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 // "จัดการรอบอบรม (Onsite/Blended)" on the course detail page
 // (course/[id]/page.tsx via CourseDetailDemo) — an ADDITIVE, earlier entry
@@ -29,6 +30,7 @@ export function CourseTrainingSessions({
   courseId: string;
   sessionLessons: { lessonId: string; title: string }[];
 }) {
+  const { confirm, confirmDialog } = useConfirm();
   const [sessions, setSessions] = useState<TrainingSessionWithCounts[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -66,7 +68,14 @@ export function CourseTrainingSessions({
   };
 
   const handleCancel = async (sessionId: string) => {
-    if (!window.confirm("ยกเลิกการจอง/คิวรอบนี้ใช่หรือไม่?")) return;
+    const ok = await confirm({
+      title: "ยกเลิกการจอง/คิวรอบนี้?",
+      message: "ที่นั่งหรือคิวของคุณในรอบนี้จะถูกปล่อย และอาจจองคืนไม่ได้หากเต็ม",
+      confirmLabel: "ยกเลิกการจอง",
+      cancelLabel: "ไม่ยกเลิก",
+      destructive: true,
+    });
+    if (!ok) return;
     setActingSessionId(sessionId);
     setActionError(null);
     try {
@@ -83,6 +92,7 @@ export function CourseTrainingSessions({
 
   return (
     <div className="bg-white rounded-xl p-6 mb-5 shadow-sm">
+      {confirmDialog}
       <div className="flex items-center gap-2 mb-4">
         <CalendarClock size={18} className="text-teal-600" />
         <h2 className="text-lg font-semibold">จัดการรอบอบรม (Onsite/Blended)</h2>

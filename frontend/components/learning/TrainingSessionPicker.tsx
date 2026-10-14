@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { CalendarClock } from "lucide-react";
 import { api, TrainingSessionWithCounts } from "@/lib/api";
 import { TrainingSessionRoundCard } from "./TrainingSessionRoundCard";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 // Onsite Training Sessions (ONSITE_TRAINING_SESSION_DESIGN.md §7.2) —
 // replaces the normal lesson content area (video/placeholder) whenever the
@@ -21,6 +22,7 @@ import { TrainingSessionRoundCard } from "./TrainingSessionRoundCard";
 // as booked in the other.
 
 export function TrainingSessionPicker({ lessonId }: { lessonId: string }) {
+  const { confirm, confirmDialog } = useConfirm();
   const [sessions, setSessions] = useState<TrainingSessionWithCounts[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -52,7 +54,14 @@ export function TrainingSessionPicker({ lessonId }: { lessonId: string }) {
   };
 
   const handleCancel = async (sessionId: string) => {
-    if (!window.confirm("ยกเลิกการจอง/คิวรอบนี้ใช่หรือไม่?")) return;
+    const ok = await confirm({
+      title: "ยกเลิกการจอง/คิวรอบนี้?",
+      message: "ที่นั่งหรือคิวของคุณในรอบนี้จะถูกปล่อย และอาจจองคืนไม่ได้หากเต็ม",
+      confirmLabel: "ยกเลิกการจอง",
+      cancelLabel: "ไม่ยกเลิก",
+      destructive: true,
+    });
+    if (!ok) return;
     setActingSessionId(sessionId);
     setActionError(null);
     try {
@@ -70,6 +79,7 @@ export function TrainingSessionPicker({ lessonId }: { lessonId: string }) {
 
   return (
     <div className="rounded-2xl overflow-hidden mb-4 border border-gray-200 bg-white">
+      {confirmDialog}
       <div className="px-4 py-3 border-b border-gray-100 flex items-center gap-2">
         <CalendarClock size={16} className="text-teal" />
         <span className="text-[13.5px] font-bold text-ink">Lesson นี้ต้องเข้าร่วมรอบอบรมจริง — เลือกรอบที่ต้องการจอง</span>
