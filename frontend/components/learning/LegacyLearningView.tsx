@@ -159,6 +159,11 @@ export default function LegacyLearningView() {
   const [answers, setAnswers] = useState<number[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // Quiz-modal UX guards: confirm before submit / before abandoning an attempt,
+  // and surface (instead of swallowing) a failed draft-answer autosave.
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
+  const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
+  const [draftSaveFailed, setDraftSaveFailed] = useState(false);
   const [result, setResult] = useState<{
     score: number;
     passed: boolean;
@@ -1352,7 +1357,19 @@ export default function LegacyLearningView() {
       next[displayIndex] = choiceIndex;
       return next;
     });
-    if (userId) api.quiz.saveDraftAnswer(params.id, userId, displayIndex, choiceIndex).catch(() => {});
+    if (userId) {
+      api.quiz
+        .saveDraftAnswer(params.id, userId, displayIndex, choiceIndex)
+        .then(() => setDraftSaveFailed(false))
+        .catch(() => setDraftSaveFailed(true));
+    }
+  };
+
+  // Close button: a finished attempt closes straight away; an in-progress one
+  // asks first, since closing abandons the attempt (see closeQuizModal).
+  const requestCloseQuizModal = () => {
+    if (result) closeQuizModal();
+    else setConfirmCloseOpen(true);
   };
 
   const closeQuizModal = () => {
@@ -1365,6 +1382,9 @@ export default function LegacyLearningView() {
     if (!result && userId) api.quiz.abandon(params.id, userId).catch(() => {});
     setQuizModalOpen(false);
     setSecondsLeft(null);
+    setConfirmSubmitOpen(false);
+    setConfirmCloseOpen(false);
+    setDraftSaveFailed(false);
   };
 
   // Same fix as certificates/page.tsx: every API route requires a Bearer
@@ -2200,11 +2220,15 @@ export default function LegacyLearningView() {
       )}
 
       {quizModalOpen && quiz && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={closeQuizModal}>
+        // No backdrop onClick: a stray click outside the box used to abandon
+        // the whole attempt. Closing now only happens via the X + confirm.
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div
             ref={quizModalRef}
-            className="flex h-[85vh] w-full max-w-2xl flex-col overflow-y-auto rounded-2xl bg-white"
-            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label={quiz.title || "แบบทดสอบท้ายรายวิชา"}
+            className="relative flex h-[85vh] w-full max-w-2xl flex-col overflow-y-auto rounded-2xl bg-white"
           >
             <div className="sticky top-0 z-10 flex items-center justify-between border-b border-gray-100 bg-white px-5 py-3.5">
               <span className="flex items-center gap-2 text-[13.5px] font-bold text-ink">
@@ -2220,11 +2244,16 @@ export default function LegacyLearningView() {
                   </span>
                 )}
                 {secondsLeft !== null && !result && (
-                  <span className="text-[12px] font-semibold tabular-nums" style={{ color: secondsLeft <= 60 ? "#B3261E" : "#0F766E" }}>
+                  <span
+                    role="timer"
+                    aria-live={secondsLeft === 300 || secondsLeft <= 60 ? "assertive" : "off"}
+                    className="text-[14px] font-semibold tabular-nums"
+                    style={{ color: secondsLeft <= 60 ? "#B3261E" : "#0F766E" }}
+                  >
                     เหลือเวลา {String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:{String(secondsLeft % 60).padStart(2, "0")}
                   </span>
                 )}
-                <button onClick={closeQuizModal} className="text-muted hover:text-ink" aria-label="ปิดแบบทดสอบ">
+                <button onClick={requestCloseQuizModal} className="p-2 text-muted hover:text-ink" aria-label="ปิดแบบทดสอบ">
                   <X size={18} />
                 </button>
               </div>
@@ -2328,7 +2357,7 @@ export default function LegacyLearningView() {
                   >
                     {quiz.questions.map((q, i) => (
                       <div key={i} className="rounded-xl border border-gray-100 p-3.5">
-                        <div className="text-[12.5px] font-semibold text-ink mb-2.5">
+                        <div className="text-[16px] font-semibold text-ink mb-2.5">
                           {i + 1}. {q.questionText}
                         </div>
                         <div className="flex flex-col gap-1.5">
@@ -2336,7 +2365,7 @@ export default function LegacyLearningView() {
                             <button
                               key={ci}
                               onClick={() => handleAnswerSelect(i, ci)}
-                              className={`text-left rounded-lg px-3 py-2 text-[12.5px] border ${
+                              className={`text-left rounded-lg px-3 py-2.5 min-h-[44px] text-[16px] border ${
                                 answers[i] === ci
                                   ? "bg-tealbg border-teal text-teal font-semibold"
                                   : "border-gray-200 text-ink hover:bg-gray-50"
@@ -2349,17 +2378,68 @@ export default function LegacyLearningView() {
                       </div>
                     ))}
                   </div>
-                  {submitError && <div className="text-[12px] text-red mb-3">{submitError}</div>}
+                  {draftSaveFailed && (
+                    <div role="alert" className="text-[14px] text-red mb-3">
+                      บันทึกคำตอบล่าสุดไม่สำเร็จ — ตรวจสอบการเชื่อมต่อ แล้วเลือกคำตอบข้อนั้นอีกครั้ง
+                    </div>
+                  )}
+                  {submitError && <div role="alert" className="text-[14px] text-red mb-3">{submitError}</div>}
+                  <div className="mb-2 text-[14px] text-muted">
+                    ตอบแล้ว {answers.filter((a) => a != null && a >= 0).length} / {quiz.questions.length} ข้อ
+                  </div>
                   <button
-                    onClick={submitQuiz}
+                    onClick={() => setConfirmSubmitOpen(true)}
                     disabled={submitting}
-                    className="rounded-lg px-5 py-2.5 bg-teal text-white text-[13px] font-bold disabled:opacity-50"
+                    className="rounded-lg px-5 py-3 min-h-[44px] bg-teal text-white text-[16px] font-bold disabled:opacity-50"
                   >
                     {submitting ? "กำลังส่งคำตอบ..." : "ส่งคำตอบ"}
                   </button>
                 </>
               )}
             </div>
+
+            {!result && (confirmSubmitOpen || confirmCloseOpen) && (() => {
+              const unanswered = quiz.questions
+                .map((_, i) => i)
+                .filter((i) => answers[i] == null || answers[i] < 0);
+              const closing = confirmCloseOpen;
+              const dismiss = () => {
+                setConfirmSubmitOpen(false);
+                setConfirmCloseOpen(false);
+              };
+              return (
+                <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4">
+                  <div role="alertdialog" aria-modal="true" aria-labelledby="quiz-confirm-title" className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
+                    <h2 id="quiz-confirm-title" className="text-[18px] font-bold text-ink mb-2">
+                      {closing ? "ออกจากแบบทดสอบ?" : "ส่งคำตอบ?"}
+                    </h2>
+                    <p className="text-[16px] text-ink mb-2">
+                      {closing
+                        ? "การออกจะยกเลิกรอบนี้ คำตอบที่ทำไว้จะไม่ถูกส่ง และเมื่อเริ่มใหม่ข้อสอบจะถูกสุ่มใหม่"
+                        : `ตอบแล้ว ${quiz.questions.length - unanswered.length} จาก ${quiz.questions.length} ข้อ ส่งแล้วแก้ไขไม่ได้`}
+                    </p>
+                    {!closing && unanswered.length > 0 && (
+                      <p className="text-[14px] text-red mb-2">ยังไม่ได้ตอบข้อ: {unanswered.map((i) => i + 1).join(", ")}</p>
+                    )}
+                    <div className="mt-4 flex flex-wrap justify-end gap-2">
+                      <button onClick={dismiss} className="rounded-lg px-4 py-2.5 min-h-[44px] border border-gray-300 text-[16px] font-semibold text-ink">
+                        {closing ? "ทำข้อสอบต่อ" : "กลับไปตรวจ"}
+                      </button>
+                      <button
+                        onClick={() => {
+                          dismiss();
+                          if (closing) closeQuizModal();
+                          else submitQuiz();
+                        }}
+                        className={`rounded-lg px-4 py-2.5 min-h-[44px] text-[16px] font-bold text-white ${closing ? "bg-red" : "bg-teal"}`}
+                      >
+                        {closing ? "ออกจากข้อสอบ" : "ยืนยันส่ง"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
