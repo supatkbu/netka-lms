@@ -1889,11 +1889,11 @@ export default function LegacyLearningView() {
             (isLessonLocked/isChapterLocked) ปุ่มจะไม่มีทางพาไปยังเนื้อหาที่
             sidebar เองยังล็อกอยู่ */}
         {selectedLesson && (
-          <div className="rounded-2xl border border-gray-200 px-4 py-3 mb-4 flex items-center justify-between gap-3">
+          <div className="rounded-2xl border border-gray-200 px-4 py-3 mb-4 flex flex-wrap items-center justify-between gap-3">
             <button
               onClick={() => prevLessonInChapter && setSelectedLessonId(prevLessonInChapter.lessonId)}
               disabled={!prevLessonInChapter}
-              className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-[12px] font-semibold text-ink disabled:opacity-30 disabled:cursor-not-allowed hover:bg-gray-50"
+              className="flex items-center gap-1.5 rounded-lg px-3 py-2 min-h-[44px] text-[14px] font-semibold text-ink disabled:opacity-30 disabled:cursor-not-allowed hover:bg-gray-50"
             >
               <ChevronLeft size={15} /> บทเรียนก่อนหน้า
             </button>
@@ -1903,7 +1903,7 @@ export default function LegacyLearningView() {
                 onClick={() => !nextLessonLocked && setSelectedLessonId(nextLessonInChapter.lessonId)}
                 disabled={nextLessonLocked}
                 title={nextLessonLocked ? "ต้องเรียน Lesson นี้ให้จบก่อน" : undefined}
-                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-[12px] font-bold disabled:opacity-40 disabled:cursor-not-allowed ${
+                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 min-h-[44px] text-[14px] font-bold disabled:opacity-40 disabled:cursor-not-allowed ${
                   completedLessonIds.includes(selectedLesson.lessonId)
                     ? "bg-teal text-white"
                     : "bg-gray-100 text-ink hover:bg-gray-200"
@@ -1916,7 +1916,7 @@ export default function LegacyLearningView() {
                 onClick={() => !nextChapterLocked && setSelectedChapterId(nextChapter.chapterId)}
                 disabled={nextChapterLocked}
                 title={nextChapterLocked ? "ต้องกดว่าเรียนจบบทนี้ก่อน" : undefined}
-                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-[12px] font-bold disabled:opacity-40 disabled:cursor-not-allowed ${
+                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 min-h-[44px] text-[14px] font-bold disabled:opacity-40 disabled:cursor-not-allowed ${
                   completedChapterIds.includes(selectedChapterId!)
                     ? "bg-teal text-white"
                     : "bg-gray-100 text-ink hover:bg-gray-200"
@@ -1925,10 +1925,23 @@ export default function LegacyLearningView() {
                 ไปบทถัดไป: {nextChapter.title} <ArrowRight size={14} />
               </button>
             ) : isLastLessonOfChapter ? (
-              <span className="flex items-center gap-1.5 text-[12px] font-semibold text-muted">
+              <span className="flex items-center gap-1.5 text-[14px] font-semibold text-muted">
                 <CheckCircle2 size={14} className="text-teal" /> นี่คือบทเรียนสุดท้ายของรายวิชานี้
               </span>
             ) : null}
+
+            {/* Visible reason for a locked "next" button — the title= tooltip
+                above never shows on touch devices. */}
+            {(nextLessonInChapter ? nextLessonLocked : nextChapter ? nextChapterLocked : false) && (
+              <p role="status" className="w-full text-[14px] text-muted">
+                🔒{" "}
+                {nextLessonInChapter
+                  ? currentLessonVideoDone
+                    ? "ต้องเรียนบทเรียนนี้ให้จบก่อน จึงไปบทถัดไปได้"
+                    : "ต้องดูวิดีโอให้ครบ 100% ก่อน จึงไปบทถัดไปได้"
+                  : "ต้องกด \"ทำเครื่องหมายว่าเรียนจบบทนี้\" ก่อน จึงไปบทถัดไปได้"}
+              </p>
+            )}
           </div>
         )}
 
