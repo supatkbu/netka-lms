@@ -4,6 +4,18 @@
 
 body {
   font-family: var(--font-prompt), var(--font-plex-thai), var(--font-plex), sans-serif;
+  /* Tailwind preflight sets 1.5; Thai (stacked vowels/tone marks) reads better at 1.6.
+     Utilities such as leading-* still override this per element. */
+  line-height: 1.6;
+}
+
+/* Keyboard focus ring for every interactive element. Declared after the
+   Tailwind layers on purpose: it must beat the `outline-none` utility that
+   a dozen components apply, which would otherwise leave keyboard users with
+   no visible focus. Mouse clicks don't trigger :focus-visible. */
+:focus-visible {
+  outline: 2px solid #0f766e;
+  outline-offset: 2px;
 }
 
 /* Brand refresh: scrollbar thumb in primary-dark */
