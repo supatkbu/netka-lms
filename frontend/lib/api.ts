@@ -1086,7 +1086,7 @@ export interface LearningResultsResponse {
   options: {
     departments: string[];
     courses: { courseId: string; title: string }[];
-    employees: { userId: string; name: string; department?: string }[];
+    employees: { userId: string; name: string; email?: string; department?: string }[];
   };
 }
 

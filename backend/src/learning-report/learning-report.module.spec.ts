@@ -45,7 +45,10 @@ function build(overrides: Partial<Record<string, any[]>> = {}) {
     repo(certificates) as any,
     courses as any,
     departments as any,
-    keycloak as any
+    keycloak as any,
+    repo(overrides.chapters ?? []) as any,
+    repo(overrides.lessons ?? []) as any,
+    repo(overrides.lessonProgress ?? []) as any
   );
 }
 
@@ -101,6 +104,25 @@ describe("LearningReportService", () => {
   it("does not mark an enrollment overdue on its due date itself", async () => {
     const svc = build({ enrollments: [{ userId: "u1", courseId: "10", type: "assigned", status: "in-progress", dueDate: "2026-10-01", createdAt: new Date() }] });
     expect((await svc.getResults({}, NOW)).rows[0].status).toBe("in-progress");
+  });
+
+  it("computes in-progress percent from completed lessons, never below the stored value", async () => {
+    const svc = build({
+      enrollments: [
+        { userId: "u1", courseId: "10", type: "self", status: "in-progress", progressPercent: null, createdAt: new Date() },
+        { userId: "u2", courseId: "10", type: "self", status: "in-progress", progressPercent: 80, createdAt: new Date() },
+      ],
+      chapters: [{ chapterId: "c1", courseId: "10" }],
+      lessons: [{ lessonId: "l1", chapterId: "c1" }, { lessonId: "l2", chapterId: "c1" }, { lessonId: "l3", chapterId: "c1" }, { lessonId: "l4", chapterId: "c1" }],
+      lessonProgress: [
+        { userId: "u1", courseId: "10", lessonId: "l1" },
+        { userId: "u1", courseId: "10", lessonId: "l1" },
+        { userId: "u1", courseId: "10", lessonId: "l2" },
+        { userId: "u2", courseId: "10", lessonId: "l1" },
+      ],
+    });
+    const byUser = Object.fromEntries((await svc.getResults({}, NOW)).rows.map((r) => [r.userId, r.progressPercent]));
+    expect(byUser).toEqual({ u1: 50, u2: 80 });
   });
 
   it("exports an xlsx workbook with a detail sheet and a summary sheet", async () => {

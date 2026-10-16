@@ -9,6 +9,9 @@ import { Enrollment } from "../enrollments/enrollment.entity";
 import { QuizAttempt } from "../quiz/quiz-attempt.entity";
 import { Quiz } from "../quiz/quiz.entity";
 import { Certificate } from "../certificates/certificate.entity";
+import { Chapter } from "../content/chapter.entity";
+import { Lesson } from "../content/lesson.entity";
+import { LessonProgress } from "../content/lesson-progress.entity";
 import { CoursesModule, CoursesService } from "../courses/courses.module";
 import { DepartmentModule } from "../department/department.module";
 import { DepartmentService } from "../department/department.service";
@@ -67,7 +70,7 @@ export interface LearningResultsResponse {
   options: {
     departments: string[];
     courses: { courseId: string; title: string }[];
-    employees: { userId: string; name: string; department?: string }[];
+    employees: { userId: string; name: string; email?: string; department?: string }[];
   };
 }
 
@@ -96,7 +99,10 @@ export class LearningReportService {
     @InjectRepository(Certificate) private certificateRepo: Repository<Certificate>,
     private courses: CoursesService,
     private departments: DepartmentService,
-    private keycloakAdmin: KeycloakAdminClient
+    private keycloakAdmin: KeycloakAdminClient,
+    @InjectRepository(Chapter) private chapterRepo: Repository<Chapter>,
+    @InjectRepository(Lesson) private lessonRepo: Repository<Lesson>,
+    @InjectRepository(LessonProgress) private lessonProgressRepo: Repository<LessonProgress>
   ) {}
 
   /**
@@ -107,7 +113,7 @@ export class LearningReportService {
    * exclusion list as the executive/manager dashboards.
    */
   async getResults(query: LearningResultsQueryDto, now = new Date()): Promise<LearningResultsResponse> {
-    const [rawEnrollments, rawAttempts, quizzes, rawCertificates, allCourses, userDepts, keycloakUsers] = await Promise.all([
+    const [rawEnrollments, rawAttempts, quizzes, rawCertificates, allCourses, userDepts, keycloakUsers, chapters, lessons, lessonProgress] = await Promise.all([
       this.enrollmentRepo.find(),
       this.attemptRepo.find({ order: { attemptedAt: "DESC" } }),
       this.quizRepo.find(),
@@ -115,6 +121,9 @@ export class LearningReportService {
       this.courses.listAll(),
       this.departments.listAllUserDepartments(),
       this.keycloakAdmin.listAllUsers().catch((): KeycloakUser[] => []),
+      this.chapterRepo.find(),
+      this.lessonRepo.find(),
+      this.lessonProgressRepo.find(),
     ]);
 
     const kcById = new Map(keycloakUsers.map((u) => [u.id, u]));
@@ -139,6 +148,28 @@ export class LearningReportService {
       if (bucket) bucket.push(a);
       else attemptsByKey.set(k, [a]);
     }
+    // enrollments.progressPercent is only written on completion, so an
+    // in-progress row reads null/0 however far the learner has got. Real
+    // progress = lessons completed (lesson_progress) / lessons in the course,
+    // the same figure the LINE weekly summary computes in its own SQL.
+    const courseByChapter = new Map(chapters.map((c) => [String(c.chapterId), c.courseId]));
+    const lessonsByCourse = new Map<string, number>();
+    for (const l of lessons) {
+      const courseId = courseByChapter.get(String(l.chapterId));
+      if (courseId) lessonsByCourse.set(courseId, (lessonsByCourse.get(courseId) ?? 0) + 1);
+    }
+    const lessonsDoneByKey = new Map<string, Set<string>>();
+    for (const p of lessonProgress) {
+      const k = key(p.userId, p.courseId);
+      (lessonsDoneByKey.get(k) ?? lessonsDoneByKey.set(k, new Set()).get(k)!).add(p.lessonId);
+    }
+    const realProgress = (e: Enrollment) => {
+      const total = lessonsByCourse.get(e.courseId) ?? 0;
+      const done = lessonsDoneByKey.get(key(e.userId, e.courseId))?.size ?? 0;
+      const computed = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+      return Math.max(e.progressPercent ?? 0, computed);
+    };
+
     const certByKey = new Map<string, Certificate>();
     for (const c of rawCertificates) {
       if (c.revoked) continue;
@@ -174,7 +205,7 @@ export class LearningReportService {
         enrollmentType: e.type,
         assignmentType: e.assignmentType ?? undefined,
         status,
-        progressPercent: status === "passed" ? 100 : e.progressPercent ?? 0,
+        progressPercent: status === "passed" ? 100 : realProgress(e),
         enrolledAt: e.createdAt,
         dueDate: e.dueDate ?? undefined,
         attemptsCount: attempts.length,
@@ -228,7 +259,7 @@ export class LearningReportService {
       },
       options: {
         departments: [...new Set(allRows.map((r) => r.department).filter((d): d is string => !!d))].sort((a, b) => a.localeCompare(b, "th")),
-        employees: [...new Map(allRows.map((r) => [r.userId, { userId: r.userId, name: r.employeeName, department: r.department }])).values()].sort(
+        employees: [...new Map(allRows.map((r) => [r.userId, { userId: r.userId, name: r.employeeName, email: r.email, department: r.department }])).values()].sort(
           (a, b) => a.name.localeCompare(b.name, "th")
         ),
         courses: [...new Map(allRows.map((r) => [r.courseId, { courseId: r.courseId, title: r.courseTitle }])).values()].sort((a, b) =>
@@ -337,7 +368,7 @@ export class LearningReportController {
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Enrollment, QuizAttempt, Quiz, Certificate]),
+    TypeOrmModule.forFeature([Enrollment, QuizAttempt, Quiz, Certificate, Chapter, Lesson, LessonProgress]),
     CoursesModule,
     DepartmentModule,
     KeycloakAdminModule,

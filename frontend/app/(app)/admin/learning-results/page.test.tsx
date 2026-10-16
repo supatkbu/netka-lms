@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ list: vi.fn(), exportXlsx: vi.fn() }));
@@ -49,10 +49,31 @@ describe("AdminLearningResultsPage individual search", () => {
     expect(mocks.list.mock.calls.filter(([q]) => q.q === "som")).toHaveLength(0);
   });
 
-  it("filters to one employee picked from the dropdown", async () => {
+  it("filters to one employee picked from the search dropdown", async () => {
     render(<AdminLearningResultsPage />);
-    await screen.findByRole("option", { name: /สมหญิง รักเรียน/ });
-    fireEvent.change(screen.getByLabelText("พนักงาน"), { target: { value: "u2" } });
+    await screen.findAllByText("สมชาย ใจดี");
+    const box = screen.getByLabelText("ค้นหาพนักงานด้วยชื่อหรืออีเมล");
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "สมหญิง" } });
+    const opts = within(screen.getByRole("listbox", { name: "รายชื่อพนักงาน" })).getAllByRole("option");
+    expect(opts).toHaveLength(1);
+    fireEvent.click(opts[0]);
+    expect(box).toHaveValue("สมหญิง รักเรียน");
     await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(expect.objectContaining({ userId: "u2" })));
+    await new Promise((r) => setTimeout(r, 400));
+    expect(mocks.list).toHaveBeenLastCalledWith(expect.not.objectContaining({ q: expect.anything() }));
+  });
+
+  it("matches the dropdown by email too", async () => {
+    mocks.list.mockResolvedValue({
+      ...response,
+      options: { ...response.options, employees: [{ userId: "u1", name: "สมชาย ใจดี", email: "somchai@example.com" }, response.options.employees[1]] },
+    });
+    render(<AdminLearningResultsPage />);
+    await screen.findAllByText("สมชาย ใจดี");
+    const box = screen.getByLabelText("ค้นหาพนักงานด้วยชื่อหรืออีเมล");
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "somchai@" } });
+    expect(within(screen.getByRole("listbox", { name: "รายชื่อพนักงาน" })).getAllByRole("option").map((o) => o.textContent)).toEqual([expect.stringContaining("สมชาย ใจดี")]);
   });
 });
