@@ -974,9 +974,6 @@ export default function DashboardPage() {
                 <div className="font-semibold text-ink truncate">{profile?.teamInfo?.position ?? "ยังไม่มีข้อมูลตำแหน่ง"}</div>
                 <div className="text-muted mt-1.5">หัวหน้างาน</div>
                 <div className="font-semibold text-ink">{profile?.teamInfo?.managerDisplayName ?? "ยังไม่ได้กำหนดหัวหน้างาน กรุณาติดต่อ HR หรือผู้ดูแลระบบ"}</div>
-                {!profile?.teamInfo?.managerId && isAdmin && (
-                  <Link href="/admin/users" className="mt-2 inline-flex rounded-lg border border-teal px-2 py-1 text-[13px] font-semibold text-teal">กำหนดหัวหน้างาน</Link>
-                )}
                 {profile?.teamInfo?.mentorDisplayName && (
                   <>
                     <div className="text-muted mt-1.5">Mentor</div>

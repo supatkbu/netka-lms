@@ -18,6 +18,7 @@ import {
 } from "@/lib/api";
 import { effectiveTopicStatus } from "@/lib/discussion-feed-model";
 import { Pill } from "@/components/ui/Pill";
+import { canModerateInView, canReopenInView } from "@/lib/view-permissions";
 
 const STATUS_META: Record<DiscussionTopicStatus, { label: string; tone: "neutral" | "teal" | "amber" | "red" }> = {
   draft: { label: "ฉบับร่าง", tone: "neutral" },
@@ -90,7 +91,8 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
   const { data: session } = useSession();
   const userId = session?.userId;
   const roles = session?.roles ?? [];
-  const canModerateHint = roles.includes("admin") || roles.includes("manager");
+  const canModerateHint = canModerateInView(basePath, roles);
+  const canReopen = canReopenInView(basePath, roles);
 
   const [topic, setTopic] = useState<DiscussionTopic | null>(null);
   const [replies, setReplies] = useState<DiscussionReply[]>([]);
@@ -409,7 +411,7 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
               <Lock size={13} /> ปิดกระทู้ (ผู้ดูแล)
             </button>
           )}
-          {roles.includes("admin") && isClosed && (
+          {canReopen && isClosed && (
             <button onClick={() => runAction(() => api.discussion.topics.reopen(topicId))} className="rounded-lg px-3 py-1.5 text-[12px] font-semibold border border-gray-200 text-gray-600">
               เปิดกระทู้อีกครั้ง
             </button>
