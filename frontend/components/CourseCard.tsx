@@ -24,9 +24,11 @@ export const LEVEL_COLOR: Record<CourseLevel, string> = {
 export const LEVEL_LABEL: Record<CourseLevel, string> = {
   "101": "ระดับเริ่มต้น",
   "201": "ระดับกลาง",
-  "301": "ระดับขั้นสูง",
-  "401": "ระดับขั้นสูง",
-  "501": "ระดับขั้นสูง",
+  // Names follow the level list in /admin/new-course (Specialist / Professional /
+  // Expert); they must stay distinct or the catalog filter shows identical buttons.
+  "301": "ระดับสูง (Specialist)",
+  "401": "ระดับมืออาชีพ (Professional)",
+  "501": "ระดับผู้เชี่ยวชาญ (Expert)",
 };
 
 export function getOverviewDueLabel(dueDate: string | null | undefined, today: string | Date = new Date()): string {
