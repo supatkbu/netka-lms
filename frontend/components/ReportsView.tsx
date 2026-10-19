@@ -466,7 +466,7 @@ export function ReportsView({ adminLinks = false }: { adminLinks?: boolean }) {
               </div>
               <p className="text-[11px] text-muted mt-3">
                 &quot;เรียนล่าสุด&quot; = เรียนจบบทเรียน ทำข้อสอบ หรือมีเวลาเรียนครั้งล่าสุด · &quot;เข้าระบบล่าสุด&quot; = ใช้งานหน้าเว็บครั้งล่าสุด ·
-                ครั้งสอบ/คะแนน/ชั่วโมงเรียนนับตามช่วงเวลาที่เลือก
+                ครั้งสอบ/คะแนน/เวลาเรียนจริงนับตามช่วงเวลาที่เลือก
               </p>
             </Card>
           )}
@@ -547,7 +547,7 @@ function Overview({
     { label: "ครั้งที่สอบ", kpi: k.examAttempts },
     { label: "อัตราสอบผ่าน", kpi: k.examPassRate, unit: "%" },
     { label: "คะแนนสอบเฉลี่ย", kpi: k.avgScore, unit: "%" },
-    { label: "ชั่วโมงเรียน", kpi: k.learningHours, unit: " ชม." },
+    { label: "เวลาเรียนจริง", kpi: k.learningHours, unit: " ชม." },
   ];
   const monthly = data.overview.monthly.map((m) => ({ ...m, label: monthLabel(m.month) }));
   const totalPeople = Object.values(mix).reduce((s, n) => s + n, 0);
@@ -596,7 +596,7 @@ function Overview({
             </LineChart>
           </ResponsiveContainer>
         </Card>
-        <Card title="แนวโน้ม 12 เดือน: ผู้เรียนที่มีกิจกรรม และชั่วโมงเรียน">
+        <Card title="แนวโน้ม 12 เดือน: ผู้เรียนที่มีกิจกรรม และเวลาเรียนจริง">
           <ResponsiveContainer width="100%" height={240}>
             <BarChart data={monthly}>
               <CartesianGrid stroke="#F0F0EC" />
@@ -606,7 +606,7 @@ function Overview({
               <Tooltip />
               <Legend wrapperStyle={{ fontSize: 11 }} />
               <Bar yAxisId="l" dataKey="activeLearners" name="ผู้เรียน (คน)" fill="#0F766E" radius={[4, 4, 0, 0]} />
-              <Bar yAxisId="r" dataKey="learningHours" name="ชั่วโมงเรียน" fill="#C7D2FE" radius={[4, 4, 0, 0]} />
+              <Bar yAxisId="r" dataKey="learningHours" name="เวลาเรียนจริง (ชม.)" fill="#C7D2FE" radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </Card>

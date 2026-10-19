@@ -630,7 +630,7 @@ export class AdminAnalyticsService {
         { label: "ครั้งที่สอบ", ...k.examAttempts },
         { label: "อัตราสอบผ่าน (%)", ...k.examPassRate },
         { label: "คะแนนเฉลี่ย (%)", ...k.avgScore },
-        { label: "ชั่วโมงเรียน", ...k.learningHours },
+        { label: "เวลาเรียนจริง (ชม.)", ...k.learningHours },
         { label: "ใบประกาศที่ออก", ...k.certificates },
         { label: "อัตราผ่านวิชาที่มอบหมาย (%)", value: data.compliance.summary.rate },
         { label: "งานมอบหมายเกินกำหนด", value: data.compliance.summary.overdue },
@@ -646,7 +646,7 @@ export class AdminAnalyticsService {
         { header: "ครั้งที่สอบ", key: "examAttempts", width: 12 },
         { header: "สอบผ่าน", key: "examPasses", width: 12 },
         { header: "ผู้เรียนที่มีกิจกรรม", key: "activeLearners", width: 18 },
-        { header: "ชั่วโมงเรียน", key: "learningHours", width: 12 },
+        { header: "เวลาเรียนจริง (ชม.)", key: "learningHours", width: 16 },
       ],
       data.overview.monthly
     );
@@ -727,7 +727,7 @@ export class AdminAnalyticsService {
         { header: "เกินกำหนด", key: "overdue", width: 10 },
         { header: "ครั้งที่สอบ (ช่วงนี้)", key: "examAttempts", width: 16 },
         { header: "คะแนนเฉลี่ย (%)", key: "avgScore", width: 14 },
-        { header: "ชั่วโมงเรียน (ช่วงนี้)", key: "learningHours", width: 16 },
+        { header: "เวลาเรียนจริง (ชม.) ช่วงนี้", key: "learningHours", width: 20 },
         { header: "เรียนล่าสุด", key: "lastActivityAt", width: 18, style: dt },
         { header: "เข้าระบบล่าสุด", key: "lastSeenAt", width: 18, style: dt },
       ],

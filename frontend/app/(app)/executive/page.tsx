@@ -130,18 +130,21 @@ export default function ExecutivePage() {
   if (error) return <div className="p-8 text-sm text-red">โหลดข้อมูลไม่สำเร็จ: {error}</div>;
   if (!summary) return null;
 
+  // Window the KPI cards below are computed over, shown on the cards that are
+  // range-dependent so they cannot be mistaken for the 90-day Reports figures.
+  const rangeLabel = DATE_RANGES.find((r) => r.value === dateRange)?.label ?? "";
   const cards = [
     {
       label: "อัตราเรียนจบ", v: `${summary.completionRate}%`, icon: TrendingUp, bg: "#EEF2FF", color: "#4F46E5",
       trend: summary.trends?.completionRate,
     },
     {
-      label: "ผู้เรียนที่ใช้งานอยู่", v: `${summary.activeLearners.active}/${summary.activeLearners.total}`, icon: Users, bg: "#EFF6FF", color: "#2563EB",
-      trend: summary.trends?.activeLearners, unit: "" as const,
+      label: "ผู้เรียนที่ลงทะเบียนเรียน", v: `${summary.activeLearners.active}/${summary.activeLearners.total}`, icon: Users, bg: "#EFF6FF", color: "#2563EB",
+      trend: summary.trends?.activeLearners, unit: "" as const, sub: `มีรายวิชาที่ลงทะเบียนใน${rangeLabel}`,
     },
     {
-      label: "ชั่วโมงการเรียน", v: summary.learningHours.toLocaleString(), icon: Clock, bg: "#FBF1DC", color: "#C88A00",
-      trend: summary.trends?.learningHours, unit: "" as const,
+      label: "ชั่วโมงหลักสูตรที่เรียนจบ", v: summary.learningHours.toLocaleString(), icon: Clock, bg: "#FBF1DC", color: "#C88A00",
+      trend: summary.trends?.learningHours, unit: "" as const, sub: `ผลรวมชั่วโมงของรายวิชาที่จบ (${rangeLabel}) ไม่ใช่เวลาเรียนจริง`,
     },
     {
       label: "การปฏิบัติตามรายวิชาบังคับ", v: `${summary.mandatoryCompliance.rate}%`, icon: ShieldCheck, bg: "#E6F4F2", color: "#0F766E",
@@ -183,8 +186,8 @@ export default function ExecutivePage() {
     downloadCsv(`executive-summary-${dateRange}.csv`, [
       ["ตัวชี้วัด", "ค่า"],
       ["อัตราเรียนจบ", `${summary.completionRate}%`],
-      ["ผู้เรียนที่ใช้งานอยู่", `${summary.activeLearners.active}/${summary.activeLearners.total}`],
-      ["ชั่วโมงการเรียน", summary.learningHours],
+      ["ผู้เรียนที่ลงทะเบียนเรียน", `${summary.activeLearners.active}/${summary.activeLearners.total}`],
+      ["ชั่วโมงหลักสูตรที่เรียนจบ", summary.learningHours],
       ["การปฏิบัติตามรายวิชาบังคับ", `${summary.mandatoryCompliance.rate}%`],
       ["อัตราสอบผ่าน", `${summary.assessmentPassRate}%`],
       ["ผู้เรียนที่เกินกำหนด", summary.overdueLearners],
