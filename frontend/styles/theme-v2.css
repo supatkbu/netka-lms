@@ -1,0 +1,43 @@
+/* Redesign v2 tokens (netka-academy-redesign-spec.md §1).
+   Scoped to html.ui-v2 so the current theme is untouched when the flag is off.
+   Channels are "r g b" so Tailwind can apply alpha, same as theme-tokens.css. */
+html.ui-v2 {
+  --v2-bg: 244 243 239;
+  --v2-surface: 255 255 255;
+  --v2-surface-muted: 244 243 239;
+  --v2-border: 227 225 218;
+  --v2-text: 22 24 29;
+  --v2-text-muted: 91 96 112;
+  --v2-ink: 22 24 29;
+  --v2-on-ink: 242 241 236;
+  --v2-brand: 200 16 46;
+  --v2-on-brand: 255 255 255;
+  --v2-accent: 14 107 107;
+  --v2-success: 30 122 70;
+  --v2-warning: 161 92 0;
+  --v2-danger: 158 11 34;
+  --v2-font-head: var(--font-bai-jamjuree), var(--font-plex-thai), sans-serif;
+  --v2-font-body: var(--font-plex-thai), var(--font-noto-thai), sans-serif;
+}
+html.ui-v2.dark {
+  --v2-bg: 18 20 24;
+  --v2-surface: 28 31 38;
+  --v2-surface-muted: 37 41 50;
+  --v2-border: 47 51 61;
+  --v2-text: 242 241 236;
+  --v2-text-muted: 163 168 180;
+  --v2-ink: 242 241 236;
+  --v2-on-ink: 18 20 24;
+  --v2-brand: 255 90 110;
+  --v2-on-brand: 18 20 24;
+  --v2-accent: 63 179 179;
+  --v2-success: 76 195 138;
+  --v2-warning: 240 168 74;
+  --v2-danger: 255 122 138;
+}
+html.ui-v2 body {
+  font-family: var(--v2-font-body);
+  background: rgb(var(--v2-bg));
+  color: rgb(var(--v2-text));
+}
+html.ui-v2 .v2-head { font-family: var(--v2-font-head); }

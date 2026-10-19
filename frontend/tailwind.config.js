@@ -5,6 +5,7 @@
 // scripts/gen-theme-tokens.js) so the whole app flips between light and dark
 // via the `dark` class on <html>, with no per-component dark: variants.
 const v = (name) => `rgb(var(--c-${name}) / <alpha-value>)`;
+const v2 = (name) => `rgb(var(--v2-${name}) / <alpha-value>)`;
 const SHADES = ["50", "100", "200", "300", "400", "500", "600", "700", "800", "900", "950"];
 const scale = (family, defaultToken) => {
   const out = Object.fromEntries(SHADES.map((s) => [s, v(`${family}-${s}`)]));
@@ -48,6 +49,13 @@ module.exports = {
         emerald: scale("emerald"),
         blue: scale("blue"),
         sky: scale("sky"),
+        // Redesign v2 tokens (styles/theme-v2.css). Only meaningful under html.ui-v2.
+        v2: {
+          bg: v2("bg"), surface: v2("surface"), muted: v2("surface-muted"), border: v2("border"),
+          text: v2("text"), sub: v2("text-muted"), ink: v2("ink"), "on-ink": v2("on-ink"),
+          brand: v2("brand"), "on-brand": v2("on-brand"), accent: v2("accent"),
+          success: v2("success"), warning: v2("warning"), danger: v2("danger"),
+        },
         "brand-primary": v("primary"),
         "brand-primary-dark": v("primary-dark"),
         "brand-accent": v("accent"),
@@ -65,6 +73,7 @@ module.exports = {
         xl: "0.875rem",
       },
       fontFamily: {
+        head: ["var(--font-bai-jamjuree)", "var(--font-plex-thai)", "sans-serif"],
         sans: ["var(--font-noto-thai)", "var(--font-prompt)", "var(--font-plex-thai)", "var(--font-plex)", "sans-serif"],
       },
     },

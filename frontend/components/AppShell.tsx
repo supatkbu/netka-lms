@@ -22,6 +22,10 @@ import { PrivacyNoticeGate } from "@/components/PrivacyNoticeGate";
 import { Role } from "@/lib/role";
 import { getAllowedViews, getAppRoles } from "@/lib/dashboard-model";
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
+import { useUiV2 } from "@/lib/ui-v2";
+import { TopNav } from "@/components/v2/TopNav";
+import { AccountMenu } from "@/components/v2/AccountMenu";
+import { ADMIN_NAV_V2, TOP_NAV_V2 } from "@/components/v2/nav-v2";
 
 const ROLE_TABS: { role: Role; href: string; label: string }[] = [
   { role: "employee", href: "/dashboard", label: "พนักงาน" },
@@ -149,6 +153,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const appRoles = getAppRoles(session?.roles);
   const allowedViews = getAllowedViews(session?.roles);
 
+  const uiV2 = useUiV2();
   const [q, setQ] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -183,7 +188,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       ? effectiveUser.previewContext?.subjectName ?? session?.user?.name ?? "-"
       : session?.user?.name ?? "-";
   const viewedRoleLabel = activeTab === "employee" ? ROLE_LABEL.employee : ROLE_LABEL[activeTab];
-  const navGroups = NAV_BY_ROLE[activeTab];
+  const navGroups = uiV2 && activeTab === "admin" ? ADMIN_NAV_V2 : NAV_BY_ROLE[activeTab];
   const activeHref = findActiveHref(navGroups, pathname);
 
   const adminSearchConfig = pathname?.startsWith("/admin/discussion")
@@ -195,10 +200,76 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     (activeTab === "employee" || activeTab === "admin") &&
     !pathname?.startsWith("/admin/new-course") &&
     !pathname?.startsWith("/admin/permissions");
-  const search = (e: React.FormEvent) => {
-    e.preventDefault();
+  const search = (e?: React.FormEvent) => {
+    e?.preventDefault();
     router.push(q ? `${searchDestination}?q=${encodeURIComponent(q)}` : searchDestination);
   };
+
+  const logout = () => { window.location.href = "/api/auth/federated-logout"; };
+  const accountMenu = (
+    <AccountMenu
+      name={session?.user?.name ?? "-"}
+      activeRole={activeTab}
+      views={ROLE_TABS.filter((t) => allowedViews.includes(t.role))}
+      onLogout={logout}
+    />
+  );
+
+  if (uiV2 && activeTab !== "admin") {
+    return (
+      <div className="flex min-h-screen flex-col bg-v2-bg text-v2-text">
+        <IdleSessionGuard />
+        <PresenceHeartbeat />
+        <PrivacyNoticeGate />
+        <TopNav
+          items={TOP_NAV_V2[activeTab]}
+          pathname={pathname}
+          dark={activeTab === "executive"}
+          search={activeTab === "employee" ? { value: q, onChange: setQ, onSubmit: () => search(), placeholder: "ค้นหารายวิชา" } : undefined}
+          actions={
+            <>
+              {effectiveUser.canPreview && activeTab === "employee" && !effectiveUser.isPreviewing && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstEmployee = effectiveUser.employees[0];
+                    if (firstEmployee) { effectiveUser.setSelected(firstEmployee.userId); return; }
+                    effectiveUser.retryEmployeeList();
+                  }}
+                  disabled={effectiveUser.employeeListLoading}
+                  title={effectiveUser.employeeListError ?? "ดูข้อมูลในมุมมองพนักงาน"}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-[12px] bg-v2-muted px-3 text-[13px] font-medium text-v2-text disabled:cursor-wait disabled:opacity-60"
+                >
+                  <Eye size={14} aria-hidden="true" />
+                  {effectiveUser.employeeListLoading ? "กำลังโหลดรายชื่อ..." : effectiveUser.employeeListError ? "ลองโหลดพนักงานอีกครั้ง" : "ดูแทนพนักงาน"}
+                </button>
+              )}
+              <ThemeToggle />
+              <NotificationBell userId={session?.userId} ownerName={session?.user?.name ?? undefined} />
+              {accountMenu}
+            </>
+          }
+        />
+        <main className="min-w-0 flex-1">
+          {effectiveUser.isPreviewing && effectiveUser.previewContext && (
+            <div className="mx-auto max-w-[1360px] px-4 pt-6 md:px-6">
+              <EmployeePreviewBanner
+                employees={effectiveUser.employees}
+                selected={effectiveUser.selected}
+                onChange={effectiveUser.setSelected}
+                previewContext={effectiveUser.previewContext}
+                onExit={() => {
+                  effectiveUser.setSelected(null);
+                  router.push(isAdmin ? "/admin" : "/manager");
+                }}
+              />
+            </div>
+          )}
+          {children}
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="flex overflow-hidden" style={{ height: "100vh", background: "rgb(var(--c-surface))" }}>
@@ -268,14 +339,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     : "ดูแทนพนักงาน"}
               </button>
             )}
-            {isAdmin && (
+            {uiV2 && activeTab === "admin" && (
+              <Link href="/admin/new-course" className="hidden h-10 items-center rounded-[12px] bg-v2-brand px-4 text-[13px] font-semibold text-v2-on-brand sm:inline-flex">+ สร้างรายวิชา</Link>
+            )}
+            {isAdmin && !uiV2 && (
               <div className="hidden lg:flex rounded-lg p-1 gap-1" style={{ background: "rgb(var(--c-surface))" }}>
                 {ROLE_TABS.filter((t) => allowedViews.includes(t.role)).map((t) => <Link key={t.role} href={t.href} className="px-3 py-1 rounded-md text-xs font-semibold" style={{ background: activeTab === t.role ? "rgb(var(--c-card))" : "transparent", color: activeTab === t.role ? "rgb(var(--c-ink))" : "rgb(var(--c-muted))", boxShadow: activeTab === t.role ? "0 1px 3px rgba(0,0,0,0.08)" : "none" }}>{t.label}</Link>)}
               </div>
             )}
             <ThemeToggle />
             <NotificationBell userId={session?.userId} ownerName={session?.user?.name ?? undefined} />
-            <button onClick={() => { window.location.href = "/api/auth/federated-logout"; }} className="rounded-full flex items-center justify-center text-white" style={{ width: 32, height: 32, background: "rgb(var(--c-primary))" }} title="ออกจากระบบ" aria-label="ออกจากระบบ"><LogOut size={14} /></button>
+            {uiV2 ? accountMenu : <button onClick={logout} className="rounded-full flex items-center justify-center text-white" style={{ width: 32, height: 32, background: "rgb(var(--c-primary))" }} title="ออกจากระบบ" aria-label="ออกจากระบบ"><LogOut size={14} /></button>}
           </div>
         </div>
         <div className="flex-1 overflow-y-auto min-w-0">
