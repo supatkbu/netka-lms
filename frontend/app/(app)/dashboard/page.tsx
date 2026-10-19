@@ -20,6 +20,7 @@ import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
 import { formatDueStatusLabel, getDueStatus } from "@/lib/dueStatus";
 import { averagePathProgress, bangkokDateKey, buildDashboardEnrollments, dashboardCourseHref, deriveDashboardDeadlines, finiteNumber, getAppRoles, POINTS_POLICY_TEXT, profileInitials, safePercent } from "@/lib/dashboard-model";
 import { courseName } from "@/lib/course-name";
+import { badgeStatusLabel, criterionStatusLabel, ownerLabel, readinessOverallLabel } from "@/lib/enum-labels";
 
 const MONTH_NAMES_TH = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
 // Same pagination pattern already used by catalog/page.tsx's "รายวิชาทั้งหมด"
@@ -1244,7 +1245,7 @@ export default function DashboardPage() {
               )}
               <div className="flex items-center justify-between gap-2 mb-2">
                 <div className="text-[14px] font-semibold text-ink">รายการตรวจสอบความพร้อมในสายอาชีพ</div>
-                {readiness && <Pill tone={readiness.overallStatus === "APPROVED" ? "teal" : readiness.overallStatus === "READY_FOR_REVIEW" ? "amber" : "neutral"}>{readiness.overallStatus}</Pill>}
+                {readiness && <Pill tone={readiness.overallStatus === "APPROVED" ? "teal" : readiness.overallStatus === "READY_FOR_REVIEW" ? "amber" : "neutral"}>{readinessOverallLabel(readiness.overallStatus)}</Pill>}
               </div>
               {readiness && (
                 <div className="grid grid-cols-1 gap-2">
@@ -1252,9 +1253,9 @@ export default function DashboardPage() {
                     <div key={criterion.key} className="rounded-xl border border-gray-100 p-3 text-[13px]">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-ink">{criterion.requirement}</span>
-                        <Pill tone={criterion.status === "MET" ? "teal" : criterion.status === "IN_PROGRESS" || criterion.status === "PENDING" ? "amber" : "neutral"}>{criterion.status}</Pill>
+                        <Pill tone={criterion.status === "MET" ? "teal" : criterion.status === "IN_PROGRESS" || criterion.status === "PENDING" ? "amber" : "neutral"}>{criterionStatusLabel(criterion.status)}</Pill>
                       </div>
-                      <div className="mt-1 text-muted">ผู้รับผิดชอบ: {criterion.owner} · ปัจจุบัน: {criterion.currentValue}</div>
+                      <div className="mt-1 text-muted">ผู้รับผิดชอบ: {ownerLabel(criterion.owner)} · ปัจจุบัน: {criterion.currentValue}</div>
                       <div className="mt-1 text-ink">ขั้นตอนถัดไป: {criterion.nextAction}</div>
                     </div>
                   ))}
@@ -1392,7 +1393,7 @@ export default function DashboardPage() {
                       title={b.earned && b.earnedAt ? `ได้รับเมื่อ ${new Date(b.earnedAt).toLocaleDateString("th-TH")}` : `${b.description} — ${b.progressCurrent}/${b.progressRequired}`}
                       className={`text-[13px] font-semibold px-2 py-1 rounded-full ${b.earned ? "bg-tealbg text-teal" : "bg-gray-100 text-gray-400"}`}
                     >
-                      <span>{b.label}</span><span className="ml-1 text-[13px]">{b.status} · {b.progressCurrent}/{b.progressRequired}</span>
+                      <span>{b.label}</span><span className="ml-1 text-[13px]">{badgeStatusLabel(b.status)} · {b.progressCurrent}/{b.progressRequired}</span>
                     </span>
                   ))}
                 </div>

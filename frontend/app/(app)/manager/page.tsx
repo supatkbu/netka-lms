@@ -242,7 +242,7 @@ export default function ManagerPage() {
       ["ชั่วโมงการเรียน", summary.learningHours],
       ...summary.individualProgress.map((r) => [
         `${safeDisplayName(r.userDisplayName)} — ${r.courseCode}`,
-        `${r.progressPercent}% (${r.status})`,
+        `${r.progressPercent}% (${statusMeta(r).label})`,
       ]),
     ]);
   };
