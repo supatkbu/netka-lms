@@ -41,9 +41,9 @@ const LEVEL_STYLE: Record<DecisionLevel, string> = {
 };
 const LEVEL_TEXT: Record<DecisionLevel, string> = { urgent: "text-v2-danger", important: "text-v2-warning", opportunity: "text-v2-accent" };
 const HEAT_STYLE = {
-  success: "bg-v2-success/20 text-v2-success",
-  warning: "bg-v2-warning/20 text-v2-warning",
-  danger: "bg-v2-danger/20 text-v2-danger",
+  success: "bg-v2-success/10 text-v2-success",
+  warning: "bg-v2-warning/10 text-v2-warning",
+  danger: "bg-v2-danger/10 text-v2-danger",
   none: "bg-v2-muted text-v2-sub",
 } as const;
 

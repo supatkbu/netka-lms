@@ -36,10 +36,10 @@ const CARD = "rounded-[20px] border border-v2-border bg-v2-surface p-6";
 const H2 = "v2-head text-[20px] font-semibold";
 const BTN = "inline-flex min-h-[40px] items-center rounded-[10px] bg-v2-muted px-4 text-[14px] font-medium hover:bg-v2-border";
 const HEALTH_BADGE: Record<MemberHealth, string> = {
-  urgent: "bg-v2-danger/15 text-v2-danger",
-  "at-risk": "bg-v2-danger/15 text-v2-danger",
-  watch: "bg-v2-warning/15 text-v2-warning",
-  normal: "bg-v2-success/15 text-v2-success",
+  urgent: "bg-v2-danger/10 text-v2-danger",
+  "at-risk": "bg-v2-danger/10 text-v2-danger",
+  watch: "bg-v2-warning/10 text-v2-warning",
+  normal: "bg-v2-success/10 text-v2-success",
 };
 
 function lastActivityText(iso?: string): string {

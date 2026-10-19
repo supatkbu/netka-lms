@@ -78,7 +78,7 @@ export function AdminHomeV2({ overview }: { overview: AdminOverview }) {
         <section className={CARD} aria-labelledby="v2-pipeline">
           <h2 id="v2-pipeline" className={H2}>สายการผลิตรายวิชา</h2>
           <p className="mt-1 text-[13px] text-v2-sub">กดแต่ละขั้นเพื่อดูรายวิชาในขั้นนั้น</p>
-          <ol className="mt-4 grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(110px, 1fr))" }}>
+          <ol className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
             {PIPELINE_STAGES.map((s, i) => (
               <li key={s.key} className="relative">
                 <Link href={`/admin/courses?status=${s.key}`} className="flex h-full flex-col items-center rounded-[14px] border border-v2-border bg-v2-muted px-2 py-3 text-center hover:border-v2-sub">

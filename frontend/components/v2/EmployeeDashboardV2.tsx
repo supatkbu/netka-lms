@@ -51,8 +51,8 @@ const STATUS_TONE: Record<CourseCardStatus, string> = {
   "not-started": "text-v2-sub",
 };
 const TODO_TONE: Record<TodoTone, string> = {
-  danger: "bg-v2-danger/15 text-v2-danger",
-  warning: "bg-v2-warning/15 text-v2-warning",
+  danger: "bg-v2-danger/10 text-v2-danger",
+  warning: "bg-v2-warning/10 text-v2-warning",
   accent: "bg-v2-accent/15 text-v2-accent",
   neutral: "bg-v2-muted text-v2-sub",
 };

@@ -16,10 +16,12 @@ html.ui-v2 {
   --v2-success: 30 122 70;
   --v2-warning: 161 92 0;
   --v2-danger: 158 11 34;
-  --v2-font-head: var(--font-bai-jamjuree), var(--font-plex-thai), sans-serif;
-  --v2-font-body: var(--font-plex-thai), var(--font-noto-thai), sans-serif;
+  /* Executive header band: stays dark in both themes (--v2-ink flips to light in dark mode). */
+  --v2-band: 22 24 29;
+  --v2-on-band: 242 241 236;
 }
 html.ui-v2.dark {
+  --v2-band: 31 35 43;
   --v2-bg: 18 20 24;
   --v2-surface: 28 31 38;
   --v2-surface-muted: 37 41 50;
@@ -35,7 +37,10 @@ html.ui-v2.dark {
   --v2-warning: 240 168 74;
   --v2-danger: 255 122 138;
 }
+/* next/font puts its --font-* variables on <body>, so the stacks are defined here, not on <html>. */
 html.ui-v2 body {
+  --v2-font-head: var(--font-bai-jamjuree), var(--font-plex-thai), sans-serif;
+  --v2-font-body: var(--font-plex-thai), var(--font-noto-thai), sans-serif;
   font-family: var(--v2-font-body);
   background: rgb(var(--v2-bg));
   color: rgb(var(--v2-text));

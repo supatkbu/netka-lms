@@ -1,8 +1,8 @@
 export interface LinePoint { label: string; value: number | null; /** drawn as a hollow dot (period still open) */ open?: boolean }
 
-const W = 600;
-const H = 230;
-const PAD = { l: 46, r: 16, t: 14, b: 32 };
+const W = 420;
+const H = 210;
+const PAD = { l: 40, r: 12, t: 18, b: 28 };
 
 /** 0–100% line chart with full Y labels (0/50/100), a dashed target line and
  *  hollow dots for open periods. A gap (null) breaks the line instead of drawing 0. */
@@ -33,7 +33,7 @@ export function LineChart({
       {[0, 50, 100].map((t) => (
         <g key={t}>
           <line x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} className="stroke-v2-border" strokeWidth={1} />
-          <text x={PAD.l - 8} y={y(t) + 4} textAnchor="end" fontSize={12} className="fill-v2-sub">{t}%</text>
+          <text x={PAD.l - 8} y={y(t) + 4} textAnchor="end" fontSize={11} className="fill-v2-sub">{t}%</text>
         </g>
       ))}
       {target !== undefined && (
@@ -55,7 +55,7 @@ export function LineChart({
               <text x={x(i)} y={y(p.value) - 11} textAnchor="middle" fontSize={11} fontWeight={600} className="fill-v2-text">{p.value}%{p.open ? "*" : ""}</text>
             </>
           )}
-          <text x={x(i)} y={H - 10} textAnchor="middle" fontSize={12} className="fill-v2-sub">{p.label}</text>
+          <text x={x(i)} y={H - 8} textAnchor="middle" fontSize={11} className="fill-v2-sub">{p.label}</text>
         </g>
       ))}
     </svg>

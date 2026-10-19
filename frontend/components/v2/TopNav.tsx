@@ -38,9 +38,9 @@ export function TopNav({
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
   }, []);
 
-  const band = dark ? "bg-v2-ink text-v2-on-ink" : "bg-v2-surface text-v2-text";
-  const linkIdle = dark ? "text-v2-on-ink/75 hover:bg-v2-on-ink/10" : "text-v2-sub hover:bg-v2-muted hover:text-v2-text";
-  const linkOn = dark ? "bg-v2-on-ink text-v2-ink" : "bg-v2-ink text-v2-on-ink";
+  const band = dark ? "bg-v2-band text-v2-on-band" : "bg-v2-surface text-v2-text";
+  const linkIdle = dark ? "text-v2-on-band/75 hover:bg-v2-on-band/10" : "text-v2-sub hover:bg-v2-muted hover:text-v2-text";
+  const linkOn = dark ? "bg-v2-on-band text-v2-band" : "bg-v2-ink text-v2-on-ink";
   const childActive = (it: TopNavItem) => it.children?.some((c) => c.href === active);
 
   return (
@@ -55,7 +55,7 @@ export function TopNav({
         >
           {drawer ? <X size={20} /> : <Menu size={20} />}
         </button>
-        <Link href="/" className="shrink-0" aria-label="netka academy หน้าแรก">
+        <Link href="/" className={`shrink-0 ${dark ? "rounded-[8px] bg-white px-2 py-0.5" : ""}`} aria-label="netka academy หน้าแรก">
           <NetkaLogo height={32} />
         </Link>
 

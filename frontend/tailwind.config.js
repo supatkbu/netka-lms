@@ -55,6 +55,7 @@ module.exports = {
           text: v2("text"), sub: v2("text-muted"), ink: v2("ink"), "on-ink": v2("on-ink"),
           brand: v2("brand"), "on-brand": v2("on-brand"), accent: v2("accent"),
           success: v2("success"), warning: v2("warning"), danger: v2("danger"),
+          band: v2("band"), "on-band": v2("on-band"),
         },
         "brand-primary": v("primary"),
         "brand-primary-dark": v("primary-dark"),

@@ -9,7 +9,7 @@ export function AdminViewBar() {
   const { isPreviewing, managers, selected, setSelected } = useEffectiveManagerId();
   if (!isPreviewing) return null;
   return (
-    <div role="region" aria-label="ดูในฐานะแอดมิน" className="border-b border-v2-warning/40 bg-v2-warning/15 text-v2-text">
+    <div role="region" aria-label="ดูในฐานะแอดมิน" className="border-b border-v2-warning/40 bg-v2-warning/20 text-v2-text">
       <div className="mx-auto flex max-w-[1360px] flex-wrap items-center gap-2 px-4 py-2 text-[13px] md:px-6">
         <Eye size={15} aria-hidden="true" />
         {managers.length === 0 ? (
