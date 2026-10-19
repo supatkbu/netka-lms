@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Controller, Get, Post, Patch, Delete, Param, Body, Module, UseGuards, Req, Query, ForbiddenException, NotFoundException } from "@nestjs/common";
 import { sumLessonMinutesByCourse } from "./lesson-minutes";
+import { effectivePassScore } from "./effective-pass-score";
 import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
 import { In, Repository } from "typeorm";
 import { IsArray, IsDateString, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, Max, Min } from "class-validator";
@@ -505,10 +506,23 @@ export class CoursesService {
     const metas = await this.courseMetaRepo.find();
     const metaById = new Map(metas.map((m: CourseMeta) => [m.courseId, m]));
     const minutes = await this.lessonMinutesByCourse();
-    return real.map((c: any) => ({
-      ...mapMoodleCourse(c, metaById.get(String(c.id)), real),
-      lessonMinutes: minutes.get(String(c.id)) ?? 0,
-    }));
+    const quizzesByCourse = await this.quizzesByCourse();
+    return real.map((c: any) => {
+      const mapped = mapMoodleCourse(c, metaById.get(String(c.id)), real);
+      return {
+        ...mapped,
+        passScore: effectivePassScore(metaById.get(String(c.id))?.passScore, quizzesByCourse.get(String(c.id)) ?? []),
+        lessonMinutes: minutes.get(String(c.id)) ?? 0,
+      };
+    });
+  }
+
+  // Exams per course (pass mark + publish state), see effective-pass-score.ts.
+  private async quizzesByCourse() {
+    const quizzes = await this.quizRepo.find({ select: { courseId: true, passScore: true, status: true } });
+    const byCourse = new Map<string, { passScore: number; status?: string }[]>();
+    for (const q of quizzes) (byCourse.get(q.courseId) ?? byCourse.set(q.courseId, []).get(q.courseId)!).push(q);
+    return byCourse;
   }
 
   // Sum of every lesson's durationMinutes, per course (see lesson-minutes.ts).
@@ -890,7 +904,12 @@ export class CoursesService {
     ]);
     const meta = await this.courseMetaRepo.findOneBy({ courseId });
     const minutes = await this.lessonMinutesByCourse();
-    return { ...mapMoodleCourse(courses[0], meta ?? undefined, allCourses), lessonMinutes: minutes.get(String(courses[0].id)) ?? 0 };
+    const quizzes = (await this.quizzesByCourse()).get(String(courses[0].id)) ?? [];
+    return {
+      ...mapMoodleCourse(courses[0], meta ?? undefined, allCourses),
+      passScore: effectivePassScore(meta?.passScore, quizzes),
+      lessonMinutes: minutes.get(String(courses[0].id)) ?? 0,
+    };
   }
 
   async getVisibleCourse(courseId: string, userId?: string, isAdmin = false) {
