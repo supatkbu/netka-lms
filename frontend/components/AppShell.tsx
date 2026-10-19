@@ -225,7 +225,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <TopNav
           items={TOP_NAV_V2[activeTab]}
           pathname={pathname}
-          dark={activeTab === "executive"}
           search={activeTab === "employee" ? { value: q, onChange: setQ, onSubmit: () => search(), placeholder: "ค้นหารายวิชา" } : undefined}
           actions={
             <>

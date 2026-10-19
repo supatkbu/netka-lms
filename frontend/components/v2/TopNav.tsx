@@ -19,7 +19,7 @@ export function TopNav({
 }: {
   items: TopNavItem[];
   pathname: string | null | undefined;
-  /** Dark header band marks the executive context. */
+  /** Optional dark band (spec suggested it for the executive view; currently unused so every role shares one header colour). */
   dark?: boolean;
   search?: { value: string; onChange: (v: string) => void; onSubmit: () => void; placeholder: string };
   actions: React.ReactNode;
