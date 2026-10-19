@@ -316,7 +316,7 @@ export default function AdminPage() {
               ))}
             </select>
             <div className="text-[11px] text-muted">
-              ผู้เรียนต้องผ่านรายวิชานี้ก่อนจึงจะลงทะเบียนรายวิชาใหม่ได้ (บังคับจริงที่ backend)
+              ผู้เรียนต้องผ่านรายวิชานี้ก่อนจึงจะลงทะเบียนรายวิชาใหม่ได้
             </div>
 
             <label className="text-xs font-semibold text-ink mt-2">คำอธิบายรายวิชา</label>

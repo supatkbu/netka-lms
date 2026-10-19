@@ -106,7 +106,7 @@ export default function AdminSettingsPage() {
         <div className="flex items-start gap-2 rounded-lg bg-gray-50 px-3 py-2 mb-3">
           <Info size={14} className="text-muted mt-0.5 shrink-0" />
           <p className="text-[11.5px] text-muted leading-relaxed">
-            ตอนนี้ระบบส่งแจ้งเตือนจริงได้เฉพาะ in-app (กระดิ่ง) — email/LINE เป็นค่าตั้งไว้ล่วงหน้ารอต่อยอด ยังไม่มีการส่งจริง
+            ขณะนี้ระบบส่งการแจ้งเตือนผ่านไอคอนกระดิ่งในระบบเท่านั้น การส่งทางอีเมลและ LINE ยังไม่เปิดใช้งาน
           </p>
         </div>
         {[

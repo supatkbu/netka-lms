@@ -251,7 +251,7 @@ export function PracticalBuilderStep({
                     onChange={(tags) => setForm((f) => ({ ...f, skillTags: tags }))}
                   />
                   <div className="text-[10.5px] text-muted mt-1">
-                    ผูกกิจกรรมนี้กับทักษะ — คะแนนที่ตรวจแล้วจะถูกนำไปคำนวณ Skill Gap ของผู้เรียนด้วย (Workflow 21)
+                    ผูกกิจกรรมนี้กับทักษะ — คะแนนที่ตรวจแล้วจะถูกนำไปคำนวณช่องว่างทักษะของผู้เรียนด้วย
                   </div>
                 </div>
 

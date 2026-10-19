@@ -68,8 +68,8 @@ export default function AdminSkillTargetsPage() {
         <div className="text-xl font-bold text-ink">ตั้ง Target Level ทักษะต่อตำแหน่ง</div>
       </div>
       <div className="text-[12.5px] text-muted mb-6">
-        กำหนดระดับทักษะเป้าหมาย (0-100) ต่อคู่ตำแหน่ง+ทักษะ — Skill Gap Engine (Workflow 21) จะใช้ค่านี้เทียบกับ
-        Proficiency Score จริงของพนักงานแต่ละคน แทนค่าเริ่มต้น 70% ที่ใช้เมื่อยังไม่ได้ตั้งค่า
+        กำหนดระดับทักษะเป้าหมาย (0-100) ต่อคู่ตำแหน่ง+ทักษะ — ระบบวิเคราะห์ช่องว่างทักษะจะใช้ค่านี้เทียบกับ
+        คะแนนความชำนาญจริงของพนักงานแต่ละคน แทนค่าเริ่มต้น 70% ที่ใช้เมื่อยังไม่ได้ตั้งค่า
       </div>
 
       <div className="rounded-xl border border-gray-200 p-4 mb-6">

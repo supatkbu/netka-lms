@@ -141,8 +141,7 @@ export default function AdminAssignCoursePage() {
     <div className="p-8 max-w-3xl mx-auto">
       <h1 className="font-bold text-2xl text-ink mb-1">มอบหมายรายวิชา</h1>
       <p className="text-[13px] text-muted mb-6">
-        มอบหมายรายวิชาให้พนักงาน ทั้งองค์กร — เลือกกลุ่มเป้าหมายเป็นแผนก/ตำแหน่ง/Role/รายบุคคลก็ได้
-        เดิมหัวหน้างานเป็นผู้มอบหมายให้ทีมตัวเอง ตอนนี้เปลี่ยนมาเป็น admin มอบหมายทั้งหมดแทน
+        มอบหมายรายวิชาให้พนักงานทั้งองค์กร — เลือกกลุ่มเป้าหมายเป็นแผนก/ตำแหน่ง/Role/รายบุคคลก็ได้
       </p>
 
       <form onSubmit={handleAssign} className="flex flex-col gap-3 p-5 rounded-2xl border border-gray-200 bg-white">

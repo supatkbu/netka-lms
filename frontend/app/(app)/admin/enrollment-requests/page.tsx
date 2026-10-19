@@ -84,8 +84,7 @@ export default function AdminEnrollmentRequestsPage() {
     <div className="p-8 max-w-3xl mx-auto">
       <h1 className="font-bold text-2xl text-ink mb-1">อนุมัติคำขอลงทะเบียน</h1>
       <p className="text-[13px] text-muted mb-6">
-        คำขอลงทะเบียนเรียนที่ต้องอนุมัติ ทั้งองค์กร (ทุกทีม) — เดิมหัวหน้างานเป็นผู้อนุมัติของทีมตัวเอง
-        ตอนนี้เปลี่ยนมาเป็น admin อนุมัติทั้งหมดแทน
+        คำขอลงทะเบียนเรียนที่รออนุมัติ ของทั้งองค์กร (ทุกทีม)
       </p>
 
       <div className="rounded-2xl border border-gray-200 bg-white p-5">

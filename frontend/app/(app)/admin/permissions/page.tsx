@@ -355,7 +355,7 @@ export default function AdminPermissionsPage() {
       {tab === "role-default" && (
         <>
           <p className="text-[13px] text-muted mb-5">
-            แก้ไขสิทธิ์เริ่มต้นของแต่ละ Role โดยตรง (Workflow 7 "กำหนด Permission Default") — มีผลกับผู้ใช้ทุกคนใน Role
+            แก้ไขสิทธิ์เริ่มต้นของแต่ละ Role โดยตรง — มีผลกับผู้ใช้ทุกคนใน Role
             นั้นทันที ยกเว้นคนที่มีการปรับพิเศษรายบุคคลไว้แล้ว (แท็บ "ปรับสิทธิ์รายบุคคล" ซึ่งมีผลเหนือกว่าเสมอ)
           </p>
           {permError && <div className="text-[12px] text-red bg-redbg rounded-lg px-3 py-2 mb-4">{permError}</div>}

@@ -354,7 +354,7 @@ export default function TeamMembersPage() {
 
               {memberSkillGaps.length > 0 && (
                 <div className="rounded-xl bg-[#F5F6F8] p-3 mb-4">
-                  <div className="text-[11px] font-bold text-ink mb-2">ประเมินทักษะลูกทีม (Workflow 21)</div>
+                  <div className="text-[11px] font-bold text-ink mb-2">ประเมินทักษะลูกทีม</div>
                   <div className="flex flex-col gap-2">
                     <select
                       value={evalSkill}
@@ -438,8 +438,8 @@ export default function TeamMembersPage() {
                 </div>
               ) : (
                 <div className="rounded-xl bg-[#F5F6F8] p-3 mb-4 text-[11.5px] text-muted">
-                  Skill Heatmap รายทักษะ ยังไม่มีข้อมูลจริงรองรับ — พนักงานคนนี้ยังไม่เคยทำแบบทดสอบของรายวิชาที่มีการแท็ก
-                  ทักษะ/ทักษะย่อยรายข้อ (เช่น NDPP101) จึงยังไม่แสดง Heatmap หรือกราฟเรดาร์ตามภาพตัวอย่าง
+                  ยังไม่มีข้อมูลทักษะรายด้านของพนักงานคนนี้ — จะแสดงแผนผังทักษะเมื่อพนักงานทำแบบทดสอบ
+                  ของรายวิชาที่ผูกกับทักษะแล้ว
                 </div>
               )}
 
