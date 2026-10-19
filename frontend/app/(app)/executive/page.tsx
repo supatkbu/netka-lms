@@ -13,6 +13,8 @@ import {
 import { api, CourseCategory, DEPARTMENTS, ExecutiveSummary } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
 import { AtRiskMembersList, GroupScoreDisplay } from "@/components/ui/GroupScorePanel";
+import { useUiV2 } from "@/lib/ui-v2";
+import { ExecutiveDashboardV2 } from "@/components/v2/ExecutiveDashboardV2";
 
 const COMPLIANCE_META: Record<
   ExecutiveSummary["employeeResults"][number]["complianceStatus"],
@@ -69,6 +71,8 @@ function TeamKpi({ label, value }: { label: string; value: string }) {
 }
 
 export default function ExecutivePage() {
+  const uiV2 = useUiV2();
+  const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const [dateRange, setDateRange] = useState("last-quarter");
   const [department, setDepartment] = useState("");
   const [product, setProduct] = useState("");
@@ -108,6 +112,10 @@ export default function ExecutivePage() {
       .then(setDeptCompetency)
       .finally(() => setCompetencyLoading(false));
   }, [department]);
+
+  useEffect(() => {
+    if (summary) setLoadedAt(new Date());
+  }, [summary]);
 
   const radarData = deptCompetency.map((c) => ({ skill: c.competencyName, readiness: c.avgReadiness }));
 
@@ -220,6 +228,23 @@ export default function ExecutivePage() {
         COMPLIANCE_META[e.complianceStatus].label,
       ]),
     ]);
+
+  if (uiV2) {
+    return (
+      <ExecutiveDashboardV2
+        summary={summary}
+        dateRange={dateRange}
+        department={department}
+        product={product}
+        departments={DEPARTMENTS}
+        onDateRange={setDateRange}
+        onDepartment={setDepartment}
+        onProduct={setProduct}
+        loadedAt={loadedAt}
+        onExport={exportReport}
+      />
+    );
+  }
 
   return (
     <div className="p-8 max-w-6xl mx-auto">
