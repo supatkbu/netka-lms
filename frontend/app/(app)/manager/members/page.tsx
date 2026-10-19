@@ -195,8 +195,8 @@ export default function TeamMembersPage() {
                   <th className="py-2">ตำแหน่ง</th>
                   <th className="py-2">รายวิชาล่าสุด</th>
                   <th className="py-2">Skill Gap</th>
-                  <th className="py-2">บังคับ</th>
-                  <th className="py-2">ความคืบหน้า</th>
+                  <th className="py-2" title="สัดส่วนรายวิชาบังคับที่ผ่านแล้ว จากรายวิชาบังคับทั้งหมดของพนักงานคนนี้ (ไม่ใช่เฉพาะรายวิชาล่าสุด)">บังคับผ่าน (ทุกวิชา)</th>
+                  <th className="py-2" title="ค่าเฉลี่ยความคืบหน้าของทุกรายวิชาที่ลงทะเบียน (ไม่ใช่เฉพาะรายวิชาล่าสุด)">ความคืบหน้าเฉลี่ย (ทุกวิชา)</th>
                   <th className="py-2">สถานะ</th>
                   <th className="py-2">กิจกรรมล่าสุด</th>
                   <th className="py-2 pr-5">การดำเนินการ</th>
@@ -224,6 +224,7 @@ export default function TeamMembersPage() {
                       <div className="rounded-full h-1.5 w-20" style={{ background: "#EEF0F3" }}>
                         <div className="rounded-full h-1.5" style={{ width: `${r.avgProgress}%`, background: "#0F766E" }} />
                       </div>
+                      <div className="text-[10.5px] text-muted mt-0.5">{r.avgProgress}%</div>
                     </td>
                     <td className="py-3">
                       <Pill tone={HEALTH_META[r.health].tone}>{HEALTH_META[r.health].label}</Pill>

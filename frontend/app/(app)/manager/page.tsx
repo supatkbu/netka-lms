@@ -1060,7 +1060,7 @@ export default function ManagerPage() {
                       (Lesson/Assessment/Lab/Manager Assessment), แสดงคู่กับแถบด้านบน
                       ไม่ได้แทนที่: เกณฑ์ผ่านวิชาจริงยังอิงจาก progressPercent/status เดิม */}
                   <div className="text-[10px] text-muted mt-0.5" title="Overall Progress ถ่วงน้ำหนัก: Lesson/Assessment/Lab/ผลประเมินหัวหน้า">
-                    Overall {r.weightedOverallProgress}%
+                    ถ่วงน้ำหนัก {r.weightedOverallProgress}%
                   </div>
                 </div>
                 <div className="w-24 text-[11.5px] text-muted" title="คะแนนล่าสุด · คะแนนสูงสุด">{scoreLabel(r)}</div>

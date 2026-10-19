@@ -10,6 +10,7 @@ import { CoursesService } from "../courses/courses.module";
 import { ContentService } from "../content/content.service";
 import { displayName, KeycloakAdminClient } from "../common/keycloak/keycloak-admin.client";
 import { EXCLUDED_ANALYTICS_USER_IDS } from "../common/excluded-analytics-users";
+import { courseProgressPercent } from "../common/course-progress";
 import { AuditService } from "../audit/audit.service";
 import { DepartmentService } from "../department/department.service";
 import { ProgressService } from "../progress/progress.service";
@@ -815,7 +816,7 @@ export class TeamService {
             courseId: e.courseId,
             courseCode: course?.code ?? e.courseId,
             courseTitle: course?.title ?? "-",
-            progressPercent: e.progressPercent ?? (e.status === "passed" ? 100 : 0),
+            progressPercent: courseProgressPercent(e.status, e.progressPercent, weighted.lesson.percent),
             weightedOverallProgress: weighted.overallPercent,
             latestScore: latest?.score,
             bestScore: memberAttempts.length ? Math.max(...memberAttempts.map((a) => a.score)) : undefined,
