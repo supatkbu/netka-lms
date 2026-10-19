@@ -63,6 +63,13 @@ describe("EmployeeDashboardV2", () => {
     expect(container.textContent).not.toMatch(/NOT_READY|NOT_CONFIGURED|LOCKED|UNLOCKED|MANAGER/);
   });
 
+  it("puts a space after คุณ only before a Latin name", () => {
+    const { rerender } = render(<EmployeeDashboardV2 {...props} displayName="admin Test" />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("สวัสดีตอนเช้า คุณ admin Test");
+    rerender(<EmployeeDashboardV2 {...props} displayName="สมชาย" />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("สวัสดีตอนเช้า คุณสมชาย");
+  });
+
   it("has no detectable accessibility violations", async () => {
     const { container } = render(<EmployeeDashboardV2 {...props} />);
     const result = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });

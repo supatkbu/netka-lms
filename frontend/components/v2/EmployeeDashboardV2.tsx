@@ -175,7 +175,7 @@ export function EmployeeDashboardV2(p: EmployeeDashboardV2Props) {
     <div className="mx-auto flex max-w-[1360px] flex-col gap-6 px-4 py-6 md:px-6">
       <header>
         <div className="text-[13px] text-v2-sub">{p.dateText}</div>
-        <h1 className="v2-head text-[28px] font-semibold leading-tight">{p.greeting}{p.displayName ? ` คุณ${p.displayName}` : ""}</h1>
+        <h1 className="v2-head text-[28px] font-semibold leading-tight">{p.greeting}{p.displayName ? ` คุณ${/^[A-Za-z]/.test(p.displayName) ? " " : ""}${p.displayName}` : ""}</h1>
         {p.subtitle && <div className="text-[15px] text-v2-sub">{p.subtitle}</div>}
       </header>
 
