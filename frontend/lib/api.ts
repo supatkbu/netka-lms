@@ -1293,6 +1293,7 @@ export interface TeamDashboardSummary {
     // แทนที่: เกณฑ์ผ่านวิชา/certificate จริงยังใช้ progressPercent/status เดิม
     weightedOverallProgress: number;
     latestScore?: number;
+    bestScore?: number;
     passScore?: number;
     dueDate?: string;
     type: "self" | "assigned";

@@ -3,6 +3,7 @@ export type ProgressTone = "teal" | "amber" | "red";
 export interface ProgressStatusRow {
   status: string;
   latestScore?: number;
+  bestScore?: number;
   passScore?: number;
 }
 
@@ -21,4 +22,13 @@ export function statusMeta(r: ProgressStatusRow): { label: string; tone: Progres
   return notYetPassed
     ? { label: "ยังไม่ผ่านการทดสอบ", tone: "red", isOverdue: false }
     : { label: "กำลังเรียน", tone: "amber", isOverdue: false };
+}
+
+// "คะแนนล่าสุด" alone contradicts a "เสร็จแล้ว" badge when the learner passed
+// earlier and then retook the exam with a lower score. Show the best score
+// beside the latest one whenever they differ.
+export function scoreLabel(r: ProgressStatusRow): string {
+  if (r.latestScore === undefined) return "-";
+  if (r.bestScore !== undefined && r.bestScore !== r.latestScore) return `${r.latestScore}% · สูงสุด ${r.bestScore}%`;
+  return `${r.latestScore}%`;
 }

@@ -14,7 +14,7 @@ import { ManagerPreviewBanner } from "@/components/ui/ManagerPreviewBanner";
 import { KebabMenu, KebabMenuItem } from "@/components/ui/KebabMenu";
 import { Combobox } from "@/components/ui/Combobox";
 import { useEffectiveManagerId } from "@/lib/useEffectiveManagerId";
-import { statusMeta } from "@/lib/progressStatus";
+import { scoreLabel, statusMeta } from "@/lib/progressStatus";
 import { safeDisplayName } from "@/lib/displayName";
 import { useAsyncData } from "@/hooks/useAsyncData";
 import { SkeletonCards, SkeletonRows } from "@/components/ui/Skeleton";
@@ -779,7 +779,7 @@ export default function ManagerPage() {
                           <div className="text-[11px] text-muted">{r.courseTitle}</div>
                         </td>
                         <td className="py-1.5">{r.progressPercent}%</td>
-                        <td className="py-1.5">{r.latestScore != null ? `${r.latestScore}%` : "-"}{r.totalAttempts > 0 && <span className="text-[10.5px] text-muted"> (ทำ {r.totalAttempts} ครั้ง)</span>}</td>
+                        <td className="py-1.5">{scoreLabel(r)}{r.totalAttempts > 0 && <span className="text-[10.5px] text-muted"> (ทำ {r.totalAttempts} ครั้ง)</span>}</td>
                         <td className="py-1.5">{r.dueDate ?? "-"}</td>
                         <td className="py-1.5"><Pill tone={meta.tone}>{meta.label}</Pill></td>
                       </tr>
@@ -1063,7 +1063,7 @@ export default function ManagerPage() {
                     Overall {r.weightedOverallProgress}%
                   </div>
                 </div>
-                <div className="w-12 text-[11.5px] text-muted">{r.latestScore != null ? `${r.latestScore}%` : "-"}</div>
+                <div className="w-24 text-[11.5px] text-muted" title="คะแนนล่าสุด · คะแนนสูงสุด">{scoreLabel(r)}</div>
                 <div className="w-16 text-[11.5px] text-muted" title="จำนวนครั้งที่ทำแบบทดสอบทั้งหมด">
                   ทำ {r.totalAttempts} ครั้ง
                 </div>

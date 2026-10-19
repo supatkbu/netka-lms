@@ -103,6 +103,7 @@ export interface TeamDashboardSummary {
     progressPercent: number;
     weightedOverallProgress: number;
     latestScore?: number;
+    bestScore?: number;
     passScore?: number;
     dueDate?: string;
     type: "self" | "assigned";
@@ -817,6 +818,7 @@ export class TeamService {
             progressPercent: e.progressPercent ?? (e.status === "passed" ? 100 : 0),
             weightedOverallProgress: weighted.overallPercent,
             latestScore: latest?.score,
+            bestScore: memberAttempts.length ? Math.max(...memberAttempts.map((a) => a.score)) : undefined,
             passScore: course?.passScore,
             dueDate: e.dueDate,
             type: e.type,

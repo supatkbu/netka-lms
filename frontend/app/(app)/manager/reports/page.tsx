@@ -10,7 +10,7 @@ import { GroupScoreDisplay } from "@/components/ui/GroupScorePanel";
 import { ManagerPreviewBanner } from "@/components/ui/ManagerPreviewBanner";
 import { Combobox } from "@/components/ui/Combobox";
 import { useEffectiveManagerId } from "@/lib/useEffectiveManagerId";
-import { statusMeta } from "@/lib/progressStatus";
+import { scoreLabel, statusMeta } from "@/lib/progressStatus";
 import { safeDisplayName } from "@/lib/displayName";
 
 const HEALTH_META: Record<MemberHealth, { label: string; tone: "teal" | "amber" | "red" | "neutral" }> = {
@@ -90,13 +90,14 @@ export default function ManagerReportsPage() {
       ["จำนวนครั้งที่ทำแบบทดสอบรวม", memberTotalAttempts],
       ["จำนวนครั้งที่ถูกรีเซ็ตรวม", memberTotalResets],
       [],
-      ["รหัสวิชา", "ชื่อรายวิชา", "สถานะ", "ความคืบหน้า %", "คะแนนล่าสุด", "จำนวนครั้งที่ทำ", "จำนวนครั้งที่รีเซ็ต", "กำหนดส่ง", "อัปเดตล่าสุด"],
+      ["รหัสวิชา", "ชื่อรายวิชา", "สถานะ", "ความคืบหน้า %", "คะแนนล่าสุด", "คะแนนสูงสุด", "จำนวนครั้งที่ทำ", "จำนวนครั้งที่รีเซ็ต", "กำหนดส่ง", "อัปเดตล่าสุด"],
       ...memberRows.map((r) => [
         r.courseCode,
         r.courseTitle,
         statusMeta(r).label,
         r.progressPercent,
         r.latestScore ?? "-",
+        r.bestScore ?? "-",
         r.totalAttempts,
         r.resetCount,
         r.dueDate ?? "-",
@@ -282,7 +283,7 @@ export default function ManagerReportsPage() {
                         <Pill tone={statusMeta(r).tone}>{statusMeta(r).label}</Pill>
                       </td>
                       <td className="py-1.5">{r.progressPercent}%</td>
-                      <td className="py-1.5">{r.latestScore ?? "-"}</td>
+                      <td className="py-1.5">{scoreLabel(r)}</td>
                       <td className="py-1.5">{r.totalAttempts} ครั้ง</td>
                       <td className="py-1.5">
                         {r.resetCount > 0 ? <Pill tone="red">{r.resetCount} ครั้ง</Pill> : "-"}
