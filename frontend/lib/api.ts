@@ -1672,6 +1672,7 @@ export interface ExecutiveSummary {
     department?: string;
     managerName?: string;
     accountDeleted?: boolean;
+    excludedFromReports?: boolean;
     courses: { courseId: string; title: string; dueDate: string; daysOverdue: number }[];
   }[];
   certification: { active: number; expiring: number; expired: number };

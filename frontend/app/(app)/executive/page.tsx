@@ -332,6 +332,7 @@ export default function ExecutivePage() {
                         <td className="py-2">
                           <div className="font-semibold text-ink">{p.name}</div>
                           {p.accountDeleted && <div className="text-[10.5px] text-muted">บัญชีถูกลบแล้ว</div>}
+                          {p.excludedFromReports && <div className="text-[10.5px] text-muted" title="บัญชีนี้ถูกตั้งให้ไม่นับในรายงานและ KPI จึงไม่ปรากฏในหน้ารายงาน">ไม่นับในหน้ารายงาน</div>}
                         </td>
                         <td className="py-2">{p.department ?? "ไม่ระบุแผนก"}</td>
                         <td className="py-2">{p.managerName ?? "-"}</td>

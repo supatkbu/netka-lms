@@ -83,6 +83,10 @@ export interface ExecutiveSummary {
     // The Keycloak account no longer exists — name comes from the last
     // display name the system recorded for this userId.
     accountDeleted?: boolean;
+    // The account is on EXCLUDED_ANALYTICS_USER_IDS: listed here (so no real
+    // overdue record is hidden) but not counted by /executive/reports, which
+    // is why that page can show one fewer person.
+    excludedFromReports?: boolean;
     courses: { courseId: string; title: string; dueDate: string; daysOverdue: number }[];
   }[];
   certification: { active: number; expiring: number; expired: number };
@@ -486,6 +490,7 @@ export class DashboardService {
           userId,
           name: kcUser ? displayName(kcUser) : recordedNameById.get(userId) ?? "ไม่ทราบชื่อ",
           accountDeleted: !kcUser,
+          excludedFromReports: EXCLUDED_ANALYTICS_USER_IDS.has(userId),
           department: rawDeptByUser.get(userId),
           managerName: managerKcUser ? displayName(managerKcUser) : undefined,
           courses: rows
