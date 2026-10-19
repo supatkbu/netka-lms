@@ -16,6 +16,7 @@ import {
   DiscussionTopic,
   DiscussionTopicStatus,
 } from "@/lib/api";
+import { effectiveTopicStatus } from "@/lib/discussion-feed-model";
 import { Pill } from "@/components/ui/Pill";
 
 const STATUS_META: Record<DiscussionTopicStatus, { label: string; tone: "neutral" | "teal" | "amber" | "red" }> = {
@@ -247,7 +248,7 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
   const closedIntegrityValid = topic.status !== "closed" || !!(topic.closedBy && topic.closedAt && topic.closeReason?.trim());
   const statusIntegrityValid = resolvedIntegrityValid && closedIntegrityValid;
   const displayedStatus = statusIntegrityValid
-    ? STATUS_META[topic.status]
+    ? STATUS_META[effectiveTopicStatus(topic)]
     : { label: "ข้อมูลสถานะไม่สมบูรณ์", tone: "red" as const };
   const orderedReplies = topic.acceptedReplyId
     ? [...replies].sort((a, b) => Number(b.replyId === topic.acceptedReplyId) - Number(a.replyId === topic.acceptedReplyId))

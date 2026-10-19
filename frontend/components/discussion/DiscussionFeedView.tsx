@@ -6,7 +6,7 @@ import Link from "next/link";
 import { AlertTriangle, ExternalLink, Eye, MessageSquare, Pin, Plus, Rss, Search, ShieldCheck, User } from "lucide-react";
 import { api, DiscussionCategorySummary, DiscussionTopic, DiscussionTopicStatus } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
-import { DiscussionSortOption, matchesDiscussionSearch, sortDiscussionTopics } from "@/lib/discussion-feed-model";
+import { DiscussionSortOption, effectiveTopicStatus, isTopicOverSla, matchesDiscussionSearch, sortDiscussionTopics } from "@/lib/discussion-feed-model";
 
 const STATUS_META: Record<DiscussionTopicStatus, { label: string; tone: "neutral" | "teal" | "amber" | "red" }> = {
   draft: { label: "ฉบับร่าง", tone: "neutral" },
@@ -31,10 +31,7 @@ const SLA_HOURS_BY_CATEGORY: Record<string, number> = {
 };
 
 function isOverSla(topic: DiscussionTopic, categoryKey?: string): boolean {
-  if (topic.status === "resolved" || topic.status === "closed") return false;
-  const slaHours = categoryKey ? SLA_HOURS_BY_CATEGORY[categoryKey] ?? 16 : 16;
-  const hoursElapsed = (Date.now() - new Date(topic.createdAt).getTime()) / (1000 * 60 * 60);
-  return hoursElapsed > slaHours;
+  return isTopicOverSla(topic, categoryKey ? SLA_HOURS_BY_CATEGORY[categoryKey] ?? 16 : 16);
 }
 
 type QuickFilter = "all" | "mine" | "following" | "kb";
@@ -248,7 +245,7 @@ export function DiscussionFeedView({ basePath }: { basePath: string }) {
               (t.status !== "closed" || !!(t.closedBy && t.closedAt && t.closeReason?.trim()));
             const statusMeta = !statusIntegrityValid
               ? { label: "ข้อมูลสถานะไม่สมบูรณ์", tone: "red" as const }
-              : STATUS_META[t.status];
+              : STATUS_META[effectiveTopicStatus(t)];
             return (
               <Link
                 key={t.topicId}

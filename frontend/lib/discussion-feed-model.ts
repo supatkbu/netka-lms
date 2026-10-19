@@ -1,4 +1,4 @@
-import { DiscussionTopic, DiscussionUrgency } from "@/lib/api";
+import { DiscussionTopic, DiscussionTopicStatus, DiscussionUrgency } from "@/lib/api";
 
 export type DiscussionSortOption = "newest" | "most_replies" | "unanswered" | "urgent_first";
 
@@ -23,4 +23,18 @@ export function sortDiscussionTopics(list: DiscussionTopic[], sortBy: Discussion
     return sorted.sort((a, b) => URGENCY_RANK[a.urgency] - URGENCY_RANK[b.urgency] || byNewest(a, b));
   }
   return sorted.sort(byNewest);
+}
+
+// Status as a reader should see it: a stored "answered"/"verified" with 0
+// replies would otherwise read "มีคำตอบแล้ว" next to "0 คำตอบ". Mirrors
+// backend/src/discussion/topic-status.ts.
+export function effectiveTopicStatus(topic: Pick<DiscussionTopic, "status" | "replyCount">): DiscussionTopicStatus {
+  if ((topic.status === "answered" || topic.status === "verified") && topic.replyCount <= 0) return "unanswered";
+  return topic.status;
+}
+
+export function isTopicOverSla(topic: Pick<DiscussionTopic, "status" | "replyCount" | "createdAt">, slaHours: number, now = Date.now()): boolean {
+  if (topic.status === "resolved" || topic.status === "closed") return false;
+  if ((topic.status === "answered" || topic.status === "verified") && topic.replyCount > 0) return false;
+  return (now - new Date(topic.createdAt).getTime()) / (1000 * 60 * 60) > slaHours;
 }

@@ -3,6 +3,7 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { DiscussionCategory } from "./discussion-category.entity";
 import { DiscussionTopic } from "./discussion-topic.entity";
+import { isEffectivelyUnanswered } from "./topic-status";
 
 // The 9 real categories from the spec — seeded once if the table is empty,
 // same pattern as CompetencyService/RoleTierService.
@@ -66,7 +67,7 @@ export class DiscussionCategoryService implements OnModuleInit {
         description: c.description,
         topicCount: inCategory.length,
         replyCount: inCategory.reduce((sum, t) => sum + t.replyCount, 0),
-        unansweredCount: inCategory.filter((t) => t.status === "unanswered").length,
+        unansweredCount: inCategory.filter(isEffectivelyUnanswered).length,
         latestTopicTitle: latest?.title,
         latestTopicAt: latest?.createdAt,
       };

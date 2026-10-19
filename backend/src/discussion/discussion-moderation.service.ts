@@ -10,6 +10,7 @@ import { TeamService } from "../team/team.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { PermissionsService } from "../permissions/permissions.service";
 import { RoleTier } from "../org-structure/role-tier.entity";
+import { isEffectivelyUnanswered, isSlaSettled } from "./topic-status";
 
 const STRIKES_BEFORE_SUSPENSION = 3;
 const DEFAULT_SUSPENSION_DAYS = 7;
@@ -346,10 +347,10 @@ export class DiscussionModerationService {
     return {
       teamSize: members.length,
       totalQuestions: teamTopics.length,
-      unansweredCount: teamTopics.filter((t) => t.status === "unanswered").length,
+      unansweredCount: teamTopics.filter(isEffectivelyUnanswered).length,
       overSlaCount: teamTopics.filter((t) => {
         const hours = (Date.now() - new Date(t.createdAt).getTime()) / (1000 * 60 * 60);
-        return t.status !== "resolved" && t.status !== "closed" && hours > 16;
+        return !isSlaSettled(t) && hours > 16;
       }).length,
       topSkills: topN(skillCounts),
       topProducts: topN(productCounts),
@@ -384,11 +385,12 @@ export class DiscussionModerationService {
     const resolvedWithTimes = allTopics
       .filter((t) => t.status === "resolved" || t.status === "verified")
       .map((t) => (new Date(t.updatedAt).getTime() - new Date(t.createdAt).getTime()) / (1000 * 60 * 60));
-    const avgResponseHours = resolvedWithTimes.length ? Math.round((resolvedWithTimes.reduce((s, h) => s + h, 0) / resolvedWithTimes.length) * 10) / 10 : 0;
+    // null (shown as "—") when no topic has been resolved yet — 0 would read as "answered instantly".
+    const avgResponseHours = resolvedWithTimes.length ? Math.round((resolvedWithTimes.reduce((s, h) => s + h, 0) / resolvedWithTimes.length) * 10) / 10 : null;
 
     return {
       totalTopics: allTopics.length,
-      unansweredCount: allTopics.filter((t) => t.status === "unanswered").length,
+      unansweredCount: allTopics.filter(isEffectivelyUnanswered).length,
       topFrequentTopics: [...allTopics].sort((a, b) => b.viewCount - a.viewCount).slice(0, 5).map((t) => ({ topicId: t.topicId, title: t.title, viewCount: t.viewCount })),
       topSkillGaps: Array.from(skillCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([skill, count]) => ({ skill, count })),
       topProductIssues: Array.from(productCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([product, count]) => ({ product, count })),

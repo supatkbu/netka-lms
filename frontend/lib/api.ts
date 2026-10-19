@@ -2186,7 +2186,7 @@ export interface DiscussionExecutiveInsights {
   topFrequentTopics: { topicId: string; title: string; viewCount: number }[];
   topSkillGaps: { skill: string; count: number }[];
   topProductIssues: { product: string; count: number }[];
-  avgResponseHours: number;
+  avgResponseHours: number | null;
   topContributors: { userId: string; displayName?: string; count: number }[];
 }
 

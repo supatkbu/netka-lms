@@ -38,7 +38,7 @@ export function DiscussionInsightsOrgView({ discussionBasePath }: { discussionBa
       <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-6">
         <StatCard label="กระทู้ทั้งหมด" value={data.totalTopics} />
         <StatCard label="ยังไม่มีคำตอบ" value={data.unansweredCount} tone={data.unansweredCount > 0 ? "amber" : undefined} />
-        <StatCard label="เวลาตอบสนองเฉลี่ย" value={`${data.avgResponseHours} ชม.`} />
+        <StatCard label="เวลาตอบสนองเฉลี่ย" value={data.avgResponseHours === null ? "—" : `${data.avgResponseHours} ชม.`} />
       </div>
 
       <div className="grid grid-cols-2 gap-5 mb-6">
