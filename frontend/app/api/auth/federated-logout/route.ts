@@ -11,6 +11,7 @@
 // and clears our own session cookie in the same response.
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
+import { authCookiesToClear } from "@/lib/auth-cookies";
 
 export async function GET(req: NextRequest) {
   const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
@@ -37,10 +38,10 @@ export async function GET(req: NextRequest) {
   // "next-auth.session-token" clear is a no-op against those chunked
   // names — the session survives "logout" entirely. (This stack runs over
   // http/localhost, so there's no "__Secure-" prefix variant to also handle.)
-  for (const cookie of req.cookies.getAll()) {
-    if (cookie.name.startsWith("next-auth.")) {
-      response.cookies.set(cookie.name, "", { maxAge: 0, path: "/" });
-    }
+  // Production runs over https, where next-auth uses the "__Secure-"/"__Host-"
+  // prefixed names — see lib/auth-cookies.ts.
+  for (const { name, secure } of authCookiesToClear(req.cookies.getAll().map((c) => c.name))) {
+    response.cookies.set(name, "", { maxAge: 0, path: "/", ...(secure ? { secure: true } : {}) });
   }
   return response;
 }
