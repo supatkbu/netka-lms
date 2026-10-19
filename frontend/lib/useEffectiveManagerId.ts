@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useSession } from "next-auth/react";
 import { api } from "./api";
 
@@ -18,17 +18,31 @@ export interface ManagerOption {
 // exposes the manager list so pages can render a selector to switch between
 // them. Real managers viewing their own zone are unaffected — this only
 // ever swaps the id out for an admin session.
+// The chosen team lives in a module-level store (not per-hook state) so the app
+// shell's "ดูในฐานะแอดมิน" bar and the page body always agree on it.
+let selectedStore: string | null = null;
+const listeners = new Set<() => void>();
+const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
+const getSnapshot = () => selectedStore;
+const setSelectedStore = (next: string | null | ((cur: string | null) => string | null)) => {
+  const value = typeof next === "function" ? next(selectedStore) : next;
+  if (value === selectedStore) return;
+  selectedStore = value;
+  listeners.forEach((l) => l());
+};
+
 export function useEffectiveManagerId() {
   const { data: session } = useSession();
   const isAdmin = !!session?.roles?.includes("admin");
   const [managers, setManagers] = useState<ManagerOption[]>([]);
-  const [selected, setSelected] = useState<string | null>(null);
+  const selected = useSyncExternalStore(subscribe, getSnapshot, () => null);
+  const setSelected = setSelectedStore;
 
   useEffect(() => {
     if (!isAdmin) return;
     api.team.listManagers().then((list) => {
       setManagers(list);
-      setSelected((cur) => cur ?? list[0]?.managerId ?? null);
+      setSelectedStore((cur) => cur ?? list[0]?.managerId ?? null);
     });
   }, [isAdmin]);
 

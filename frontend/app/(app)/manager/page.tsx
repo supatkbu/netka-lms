@@ -19,6 +19,8 @@ import { safeDisplayName } from "@/lib/displayName";
 import { useAsyncData } from "@/hooks/useAsyncData";
 import { SkeletonCards, SkeletonRows } from "@/components/ui/Skeleton";
 import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
+import { useUiV2 } from "@/lib/ui-v2";
+import { ManagerDashboardV2 } from "@/components/v2/ManagerDashboardV2";
 
 const DATE_RANGES = [
   { value: "last-month", label: "เดือนล่าสุด" },
@@ -99,6 +101,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
 
 export default function ManagerPage() {
   const { data: session } = useSession();
+  const uiV2 = useUiV2();
   const { managerId, isPreviewing, managers, selected, setSelected } = useEffectiveManagerId();
 
   const [dateRange, setDateRange] = useState("last-quarter");
@@ -435,6 +438,22 @@ export default function ManagerPage() {
     if (!lastActivityByUser[r.userId] || new Date(r.updatedAt) > new Date(lastActivityByUser[r.userId])) {
       lastActivityByUser[r.userId] = r.updatedAt;
     }
+  }
+
+  if (uiV2) {
+    return (
+      <ManagerDashboardV2
+        summary={summary}
+        skillRows={skillRows}
+        managerName={(isPreviewing ? managers.find((m) => m.managerId === managerId)?.managerDisplayName : session?.user?.name) ?? "-"}
+        position={managerProfile?.teamInfo?.position}
+        loadedAt={loadedAt}
+        dateRange={dateRange}
+        onDateRange={setDateRange}
+        onExport={exportReport}
+        onExtend={async (enrollmentId, date) => { await api.enrollments.updateDueDate(enrollmentId, date); reloadTeam(); }}
+      />
+    );
   }
 
   return (

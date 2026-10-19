@@ -1,4 +1,7 @@
+"use client";
+
 import { Eye } from "lucide-react";
+import { useUiV2 } from "@/lib/ui-v2";
 import { ManagerOption } from "@/lib/useEffectiveManagerId";
 
 // Shown only when an admin is browsing the manager zone via the "view as"
@@ -15,6 +18,9 @@ export function ManagerPreviewBanner({
   selected: string | null;
   onChange: (managerId: string) => void;
 }) {
+  // In ui_v2 the app shell shows this bar once for every manager page (spec §2).
+  const uiV2 = useUiV2();
+  if (uiV2) return null;
   if (managers.length === 0) {
     return (
       <div className="rounded-xl px-4 py-2.5 mb-4 bg-amberbg text-[12.5px]" style={{ color: "rgb(var(--c-amberfg))" }}>

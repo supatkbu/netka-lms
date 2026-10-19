@@ -25,6 +25,7 @@ import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
 import { useUiV2 } from "@/lib/ui-v2";
 import { TopNav } from "@/components/v2/TopNav";
 import { AccountMenu } from "@/components/v2/AccountMenu";
+import { AdminViewBar } from "@/components/v2/AdminViewBar";
 import { ADMIN_NAV_V2, TOP_NAV_V2 } from "@/components/v2/nav-v2";
 
 const ROLE_TABS: { role: Role; href: string; label: string }[] = [
@@ -250,6 +251,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </>
           }
         />
+        {activeTab === "manager" && isAdmin && <AdminViewBar />}
         <main className="min-w-0 flex-1">
           {effectiveUser.isPreviewing && effectiveUser.previewContext && (
             <div className="mx-auto max-w-[1360px] px-4 pt-6 md:px-6">
