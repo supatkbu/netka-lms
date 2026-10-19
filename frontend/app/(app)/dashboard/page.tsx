@@ -23,6 +23,9 @@ import { courseName } from "@/lib/course-name";
 import { badgeStatusLabel, criterionStatusLabel, ownerLabel, readinessOverallLabel } from "@/lib/enum-labels";
 import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 import { timedAll } from "@/lib/timed";
+import { useUiV2 } from "@/lib/ui-v2";
+import { EmployeeDashboardV2, type CourseCardData } from "@/components/v2/EmployeeDashboardV2";
+import { buildPathSteps, buildTodos, bangkokHour, greetingForHour } from "@/lib/employee-dashboard-v2";
 
 const MONTH_NAMES_TH = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
 // Same pagination pattern already used by catalog/page.tsx's "รายวิชาทั้งหมด"
@@ -69,6 +72,7 @@ type Tab = "overview" | "growth";
 export default function DashboardPage() {
   const { data: session } = useSession();
   const router = useRouter();
+  const uiV2 = useUiV2();
   const { userId, isPreviewing, isAdmin, employees, selected, employeeListLoading, employeeListError } = useEffectiveUserId();
 
   const [tab, setTab] = useState<Tab>("overview");
@@ -567,6 +571,55 @@ export default function DashboardPage() {
     .map((r) => (courseById[r.courseId] ? { ...r, course: courseById[r.courseId] } : null))
     .filter((r): r is RecommendedCourse & { course: Course } => !!r);
   const effectiveDisplayName = isPreviewing ? employees.find((e) => e.userId === selected)?.userDisplayName : session?.user?.name;
+
+  if (uiV2) {
+    const mandatoryIds = new Set(mandatoryAssignments.map((e) => e.enrollmentId));
+    const awaitingOf = (e: Enrollment, c: Course) => e.status === "in-progress" && courseProgress(c) >= 100;
+    const cardStatus = (e: Enrollment, c: Course): CourseCardData["status"] =>
+      e.status === "passed" ? "passed" : awaitingOf(e, c) ? "awaiting-quiz" : courseProgress(c) > 0 ? "in-progress" : "not-started";
+    const courseCards: CourseCardData[] = activeEnrollments.map(({ enrollment: e, course: c }) => ({
+      courseId: c.courseId, code: c.code, hours: c.hours, title: courseName(c), progress: courseProgress(c),
+      status: cardStatus(e, c), mandatory: mandatoryIds.has(e.enrollmentId), href: dashboardCourseHref(c.courseId, e.status),
+    }));
+    const pathTag = continueCourse?.tag ?? Array.from(pathsByTag.keys())[0];
+    const pathCourses = pathTag ? pathsByTag.get(pathTag) ?? [] : [];
+    const titleOf = (id: string) => (courseById[id] ? courseName(courseById[id]) : COURSE_UNRESOLVED);
+    const todos = buildTodos({
+      overdue: overdue.map((e) => ({ courseId: e.courseId, title: titleOf(e.courseId), daysOverdue: Math.abs(getDueDateMeta(e.dueDate!, now)?.daysLeft ?? 0) })),
+      dueSoon: dueSoon.map((e) => ({ courseId: e.courseId, title: titleOf(e.courseId), dueDate: e.dueDate! })),
+      awaitingQuiz: activeEnrollments.filter(({ enrollment: e, course: c }) => awaitingOf(e, c) && !overdueIds.has(e.enrollmentId)).map(({ course: c }) => ({ courseId: c.courseId, title: courseName(c) })),
+      expiringCertificates: certificates.filter((c) => { const at = new Date(c.issuedAt).getTime() + THREE_MONTHS_MS; return at > now.getTime() && at <= in30Days; }).map((c) => ({ title: c.courseTitle })),
+      newAssignments: assigned.filter((e) => e.status !== "passed" && e.createdAt && daysBetween(now, new Date(e.createdAt)) <= 3).map((e) => ({ courseId: e.courseId, title: titleOf(e.courseId) })),
+      notStarted: activeEnrollments.filter(({ enrollment: e, course: c }) => e.status === "in-progress" && courseProgress(c) === 0 && e.enrollmentId !== continueLearning?.enrollmentId && !overdueIds.has(e.enrollmentId)).map(({ course: c }) => ({ courseId: c.courseId, title: courseName(c) })),
+      weeklyHoursGoal: finiteNumber(profile.weeklyHoursGoal),
+      hasManager: !!profile.teamInfo?.managerId,
+    });
+    return (
+      <EmployeeDashboardV2
+        userId={userId}
+        greeting={greetingForHour(bangkokHour(now))}
+        dateText={new Intl.DateTimeFormat("th-TH-u-ca-buddhist", { dateStyle: "full", timeZone: "Asia/Bangkok" }).format(now)}
+        displayName={effectiveDisplayName ?? undefined}
+        subtitle={profile.teamInfo?.position}
+        profile={profile}
+        continueCourse={continueLearning && continueCourse ? {
+          courseId: continueLearning.courseId, code: continueCourse.code, title: courseName(continueCourse),
+          progress: continueProgress, awaitingQuiz: continueProgress >= 100, href: dashboardCourseHref(continueLearning.courseId, continueLearning.status),
+        } : undefined}
+        todos={todos}
+        stats={{
+          learningHours: finiteNumber(profile.actualLearningHours), passedCount: passed.length, totalCount: resolvedEnrollments.length,
+          avgScoreText: formatScoreDisplay(profile.avgScore, profile.attemptCount), badgesEarned, badgesTotal, levelPct,
+        }}
+        courseCards={courseCards}
+        pathTitle={pathTag}
+        pathSteps={buildPathSteps(pathCourses.map((c) => ({ courseId: c.courseId, code: c.code, title: courseName(c), locked: c.locked, lockReason: c.lockReason, passed: passedCourseIds.has(c.courseId) })))}
+        skills={skillGaps}
+        skillEmptyText={skillStatus?.status === "NOT_CONFIGURED" ? "ยังไม่ได้กำหนดกรอบทักษะสำหรับตำแหน่งของคุณ" : "ยังไม่ได้ประเมินทักษะ"}
+        onSaveWeeklyGoal={async (hours) => { await api.profile.setGoal(userId, { weeklyHoursGoal: hours }); await load(); }}
+      />
+    );
+  }
 
   return (
     <div className="p-8 max-w-6xl mx-auto">
