@@ -278,7 +278,8 @@ export default function AdminDiscussionModerationPage() {
               ))}
             </select>
             <input value={suspendReason} onChange={(e) => setSuspendReason(e.target.value)} placeholder="เหตุผลในการระงับสิทธิ์" className="rounded-lg border border-gray-200 px-3 py-1.5 text-[12px]" />
-            <input type="number" min={1} value={suspendDays} onChange={(e) => setSuspendDays(e.target.value)} placeholder="จำนวนวัน (เว้นว่าง = ไม่มีกำหนด)" className="rounded-lg border border-gray-200 px-3 py-1.5 text-[12px]" />
+            <label htmlFor="suspend-days" className="text-[11.5px] font-semibold text-ink">จำนวนวันที่ระงับ (เว้นว่าง = ไม่มีกำหนด)</label>
+            <input id="suspend-days" type="number" min={1} value={suspendDays} onChange={(e) => setSuspendDays(e.target.value)} placeholder="เช่น 7" className="rounded-lg border border-gray-200 px-3 py-1.5 text-[12px]" />
             <button type="submit" disabled={suspendSaving || !suspendUserId || !suspendReason.trim()} className="self-start rounded-lg px-3 py-1.5 bg-red text-white text-[12px] font-semibold disabled:opacity-50">
               {suspendSaving ? "กำลังระงับ..." : "ระงับสิทธิ์"}
             </button>

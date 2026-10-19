@@ -321,7 +321,7 @@ export default function AdminTrainingSessionsPage() {
   return (
     <div className="p-8 max-w-4xl mx-auto">
       <h1 className="font-bold text-2xl text-ink mb-1 flex items-center gap-2">
-        <CalendarClock size={22} className="text-teal" /> จัดการรอบอบรม (Onsite/Blended)
+        <CalendarClock size={22} className="text-teal" /> จัดการรอบอบรม (Onsite)
       </h1>
       <p className="text-[13px] text-muted mb-6">
         ตั้งรอบอบรมจริง (วันที่/สถานที่/จำนวนที่นั่ง) สำหรับ Lesson ประเภท Workshop — ผู้เรียนจองที่นั่งหรือเข้าคิวรอ

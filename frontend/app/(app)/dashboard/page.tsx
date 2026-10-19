@@ -1390,7 +1390,7 @@ export default function DashboardPage() {
                       title={b.earned && b.earnedAt ? `ได้รับเมื่อ ${new Date(b.earnedAt).toLocaleDateString("th-TH")}` : `${b.description} — ${b.progressCurrent}/${b.progressRequired}`}
                       className={`text-[13px] font-semibold px-2 py-1 rounded-full ${b.earned ? "bg-tealbg text-teal" : "bg-gray-100 text-gray-400"}`}
                     >
-                      <span>{b.label}</span><span className="ml-1 text-[13px]">{badgeStatusLabel(b.status)} · {b.progressCurrent}/{b.progressRequired}</span>
+                      <span>{b.label}</span><span className="ml-1 text-[13px]">{b.progressRequired > 0 ? `${badgeStatusLabel(b.status)} · ${b.progressCurrent}/${b.progressRequired}` : "ยังไม่มีงานที่ต้องส่ง"}</span>
                     </span>
                   ))}
                 </div>

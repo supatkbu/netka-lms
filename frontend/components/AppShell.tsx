@@ -99,7 +99,7 @@ export const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
       items: [
         { href: "/admin/skill-targets", label: "ตั้ง Target Level ทักษะ", icon: Target },
         { href: "/admin/skill-mapping", label: "Skill Mapping", icon: Sliders },
-        { href: "/admin/skill-workspace", label: "ทักษะและการพัฒนา", icon: Sparkles },
+        { href: "/admin/skill-workspace", label: "Skill Workspace", icon: Sparkles },
       ],
     },
     {
@@ -117,7 +117,7 @@ export const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
     {
       group: "กระดานสนทนา",
       items: [
-        { href: "/admin/discussion", label: "กระดานสนทนา", icon: MessageCircle },
+        { href: "/admin/discussion", label: "ดูกระดานสนทนา", icon: MessageCircle },
         { href: "/admin/discussion-insights", label: "ข้อมูลเชิงลึกกระดานสนทนา", icon: Activity },
         { href: "/admin/discussion-moderation", label: "จัดการกระดานสนทนา", icon: ShieldAlert },
       ],

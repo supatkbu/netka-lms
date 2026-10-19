@@ -115,6 +115,7 @@ export default function BulkImportPage() {
       )}
 
       <div className="text-[13px] font-semibold text-ink mb-2">ประวัติการนำเข้า</div>
+      {history.length === 0 && <div className="text-[12.5px] text-muted">ยังไม่มีประวัติการนำเข้า</div>}
       {history.map((job) => (
         <div key={job.jobId} className="rounded-xl border border-gray-200 p-3 mb-2 text-[12.5px] text-ink flex justify-between">
           <span>{job.fileName}</span>

@@ -15,7 +15,7 @@ import { courseLabel } from "@/lib/course-name";
 // backend/src/courses/courses.module.ts's POST /courses/:id/assign,
 // now @Roles("admin") only.
 const ASSIGN_TARGET_TYPES: { value: AssignmentTargetType; label: string }[] = [
-  { value: "department", label: "แผนก (Department)" },
+  { value: "department", label: "แผนก" },
   { value: "position", label: "ตำแหน่ง (Position)" },
   { value: "role", label: "Role" },
   { value: "user", label: "รายบุคคล (User)" },
