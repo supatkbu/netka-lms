@@ -3,6 +3,7 @@ import { Clock, Lock, Sparkles } from "lucide-react";
 import { Pill } from "@/components/ui/Pill";
 import type { Course, CourseLevel } from "@/lib/api";
 import { totalDurationLabel } from "@/lib/course-summary";
+import { courseName } from "@/lib/course-name";
 
 // Beginner / Intermediate / Advanced — matches the color scheme in the NDPP
 // curriculum design document (teal-green / amber / crimson).
@@ -111,7 +112,7 @@ export default function CourseCard({
       )}
 
       <div className="text-[15px] font-semibold text-ink mb-1.5" style={{ minHeight: 44 }}>
-        {course.title}
+        {courseName(course)}
       </div>
 
       <div className="flex items-center gap-3 text-[11.5px] text-muted mb-3">

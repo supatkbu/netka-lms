@@ -5,6 +5,7 @@ import { Plus, Trash2 } from "lucide-react";
 import { api, Course, PracticalAssessment, PracticalRubricItem } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
 import { CompetencyTagStep } from "@/components/admin/CompetencyTagStep";
+import { courseLabel } from "@/lib/course-name";
 
 function emptyForm() {
   return {
@@ -159,7 +160,7 @@ export function PracticalBuilderStep({
           <option value="">— เลือกรายวิชา —</option>
           {existingCourses.map((c) => (
             <option key={c.courseId} value={c.courseId}>
-              {c.code} — {c.title}
+              {courseLabel(c)}
             </option>
           ))}
         </select>

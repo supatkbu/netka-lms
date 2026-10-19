@@ -14,6 +14,7 @@ import { CompetencyTagStep } from "@/components/admin/CompetencyTagStep";
 import { MandatoryRuleStep } from "@/components/admin/MandatoryRuleStep";
 import { ContentReviewStep } from "@/components/admin/ContentReviewStep";
 import { PublishCourseStep } from "@/components/admin/PublishCourseStep";
+import { courseLabel } from "@/lib/course-name";
 
 const LEVELS: { value: CourseLevel; label: string }[] = [
   { value: "101", label: "101 (Foundation)" },
@@ -310,7 +311,7 @@ export default function AdminPage() {
               <option value="">— ไม่มี —</option>
               {existingCourses.map((c) => (
                 <option key={c.courseId} value={c.courseId}>
-                  {c.code} — {c.title}
+                  {courseLabel(c)}
                 </option>
               ))}
             </select>

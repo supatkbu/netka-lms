@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ClipboardList } from "lucide-react";
 import { api, Course, EnrollmentRequest } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
+import { courseLabel as formatCourseLabel } from "@/lib/course-name";
 
 // Org-wide approval queue — approval authority for enrollment requests moved
 // from manager to admin-only at the user's explicit request (see
@@ -47,7 +48,7 @@ export default function AdminEnrollmentRequestsPage() {
 
   const courseLabel = (courseId: string) => {
     const c = courses.find((c) => c.courseId === courseId);
-    return c ? `${c.code} — ${c.title}` : courseId;
+    return c ? formatCourseLabel(c) : courseId;
   };
 
   const handleApprove = async (requestId: string) => {

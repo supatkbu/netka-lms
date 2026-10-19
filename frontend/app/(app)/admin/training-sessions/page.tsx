@@ -6,6 +6,7 @@ import { CalendarClock, Users2, MapPin, Plus, X, CheckCircle2, XCircle, Ban, Pen
 import { api, Course, Chapter, Lesson, TrainingSessionWithCounts, TrainingSessionBooking } from "@/lib/api";
 import { Combobox } from "@/components/ui/Combobox";
 import { Pill } from "@/components/ui/Pill";
+import { courseLabel } from "@/lib/course-name";
 
 // Onsite Training Sessions (ONSITE_TRAINING_SESSION_DESIGN.md §7.1) — admin
 // picks a course, then one of its Workshop Lessons (the only Lesson type
@@ -332,7 +333,7 @@ export default function AdminTrainingSessionsPage() {
           <div>
             <label className="text-xs font-semibold text-ink block mb-1">รายวิชา</label>
             <Combobox
-              items={courses.map((c) => ({ key: c.courseId, label: `${c.code} — ${c.title}` }))}
+              items={courses.map((c) => ({ key: c.courseId, label: `${courseLabel(c)}` }))}
               value={selectedCourseId}
               onChange={setSelectedCourseId}
               placeholder="ค้นหารายวิชา..."

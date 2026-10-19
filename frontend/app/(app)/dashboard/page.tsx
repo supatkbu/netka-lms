@@ -19,6 +19,7 @@ import { Skeleton, SkeletonCards, SkeletonRows } from "@/components/ui/Skeleton"
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
 import { formatDueStatusLabel, getDueStatus } from "@/lib/dueStatus";
 import { averagePathProgress, bangkokDateKey, buildDashboardEnrollments, dashboardCourseHref, deriveDashboardDeadlines, finiteNumber, getAppRoles, POINTS_POLICY_TEXT, profileInitials, safePercent } from "@/lib/dashboard-model";
+import { courseName } from "@/lib/course-name";
 
 const MONTH_NAMES_TH = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
 // Same pagination pattern already used by catalog/page.tsx's "รายวิชาทั้งหมด"
@@ -764,7 +765,7 @@ export default function DashboardPage() {
                       className="flex items-center justify-between gap-3 px-5 py-3 border-b border-gray-50 last:border-0 hover:bg-gray-50"
                     >
                       <div className="min-w-0">
-                        <div className="text-[14px] font-semibold text-ink truncate">{c.title}</div>
+                        <div className="text-[14px] font-semibold text-ink truncate">{courseName(c)}</div>
                         <div className="text-[13px] text-muted mt-0.5">
                           {e.type === "assigned" ? "ได้รับมอบหมาย" : "ลงทะเบียนเอง"}
                           {e.status === "passed" && " · ผ่านแล้ว"}
@@ -1029,7 +1030,7 @@ export default function DashboardPage() {
                       >
                         {passedCourse ? <CheckCircle2 size={16} /> : locked ? <Lock size={14} /> : i + 1}
                       </div>
-                      <div className="text-[13px] font-semibold text-ink text-center">{c.title}</div>
+                      <div className="text-[13px] font-semibold text-ink text-center">{courseName(c)}</div>
                       <Pill tone={passedCourse ? "teal" : locked ? "neutral" : inProgressCourse ? "amber" : "neutral"}>
                         {passedCourse ? "ผ่านแล้ว" : inProgressCourse ? "กำลังเรียน" : locked ? "ล็อก" : "ยังไม่เริ่ม"}
                       </Pill>

@@ -10,6 +10,7 @@ import {
   AdminAnalytics, AnalyticsActivityStatus, AnalyticsComplianceStatus, AnalyticsDateRange, api,
 } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
+import { courseName } from "@/lib/course-name";
 
 const DATE_RANGES: { value: AnalyticsDateRange; label: string }[] = [
   { value: "last-month", label: "30 วันล่าสุด" },
@@ -274,7 +275,7 @@ export function ReportsView({ adminLinks = false }: { adminLinks?: boolean }) {
                         <tbody>
                           {data.compliance.courses.map((c) => (
                             <tr key={c.courseId} className="border-t border-gray-100">
-                              <td className={td}>{c.title}</td>
+                              <td className={td}>{courseName(c)}</td>
                               <td className={td}>{c.required}</td>
                               <td className={`${td} ${c.overdue > 0 ? "text-red font-semibold" : ""}`}>{c.overdue}</td>
                               <td className={td}><RateBar rate={c.rate} /></td>

@@ -5,6 +5,7 @@ import { Clock, LayoutGrid, List, Lock, Sparkles, Table2 } from "lucide-react";
 import { Course } from "@/lib/api";
 import { LEVEL_COLOR, LEVEL_LABEL, getCourseCardCtaLabel, getOverviewDueLabel } from "@/components/CourseCard";
 import { totalDurationLabel } from "@/lib/course-summary";
+import { courseName } from "@/lib/course-name";
 
 export type CatalogViewMode = "grid" | "list" | "table";
 
@@ -107,7 +108,7 @@ export function CourseListItem({ course, href, locked, recommended, progress, st
             </span>
           )}
         </div>
-        <div className="text-[14px] font-semibold text-ink truncate">{course.title}</div>
+        <div className="text-[14px] font-semibold text-ink truncate">{courseName(course)}</div>
         <div className="flex items-center gap-3 text-[11.5px] text-muted mt-0.5 flex-wrap">
           <span className="flex items-center gap-1">
             <Clock size={12} /> {totalDurationLabel(course.lessonMinutes ?? 0, course.hours, course.durationUnit)}
@@ -168,11 +169,11 @@ export function CourseTable({ items }: { items: CatalogItemProps[] }) {
               <td className="px-3 py-2">
                 {locked ? (
                   <span className="flex items-center gap-1.5 text-ink" title={lockText(course)}>
-                    <Lock size={12} className="text-muted shrink-0" /> {course.title}
+                    <Lock size={12} className="text-muted shrink-0" /> {courseName(course)}
                   </span>
                 ) : (
                   <Link href={href} className="font-semibold text-ink hover:underline">
-                    {course.title}
+                    {courseName(course)}
                   </Link>
                 )}
                 {recommended && <span className="ml-2 text-[11px] text-teal font-semibold">แนะนำ</span>}

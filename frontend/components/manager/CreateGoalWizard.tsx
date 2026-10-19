@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { Course, DevelopmentPlanGoalType } from "@/lib/api";
 import { safeDisplayName } from "@/lib/displayName";
+import { courseLabel } from "@/lib/course-name";
 
 const GOAL_TYPE_META: Record<DevelopmentPlanGoalType, { label: string; description: string }> = {
   COURSE_COMPLETION: { label: "เรียนให้จบรายวิชา", description: "ผูกกับรายวิชาหนึ่งวิชา ระบบช่วยร่างข้อความเป้าหมายให้" },
@@ -212,7 +213,7 @@ export function CreateGoalWizard({
                     <option value="">เลือกรายวิชา...</option>
                     {availableCourses.map((c) => (
                       <option key={c.courseId} value={c.courseId}>
-                        {c.code} — {c.title}
+                        {courseLabel(c)}
                       </option>
                     ))}
                   </select>
@@ -228,7 +229,7 @@ export function CreateGoalWizard({
                     <option value="">— ไม่ผูกกับรายวิชา —</option>
                     {availableCourses.map((c) => (
                       <option key={c.courseId} value={c.courseId}>
-                        {c.code} — {c.title}
+                        {courseLabel(c)}
                       </option>
                     ))}
                   </select>

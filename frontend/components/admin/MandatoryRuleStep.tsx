@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { api, CompetencySkill, Course, DEPARTMENTS, Department } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
+import { courseLabel } from "@/lib/course-name";
 
 const REMINDER_OPTIONS = ["7", "1"];
 const STATUS_LEGEND = [
@@ -137,7 +138,7 @@ export function MandatoryRuleStep({ existingCourses }: { existingCourses: Course
               <div key={c.courseId} className="flex items-center justify-between rounded-lg border border-gray-200 px-3 py-2">
                 <div>
                   <div className="text-[12.5px] font-semibold text-ink">
-                    {c.code} — {c.title}
+                    {courseLabel(c)}
                   </div>
                   {primaryCategory(c) && <div className="text-[10.5px] text-muted">หมวดทักษะ: {primaryCategory(c)}</div>}
                 </div>
@@ -165,7 +166,7 @@ export function MandatoryRuleStep({ existingCourses }: { existingCourses: Course
               </option>
               {remainingCourses.map((c) => (
                 <option key={c.courseId} value={c.courseId}>
-                  {c.code} — {c.title}
+                  {courseLabel(c)}
                 </option>
               ))}
             </select>

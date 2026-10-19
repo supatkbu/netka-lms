@@ -5,6 +5,7 @@ import { useSession } from "next-auth/react";
 import { UserCog, Users } from "lucide-react";
 import { api, AssignmentTargetType, AssignmentType, Course, DEPARTMENTS, Enrollment, RoleTier, RoleTierDefinition } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
+import { courseLabel } from "@/lib/course-name";
 
 // Course assignment — moved from manager to admin-only at the user's
 // explicit request ("การมอบหมายรายวิชาให้เป็น admin"). Ported from the
@@ -99,7 +100,7 @@ export default function AdminAssignCoursePage() {
   }, [session?.userId]);
 
   const userNameById = new Map(users.map((u) => [u.userId, u.userDisplayName]));
-  const courseTitleById = new Map(courses.map((c) => [c.courseId, `${c.code} — ${c.title}`]));
+  const courseTitleById = new Map(courses.map((c) => [c.courseId, `${courseLabel(c)}`]));
 
   const handleAssign = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -236,7 +237,7 @@ export default function AdminAssignCoursePage() {
             <option value="">— เลือกรายวิชา —</option>
             {courses.map((c) => (
               <option key={c.courseId} value={c.courseId}>
-                {c.code} — {c.title}
+                {courseLabel(c)}
               </option>
             ))}
           </select>

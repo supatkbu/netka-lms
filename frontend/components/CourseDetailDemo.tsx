@@ -5,6 +5,7 @@ import { Chapter, ContentFile, Course, CourseRating, CourseRatingSummary, Enroll
 import { CertificateGapReasons } from "@/lib/certificateGap";
 import { CourseTrainingSessions } from "@/components/learning/CourseTrainingSessions";
 import { countPracticalLessons, totalDurationLabel } from "@/lib/course-summary";
+import { courseName } from "@/lib/course-name";
 
 // ---------- Mock Data ----------
 // Used ONLY as the fallback when no `course` prop is passed — i.e. the
@@ -332,9 +333,9 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
   const course = props.course;
 
   // ---- Hero ----
-  const heroTitle = real ? course!.titleTh || course!.title : "NDPP100 — Privacy Foundation: หลักการคุ้มครองข้อมูลส่วนบุคคลฉบับสมบูรณ์";
+  const heroTitle = real ? courseName(course!) : "NDPP100 — Privacy Foundation: หลักการคุ้มครองข้อมูลส่วนบุคคลฉบับสมบูรณ์";
   const heroSubtitle =
-    real && course!.titleTh && course!.titleTh !== course!.title ? `${course!.code} — ${course!.title}` : real ? course!.code : undefined;
+    real && course!.titleTh && course!.titleTh !== course!.title ? `${course!.code} — ${courseName({ code: course!.code, title: course!.title })}` : real ? course!.code : undefined;
   const heroDescription = real
     ? course!.description
     : "คอร์สที่ครอบคลุมตั้งแต่แนวคิดพื้นฐานเรื่องความเป็นส่วนตัว ไปจนถึงกรณีศึกษาจริงและ Workshop ปฏิบัติ เหมาะสำหรับพนักงานทุกระดับที่ต้องทำงานกับข้อมูลส่วนบุคคล";

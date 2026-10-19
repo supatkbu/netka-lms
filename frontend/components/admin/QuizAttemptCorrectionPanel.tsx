@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ClipboardCheck } from "lucide-react";
 import { api, Course, QuizAttemptRecord } from "@/lib/api";
+import { courseLabel } from "@/lib/course-name";
 
 // Admin-only quiz attempt correction — previously no edit path existed for
 // anyone (attempt rows were only ever created by a real submit()). Backend
@@ -87,7 +88,7 @@ export function QuizAttemptCorrectionPanel({ courses }: { courses: Course[] }) {
             <option value="">— เลือกรายวิชา —</option>
             {courses.map((c) => (
               <option key={c.courseId} value={c.courseId}>
-                {c.code} — {c.title}
+                {courseLabel(c)}
               </option>
             ))}
           </select>

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Layers } from "lucide-react";
 import { api, Course, QuizSetAssignments } from "@/lib/api";
+import { courseLabel } from "@/lib/course-name";
 
 const setLabel = (i: number) => `ชุด ${String.fromCharCode(65 + i)}`;
 
@@ -77,7 +78,7 @@ export function QuizSetAssignmentPanel({ courses }: { courses: Course[] }) {
             <option value="">— เลือกรายวิชา —</option>
             {courses.map((c) => (
               <option key={c.courseId} value={c.courseId}>
-                {c.code} — {c.title}
+                {courseLabel(c)}
               </option>
             ))}
           </select>

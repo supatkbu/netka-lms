@@ -18,6 +18,7 @@ import {
   loadCatalogViewMode,
   saveCatalogViewMode,
 } from "@/components/CourseCatalogViews";
+import { courseName } from "@/lib/course-name";
 
 const QUICK_FILTERS = ["ทั้งหมด", "แนะนำสำหรับคุณ", "ต้องเรียน", "กำลังเรียน", "จบแล้ว"] as const;
 type QuickFilter = (typeof QUICK_FILTERS)[number];
@@ -295,7 +296,7 @@ function CatalogContent() {
                   >
                     <div>
                       <div className="text-[11px] font-bold text-teal">{c.code}</div>
-                      <div className="text-[13px] font-semibold text-ink">{c.title}</div>
+                      <div className="text-[13px] font-semibold text-ink">{courseName(c)}</div>
                     </div>
                     <span className="text-[11.5px] text-amber-700 font-medium">
                       {getOverviewDueLabel(e.dueDate)}

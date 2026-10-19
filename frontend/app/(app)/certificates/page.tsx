@@ -7,6 +7,7 @@ import { api, Certificate } from "@/lib/api";
 import { CertificateGapReasons, computeCertificateGap } from "@/lib/certificateGap";
 import CertificateCard from "@/components/CertificateCard";
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
+import { courseLabel } from "@/lib/course-name";
 
 type ViewMode = "grid" | "list";
 
@@ -200,8 +201,7 @@ export default function CertificatesPage() {
               <div key={c.courseId} className="rounded-lg bg-white/70 p-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-[13px] font-semibold text-ink">
-                    {c.courseCode ? `${c.courseCode} — ` : ""}
-                    {c.courseTitle}
+                    {courseLabel({ code: c.courseCode, title: c.courseTitle })}
                   </span>
                   <a
                     href={`/course/${c.courseId}`}

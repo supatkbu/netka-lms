@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, Competency, CompetencySkill, Course, CourseSkillWeight } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
+import { courseLabel } from "@/lib/course-name";
 
 // Workflow 20 (Skill Mapping) steps 1-5: admin manages the Competency
 // Framework's top-level groups (step 1, competency.entity.ts — replaces the
@@ -155,7 +156,7 @@ export function SkillMappingView() {
           <option value="">— เลือกรายวิชา —</option>
           {courses.map((c) => (
             <option key={c.courseId} value={c.courseId}>
-              {c.code} — {c.title}
+              {courseLabel(c)}
             </option>
           ))}
         </select>

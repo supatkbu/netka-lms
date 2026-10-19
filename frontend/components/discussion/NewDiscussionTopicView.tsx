@@ -16,6 +16,7 @@ import {
   DiscussionUrgency,
   DiscussionVisibility,
 } from "@/lib/api";
+import { courseLabel } from "@/lib/course-name";
 
 const URGENCIES: { value: DiscussionUrgency; label: string }[] = [
   { value: "low", label: "ต่ำ — ไม่รีบ" },
@@ -287,7 +288,7 @@ export function NewDiscussionTopicView({ basePath }: { basePath: string }) {
               <select value={courseId} onChange={(e) => setCourseId(e.target.value)} className="w-full rounded-lg border border-gray-200 px-3 py-2 text-[13px]">
                 <option value="">— ไม่ระบุ —</option>
                 {courses.map((c) => (
-                  <option key={c.courseId} value={c.courseId}>{c.code} — {c.title}</option>
+                  <option key={c.courseId} value={c.courseId}>{courseLabel(c)}</option>
                 ))}
               </select>
             </div>

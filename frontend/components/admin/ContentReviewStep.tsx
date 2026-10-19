@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Eye, FileCheck2, History, MessageSquare, Send, ShieldCheck } from "lucide-react";
 import { api, Course, CONTENT_REVIEW_CHECKLIST, ContentFile, ContentReview, ReviewStatus, REVIEW_STATUS_META } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
+import { courseLabel } from "@/lib/course-name";
 
 // "ผล Review" ที่กดส่งได้จริง — ต่างจาก STATUS_OPTIONS เดิมที่รวม "pending"
 // ด้วย (pending คือค่าตั้งต้นของรอบใหม่ ไม่ใช่ผลตรวจที่เลือกส่งได้)
@@ -152,7 +153,7 @@ export function ContentReviewStep({
           <option value="">— เลือกรายวิชา —</option>
           {existingCourses.map((c) => (
             <option key={c.courseId} value={c.courseId}>
-              {c.code} — {c.title}
+              {courseLabel(c)}
             </option>
           ))}
         </select>

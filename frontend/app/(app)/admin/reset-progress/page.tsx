@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { api, Course, ResetGate } from "@/lib/api";
 import { Combobox } from "@/components/ui/Combobox";
+import { courseLabel } from "@/lib/course-name";
 
 // Extracted out of the main "จัดการรายวิชา" wizard page into its own
 // left-nav destination (AppShell.tsx's NAV_BY_ROLE.admin) so admin doesn't
@@ -95,7 +96,7 @@ export default function AdminResetProgressPage() {
           <div>
             <label className="text-xs font-semibold text-ink block mb-1">รายวิชา</label>
             <Combobox
-              items={existingCourses.map((c) => ({ key: c.courseId, label: `${c.code} — ${c.title}` }))}
+              items={existingCourses.map((c) => ({ key: c.courseId, label: `${courseLabel(c)}` }))}
               value={resetCourseId}
               onChange={setResetCourseId}
               placeholder="ค้นหารายวิชา..."

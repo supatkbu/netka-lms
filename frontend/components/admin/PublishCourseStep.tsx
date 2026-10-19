@@ -15,6 +15,7 @@ import {
   REVIEW_STATUS_META,
 } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
+import { courseLabel } from "@/lib/course-name";
 
 function toggleInArray<T>(arr: T[], value: T): T[] {
   return arr.includes(value) ? arr.filter((v) => v !== value) : [...arr, value];
@@ -215,7 +216,7 @@ export function PublishCourseStep({
           <option value="">— เลือกรายวิชา —</option>
           {existingCourses.map((c) => (
             <option key={c.courseId} value={c.courseId}>
-              {c.code} — {c.title}
+              {courseLabel(c)}
             </option>
           ))}
         </select>
@@ -237,7 +238,7 @@ export function PublishCourseStep({
         >
           {existingCourses.map((c) => (
             <option key={c.courseId} value={c.courseId}>
-              {c.code} — {c.title}
+              {courseLabel(c)}
             </option>
           ))}
         </select>
