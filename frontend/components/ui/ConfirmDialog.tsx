@@ -16,6 +16,9 @@ export type ConfirmOptions = {
   cancelLabel?: string;
   // Destructive actions get the red button and focus the safe (cancel) choice first.
   destructive?: boolean;
+  // For irreversible actions: the confirm button stays disabled until the user
+  // types exactly this text (e.g. the name of the account being deleted).
+  requireText?: string;
 };
 
 export function useConfirm() {
@@ -47,9 +50,12 @@ function ConfirmDialog({
   confirmLabel = "ยืนยัน",
   cancelLabel = "ยกเลิก",
   destructive = false,
+  requireText,
   onSettle,
 }: ConfirmOptions & { onSettle: (ok: boolean) => void }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const [typed, setTyped] = useState("");
+  const confirmLocked = !!requireText && typed.trim() !== requireText.trim();
 
   useEffect(() => {
     const previouslyFocused = document.activeElement as HTMLElement | null;
@@ -82,6 +88,20 @@ function ConfirmDialog({
             {message}
           </p>
         )}
+        {requireText && (
+          <div className="mt-3">
+            <label htmlFor="confirm-dialog-required-text" className="block text-[14px] text-ink mb-1">
+              พิมพ์ "<b>{requireText}</b>" เพื่อยืนยัน
+            </label>
+            <input
+              id="confirm-dialog-required-text"
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              autoComplete="off"
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-[16px]"
+            />
+          </div>
+        )}
         <div className="mt-4 flex flex-wrap justify-end gap-2">
           <button
             ref={cancelRef}
@@ -94,7 +114,8 @@ function ConfirmDialog({
           <button
             type="button"
             onClick={() => onSettle(true)}
-            className={`rounded-lg px-4 py-2.5 min-h-[44px] text-[16px] font-bold text-white ${destructive ? "bg-red" : "bg-teal"}`}
+            disabled={confirmLocked}
+            className={`rounded-lg px-4 py-2.5 min-h-[44px] text-[16px] font-bold text-white disabled:opacity-40 ${destructive ? "bg-red" : "bg-teal"}`}
           >
             {confirmLabel}
           </button>

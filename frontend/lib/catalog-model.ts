@@ -100,12 +100,5 @@ export function filterAndSortCatalog(
       return 2;
     };
     return rank(left) - rank(right);
-  
-  it("lists an exact code match before longer codes that merely start with it (NDPP100 vs NDPP1000)", () => {
-    const list = [course("x1", "NDPP1000"), course("x2", "NDPP100"), course("x3", "NDPP2000", { title: "เกี่ยวกับ NDPP100" })];
-    const index = buildCatalogIndex(list, [], []);
-    const result = filterAndSortCatalog(list, index, { search: "ndpp100", quickFilter: "ทั้งหมด", category: "ทั้งหมด", level: "ทั้งหมด", duration: "ทั้งหมด", sortBy: "ชื่อ A-Z" } as any);
-    expect(result.map((c) => c.code)).toEqual(["NDPP100", "NDPP1000", "NDPP2000"]);
   });
-});
 }

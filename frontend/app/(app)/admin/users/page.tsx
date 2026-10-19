@@ -15,6 +15,8 @@ import { EmployeeFeedbackPanel } from "@/components/admin/EmployeeFeedbackPanel"
 import { QuizAttemptCorrectionPanel } from "@/components/admin/QuizAttemptCorrectionPanel";
 import { QuizSetAssignmentPanel } from "@/components/admin/QuizSetAssignmentPanel";
 import { Pill } from "@/components/ui/Pill";
+import { KebabMenu, KebabMenuItem } from "@/components/ui/KebabMenu";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 const TABS = [
   { key: "create", icon: UserPlus, label: "สร้างผู้ใช้ใหม่", desc: "เพิ่มพนักงานคนใหม่ทีละคน" },
@@ -60,6 +62,7 @@ const DIRECTORY_REFRESH_INTERVAL_MS = 30 * 1000;
 // users at this app's real scale).
 function UserDirectory({ refreshKey }: { refreshKey: number }) {
   const { data: session } = useSession();
+  const { confirm, confirmDialog } = useConfirm();
   const [rows, setRows] = useState<DirectoryRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -134,7 +137,14 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
   }, [rows, search]);
 
   const scheduleDeletion = async (row: DirectoryRow) => {
-    if (!window.confirm(`ยืนยันลบผู้ใช้ ${row.userDisplayName}? บัญชีจะถูกปิดทันทีและลบถาวรจาก Keycloak หลัง 15 วัน`)) return;
+    const ok = await confirm({
+      title: `ลบผู้ใช้ ${row.userDisplayName}?`,
+      message: "บัญชีจะถูกปิดทันทีและลบถาวรจาก Keycloak หลัง 15 วัน (ยกเลิกได้ก่อนครบกำหนด)",
+      confirmLabel: "ตั้งเวลาลบ",
+      destructive: true,
+      requireText: row.userDisplayName,
+    });
+    if (!ok) return;
     setDeletionActionUserId(row.userId);
     setDeletionResult(null);
     try {
@@ -251,13 +261,11 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
                         {r.deletionStatus === "processing" ? "กำลังลบ" : "ยกเลิกการลบ"}
                       </button>
                     ) : (
-                      <button
-                        onClick={() => void scheduleDeletion(r)}
-                        disabled={deletionActionUserId === r.userId}
-                        className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-red disabled:opacity-50"
-                      >
-                        <Trash2 size={12} /> ลบ
-                      </button>
+                      <KebabMenu label={`เมนูเพิ่มเติมของ ${r.userDisplayName}`}>
+                        <KebabMenuItem tone="danger" onClick={() => void scheduleDeletion(r)} disabled={deletionActionUserId === r.userId}>
+                          <Trash2 size={12} /> ลบผู้ใช้
+                        </KebabMenuItem>
+                      </KebabMenu>
                     )}
                   </div>
                 </td>
@@ -271,6 +279,7 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
           </tbody>
         </table>
       )}
+      {confirmDialog}
     </div>
   );
 }
