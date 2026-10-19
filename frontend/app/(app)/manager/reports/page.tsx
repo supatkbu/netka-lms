@@ -115,7 +115,7 @@ export default function ManagerReportsPage() {
       ["เกินกำหนด", summary.overdueCount],
       ["การปฏิบัติตามรายวิชาบังคับ", `${summary.mandatoryCompliance.rate}%`],
       ["Group Score", summary.groupScore ?? "ยังไม่มีวิชาบังคับ"],
-      ["X/Y คนผ่านครบ", `${summary.passedMemberCount}/${summary.mandatoryMemberCount}`],
+      ["X/Y คนสถานะปกติ (ไม่เกินกำหนด/ไม่สอบตกซ้ำ)", `${summary.passedMemberCount}/${summary.mandatoryMemberCount}`],
       ["คะแนนเฉลี่ย", summary.avgScore],
       ["ชั่วโมงการเรียน", summary.learningHours],
       [],

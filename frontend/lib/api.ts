@@ -1275,8 +1275,8 @@ export interface TeamDashboardSummary {
   // not a fake 100 — see design doc §7).
   groupScore: number | null;
   groupScoreModel: "hybrid";
-  passedMemberCount: number; // "X" of "X/Y คนผ่านครบ"
-  mandatoryMemberCount: number; // "Y" of "X/Y คนผ่านครบ"
+  passedMemberCount: number; // "X" of "X/Y คนสถานะปกติ" (no overdue/repeat-fail penalty; NOT "passed every mandatory course")
+  mandatoryMemberCount: number; // "Y" of "X/Y คนสถานะปกติ"
   atRiskMembers: AtRiskMember[];
   individualProgress: {
     enrollmentId: string;
