@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { api, DEPARTMENTS, DepartmentSkillOverview as Overview } from "@/lib/api";
 import { LAYER_LABEL, levelText } from "./levels";
@@ -9,6 +9,10 @@ import { LAYER_LABEL, levelText } from "./levels";
 // และ "ทักษะเสี่ยง" — มีคนถึง L3 ไม่เกิน 1 คน
 export function DepartmentSkillOverview({ departments = DEPARTMENTS as string[] }: { departments?: string[] }) {
   const [department, setDepartment] = useState(departments[0] ?? "");
+  // The initial department is just the first in the list, which can be empty
+  // (e.g. Marketing). Until the user picks one, skip forward to the first
+  // department that has employees; if none do, fall back to the first.
+  const userPicked = useRef(false);
   const [data, setData] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -20,7 +24,16 @@ export function DepartmentSkillOverview({ departments = DEPARTMENTS as string[] 
     setError(null);
     api.skillWorkspace
       .departmentOverview(department)
-      .then((d) => !cancelled && setData(d))
+      .then((d) => {
+        if (cancelled) return;
+        if (!userPicked.current && d.memberCount === 0) {
+          const i = departments.indexOf(department);
+          userPicked.current = i >= departments.length - 1; // end of the list: settle on the first below
+          setDepartment(i >= departments.length - 1 ? departments[0] : departments[i + 1]);
+          return;
+        }
+        setData(d);
+      })
       .catch((err) => !cancelled && setError(err.message))
       .finally(() => !cancelled && setLoading(false));
     return () => {
@@ -39,7 +52,10 @@ export function DepartmentSkillOverview({ departments = DEPARTMENTS as string[] 
         <select
           id="dept-overview-select"
           value={department}
-          onChange={(e) => setDepartment(e.target.value)}
+          onChange={(e) => {
+            userPicked.current = true;
+            setDepartment(e.target.value);
+          }}
           className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-[12px]"
         >
           {departments.map((d) => (
