@@ -6,6 +6,7 @@ import { UserCog, Users } from "lucide-react";
 import { api, AssignmentTargetType, AssignmentType, Course, DEPARTMENTS, Enrollment, RoleTier, RoleTierDefinition } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
 import { courseLabel } from "@/lib/course-name";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 // Course assignment — moved from manager to admin-only at the user's
 // explicit request ("การมอบหมายรายวิชาให้เป็น admin"). Ported from the
@@ -240,8 +241,7 @@ export default function AdminAssignCoursePage() {
               </option>
             ))}
           </select>
-          <input
-            type="date"
+          <ThaiDateInput
             value={dueDate}
             onChange={(e) => setDueDate(e.target.value)}
             className="rounded-lg border border-gray-200 px-3 py-2 text-sm"

@@ -16,6 +16,7 @@ import { LoopBanner } from "@/components/ui/LoopBanner";
 import { KnowledgeCheckPanel } from "@/components/learning/KnowledgeCheckPanel";
 import { TrainingSessionPicker } from "@/components/learning/TrainingSessionPicker";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 // Browsers have no built-in inline renderer for Office formats — pointing an
 // <iframe> at a blob: URL for one of these just triggers a download instead
@@ -1911,8 +1912,7 @@ export default function LearningPage() {
               <div className="text-[12.5px] font-bold text-ink mb-0.5">กำหนดวันครบกำหนดของใบรับรอง</div>
               <div className="text-[11px] text-muted mb-2.5">คุณจะพร้อมสำหรับการสอบเมื่อไหร่</div>
               <div className="relative">
-                <input
-                  type="date"
+                <ThaiDateInput
                   value={enrollment.examTargetDate ?? ""}
                   onChange={(e) => handleExamTargetDateChange(e.target.value)}
                   disabled={examDateSaving}

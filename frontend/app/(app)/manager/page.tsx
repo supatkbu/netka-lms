@@ -18,6 +18,7 @@ import { scoreLabel, statusMeta } from "@/lib/progressStatus";
 import { safeDisplayName } from "@/lib/displayName";
 import { useAsyncData } from "@/hooks/useAsyncData";
 import { SkeletonCards, SkeletonRows } from "@/components/ui/Skeleton";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 const DATE_RANGES = [
   { value: "last-month", label: "เดือนล่าสุด" },
@@ -1087,7 +1088,7 @@ export default function ManagerPage() {
                 {r.dueDate && r.status !== "passed" && (
                   extendingId === r.enrollmentId ? (
                     <div className="flex items-center gap-1">
-                      <input aria-label={`วันครบกำหนดใหม่ของ ${safeDisplayName(r.userDisplayName)}`} type="date" value={extendDate} onChange={(e) => setExtendDate(e.target.value)} className="rounded border border-gray-200 px-1.5 py-1 text-[11px]" />
+                      <ThaiDateInput aria-label={`วันครบกำหนดใหม่ของ ${safeDisplayName(r.userDisplayName)}`} value={extendDate} onChange={(e) => setExtendDate(e.target.value)} className="rounded border border-gray-200 px-1.5 py-1 text-[11px]" />
                       <button onClick={() => handleExtend(r.enrollmentId)} className="text-[11px] font-semibold text-teal">บันทึก</button>
                       <button onClick={() => setExtendingId(null)} aria-label="ยกเลิกการขยายกำหนด"><X size={13} className="text-muted" /></button>
                     </div>

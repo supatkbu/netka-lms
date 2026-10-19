@@ -16,6 +16,7 @@ import {
 } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
 import { courseLabel } from "@/lib/course-name";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 function toggleInArray<T>(arr: T[], value: T): T[] {
   return arr.includes(value) ? arr.filter((v) => v !== value) : [...arr, value];
@@ -418,8 +419,7 @@ export function PublishCourseStep({
                   <div className="flex items-end gap-2 flex-wrap">
                     <div>
                       <label className="text-[10.5px] text-muted block mb-1">Effective Date (วันปัจจุบัน/ย้อนหลังเท่านั้น)</label>
-                      <input
-                        type="date"
+                      <ThaiDateInput
                         value={revEffectiveDate}
                         max={new Date().toISOString().slice(0, 10)}
                         onChange={(e) => setRevEffectiveDate(e.target.value)}

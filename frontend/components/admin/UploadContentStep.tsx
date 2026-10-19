@@ -13,6 +13,7 @@ import {
 import { Pill } from "@/components/ui/Pill";
 import { UploadVersionModal } from "./UploadVersionModal";
 import { FileVersionHistory } from "./FileVersionHistory";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 const CONTENT_TYPES: ContentType[] = ["Video", "Document", "Slide", "Lab", "H5P"];
 // Workflow 13 (การอัปโหลดเอกสาร) — หมวดเอกสารย่อย ใช้เมื่อ contentType เป็น
@@ -836,8 +837,7 @@ export function UploadContentStep({
           </div>
           <div>
             <label className="text-[10.5px] text-muted block mb-1">วันหมดอายุเนื้อหา</label>
-            <input
-              type="date"
+            <ThaiDateInput
               value={contentExpiresAt}
               onChange={(e) => setContentExpiresAt(e.target.value)}
               className="rounded-lg border border-gray-200 px-3 py-2 text-[13px] w-full"

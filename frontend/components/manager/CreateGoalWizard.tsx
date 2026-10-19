@@ -5,6 +5,7 @@ import { X } from "lucide-react";
 import { Course, DevelopmentPlanGoalType } from "@/lib/api";
 import { safeDisplayName } from "@/lib/displayName";
 import { courseLabel } from "@/lib/course-name";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 const GOAL_TYPE_META: Record<DevelopmentPlanGoalType, { label: string; description: string }> = {
   COURSE_COMPLETION: { label: "เรียนให้จบรายวิชา", description: "ผูกกับรายวิชาหนึ่งวิชา ระบบช่วยร่างข้อความเป้าหมายให้" },
@@ -258,8 +259,7 @@ export function CreateGoalWizard({
             <div className="flex flex-col gap-4">
               <div>
                 <label className="text-[11px] font-semibold text-ink block mb-1">กำหนดเวลา</label>
-                <input
-                  type="date"
+                <ThaiDateInput
                   value={deadline}
                   onChange={(e) => setDeadline(e.target.value)}
                   className="w-full rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]"

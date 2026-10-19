@@ -21,6 +21,7 @@ import { formatDueStatusLabel, getDueStatus } from "@/lib/dueStatus";
 import { averagePathProgress, bangkokDateKey, buildDashboardEnrollments, dashboardCourseHref, deriveDashboardDeadlines, finiteNumber, getAppRoles, POINTS_POLICY_TEXT, profileInitials, safePercent } from "@/lib/dashboard-model";
 import { courseName } from "@/lib/course-name";
 import { badgeStatusLabel, criterionStatusLabel, ownerLabel, readinessOverallLabel } from "@/lib/enum-labels";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 const MONTH_NAMES_TH = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
 // Same pagination pattern already used by catalog/page.tsx's "รายวิชาทั้งหมด"
@@ -1307,8 +1308,7 @@ export default function DashboardPage() {
                 <textarea value={newPlanGoalDescription} onChange={(e) => setNewPlanGoalDescription(e.target.value)} placeholder="รายละเอียด" aria-label="รายละเอียดเป้าหมายพัฒนา" className="rounded-lg border border-gray-200 px-2 py-1.5 text-[13px]" rows={2} />
                 <input value={newPlanGoalResponsible} onChange={(e) => setNewPlanGoalResponsible(e.target.value)} placeholder="ผู้รับผิดชอบ" aria-label="ผู้รับผิดชอบเป้าหมายพัฒนา" className="rounded-lg border border-gray-200 px-2 py-1.5 text-[13px]" />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input
-                  type="date"
+                <ThaiDateInput
                   value={newPlanGoalDeadline}
                   onChange={(e) => setNewPlanGoalDeadline(e.target.value)}
                   aria-label="วันครบกำหนดเป้าหมายพัฒนา"

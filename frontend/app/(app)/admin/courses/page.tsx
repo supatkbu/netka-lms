@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api, Course, CourseStatus } from "@/lib/api";
 import { STATUS_ORDER, STATUS_META } from "@/lib/courseStatus";
 import { CourseStatusBadge } from "@/components/ui/CourseStatusBadge";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 type CourseEditDraft = {
   fullname: string;
@@ -312,10 +313,10 @@ export default function AdminCoursesPage() {
 
             <div className="mt-5 grid grid-cols-1 gap-4 rounded-xl bg-gray-50 p-4 sm:grid-cols-2">
               <label className="text-[12px] font-semibold text-ink">วันเริ่มเรียน
-                <input type="date" value={editDraft.startDate} disabled={savingEdit} onChange={(e) => setEditDraft({ ...editDraft, startDate: e.target.value })} className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-normal" />
+                <ThaiDateInput value={editDraft.startDate} disabled={savingEdit} onChange={(e) => setEditDraft({ ...editDraft, startDate: e.target.value })} className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-normal" />
               </label>
               <label className="text-[12px] font-semibold text-ink">วันสิ้นสุด / ขยายเวลาเรียนถึง
-                <input type="date" value={editDraft.endDate} min={editDraft.startDate || undefined} disabled={savingEdit} onChange={(e) => setEditDraft({ ...editDraft, endDate: e.target.value })} className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-normal" />
+                <ThaiDateInput value={editDraft.endDate} min={editDraft.startDate || undefined} disabled={savingEdit} onChange={(e) => setEditDraft({ ...editDraft, endDate: e.target.value })} className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-normal" />
               </label>
             </div>
 

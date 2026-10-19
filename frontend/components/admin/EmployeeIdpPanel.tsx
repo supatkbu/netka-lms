@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ClipboardList } from "lucide-react";
 import { api, DevelopmentPlanItemView, DevelopmentPlanStatus } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 const STATUS_META: Record<DevelopmentPlanStatus, { label: string; tone: "teal" | "amber" | "neutral" }> = {
   completed: { label: "สำเร็จ", tone: "teal" },
@@ -163,8 +164,7 @@ export function EmployeeIdpPanel() {
             </div>
             <div>
               <label className="text-xs font-semibold text-ink block mb-1">กำหนดเสร็จ (ถ้ามี)</label>
-              <input
-                type="date"
+              <ThaiDateInput
                 value={deadline}
                 onChange={(e) => setDeadline(e.target.value)}
                 className="rounded-lg border border-gray-200 px-3 py-2 text-[13px]"

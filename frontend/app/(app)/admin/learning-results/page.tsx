@@ -10,6 +10,7 @@ import {
   LearningResultsResponse,
   LearningStatus,
 } from "@/lib/api";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 const STATUS_OPTIONS: { value: LearningStatus; label: string }[] = [
   { value: "in-progress", label: "กำลังเรียน" },
@@ -279,11 +280,11 @@ export default function AdminLearningResultsPage() {
         </label>
         <label className="flex flex-col gap-1 text-[11.5px] text-muted">
           ตั้งแต่วันที่
-          <input type="date" className={selectClass} value={query.from ?? ""} onChange={(e) => update({ from: e.target.value || undefined })} />
+          <ThaiDateInput className={selectClass} value={query.from ?? ""} onChange={(e) => update({ from: e.target.value || undefined })} />
         </label>
         <label className="flex flex-col gap-1 text-[11.5px] text-muted">
           ถึงวันที่
-          <input type="date" className={selectClass} value={query.to ?? ""} onChange={(e) => update({ to: e.target.value || undefined })} />
+          <ThaiDateInput className={selectClass} value={query.to ?? ""} onChange={(e) => update({ to: e.target.value || undefined })} />
         </label>
         <div className="flex items-end">
           <button
