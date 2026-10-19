@@ -912,11 +912,11 @@ export default function DashboardPage() {
             <div className="lg:col-span-2 card-surface rounded-2xl bg-white p-5">
               <div className="flex items-center gap-2 mb-3">
                 <Bell size={16} className="text-amber" />
-                <span className="text-[14px] font-bold text-ink">การแจ้งเตือนและคำแนะนำ</span>
+                <span className="text-[14px] font-bold text-ink" title="สรุปสิ่งที่ต้องทำจากสถานะการเรียนปัจจุบัน ส่วนประวัติการแจ้งเตือนทั้งหมดอยู่ที่ไอคอนกระดิ่งด้านบน">สิ่งที่ต้องทำและคำแนะนำ</span>
                 {notices.length > 0 && <Pill tone="red">{notices.length}</Pill>}
               </div>
               {notices.length === 0 && recommendedCourses.length === 0 ? (
-                <div className="text-[14px] text-muted">ไม่มีการแจ้งเตือนหรือคำแนะนำใหม่</div>
+                <div className="text-[14px] text-muted">ไม่มีงานที่ต้องทำหรือคำแนะนำใหม่ — ดูประวัติการแจ้งเตือนได้ที่ไอคอนกระดิ่งด้านบน</div>
               ) : (
                 <div className="flex flex-col gap-2">
                   {notices.map((n, i) => (
