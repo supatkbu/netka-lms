@@ -22,6 +22,7 @@ import { averagePathProgress, bangkokDateKey, buildDashboardEnrollments, dashboa
 import { courseName } from "@/lib/course-name";
 import { badgeStatusLabel, criterionStatusLabel, ownerLabel, readinessOverallLabel } from "@/lib/enum-labels";
 import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
+import { timedAll } from "@/lib/timed";
 
 const MONTH_NAMES_TH = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
 // Same pagination pattern already used by catalog/page.tsx's "รายวิชาทั้งหมด"
@@ -153,25 +154,29 @@ export default function DashboardPage() {
       setLoading(false);
       return;
     }
-    const results = await Promise.allSettled([
-      api.enrollments.mine(userId),
-      api.courses.list(),
-      api.profile.getSummary(userId),
+    // Named so a slow load (> 3 s) logs which request was the slow one; the
+    // page leaves the skeleton only when all of them have settled.
+    const timed = await timedAll({
+      enrollments: api.enrollments.mine(userId),
+      courses: api.courses.list(),
+      profile: api.profile.getSummary(userId),
       // NOTE: api.certificates has no `forUser` method (only `mine`/`forPreview`,
       // see lib/api.ts and app/(app)/certificates/page.tsx) — calling a nonexistent
       // method here threw synchronously before this array was even built, killing
       // the whole dashboard load (not just the certificates widget) with an
       // unhandled TypeError. Same isPreviewing-gated pattern as certificates/page.tsx
       // and course/[id]/page.tsx, so all three now agree on how to fetch this.
-      isPreviewing ? api.certificates.forPreview(userId) : api.certificates.mine(),
-      api.skillGap.recommendations(userId),
-      api.skillGap.status(userId),
-      api.skillGap.learningPath(userId),
-      api.profile.listDevelopmentPlan(userId),
-      api.profile.listFeedback(userId),
-      api.profile.getReadiness(userId),
-      api.profile.getSkillSummary(userId),
-    ]);
+      certificates: isPreviewing ? api.certificates.forPreview(userId) : api.certificates.mine(),
+      recommendations: api.skillGap.recommendations(userId),
+      skills: api.skillGap.status(userId),
+      "learning-path": api.skillGap.learningPath(userId),
+      "development-plan": api.profile.listDevelopmentPlan(userId),
+      feedback: api.profile.listFeedback(userId),
+      readiness: api.profile.getReadiness(userId),
+      "quiz-skills": api.profile.getSkillSummary(userId),
+    });
+    // Same order as the declaration above — the index-based handling below relies on it.
+    const results = Object.values(timed) as PromiseSettledResult<unknown>[];
     if (generation !== loadGeneration.current) return;
     const rejected = results.map((result, index) => result.status === "rejected" ? index : -1).filter((index) => index >= 0);
     const criticalRejected = rejected.filter((index) => index <= 2);
