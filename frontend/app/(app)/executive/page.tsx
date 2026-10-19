@@ -149,7 +149,7 @@ export default function ExecutivePage() {
     },
     {
       label: "อัตราสอบผ่าน", v: `${summary.assessmentPassRate}%`, icon: CheckCircle2, bg: "#CCFBF1", color: "#0D9488",
-      trend: summary.trends?.assessmentPassRate, sub: "ผ่านตั้งแต่ครั้งแรก",
+      trend: summary.trends?.assessmentPassRate, sub: `ทุกครั้งที่สอบ · ผ่านครั้งแรก ${summary.firstAttemptPassRate}%`,
     },
     {
       label: "ผู้เรียนที่เกินกำหนด", v: `${summary.overdueLearners} คน`, icon: AlertTriangle, bg: "#FDECEA", color: "#B3261E",

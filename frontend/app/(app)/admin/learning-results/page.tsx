@@ -128,7 +128,9 @@ export default function AdminLearningResultsPage() {
         { label: "เรียนผ่าน", value: summary.passed },
         { label: "กำลังเรียน", value: summary.inProgress },
         { label: "เกินกำหนด", value: summary.overdue },
-        { label: "สอบผ่าน / ไม่ผ่าน", value: `${summary.examPassed} / ${summary.examFailed}` },
+        { label: "ผลสอบล่าสุด ผ่าน / ไม่ผ่าน (คน×วิชา)", value: `${summary.examPassed} / ${summary.examFailed}` },
+        { label: "ครั้งที่สอบ ผ่าน / ไม่ผ่าน", value: `${summary.attemptsPassed} / ${summary.attemptsFailed}` },
+        { label: "อัตราสอบผ่าน (ทุกครั้งที่สอบ)", value: summary.attemptPassRate === null ? "—" : `${summary.attemptPassRate}%` },
       ]
     : [];
 

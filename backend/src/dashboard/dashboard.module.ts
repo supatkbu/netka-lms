@@ -16,6 +16,7 @@ import { TeamMembership } from "../team/team-membership.entity";
 import { KeycloakAdminModule } from "../common/keycloak/keycloak-admin.module";
 import { KeycloakAdminClient, KeycloakUser, displayName } from "../common/keycloak/keycloak-admin.client";
 import { EXCLUDED_ANALYTICS_USER_IDS } from "../common/excluded-analytics-users";
+import { attemptPassRate, firstAttemptPassRate } from "../common/exam-metrics";
 import { ExecutiveAlertSettings } from "./alert-settings.entity";
 import { TeamScoringSettingsModule } from "../team-scoring/team-scoring-settings.module";
 import { TeamScoringSettingsService } from "../team-scoring/team-scoring-settings.service";
@@ -72,6 +73,7 @@ export interface ExecutiveSummary {
   activeLearners: { active: number; total: number };
   mandatoryCompliance: { rate: number; notPassed: number };
   assessmentPassRate: number;
+  firstAttemptPassRate: number;
   overdueLearners: number;
   overdueLearnerList: {
     userId: string;
@@ -343,19 +345,13 @@ export class DashboardService {
       const passed = enr.filter((e) => e.status === "passed");
       const assigned = enr.filter((e) => e.type === "assigned");
       const assignedPassed = assigned.filter((e) => e.status === "passed");
-      const firstAtt = new Map<string, QuizAttempt>();
-      for (const a of att) {
-        const key = `${a.userId}::${a.courseId}`;
-        const ex = firstAtt.get(key);
-        if (!ex || a.attemptedAt < ex.attemptedAt) firstAtt.set(key, a);
-      }
-      const fa = [...firstAtt.values()];
       return {
         completionRate: pct(passed.length, enr.length),
         learningHours: passed.reduce((s, e) => s + (courseById.get(e.courseId)?.hours ?? 0), 0),
         activeLearners: new Set(enr.map((e) => e.userId)).size,
         mandatoryComplianceRate: pct(assignedPassed.length, assigned.length),
-        assessmentPassRate: pct(fa.filter((a) => a.passed).length, fa.length),
+        assessmentPassRate: attemptPassRate(att) ?? 0,
+        firstAttemptPassRate: firstAttemptPassRate(att) ?? 0,
       };
     };
 
@@ -429,8 +425,10 @@ export class DashboardService {
       notPassed: notPassedUserIds.size,
     };
 
-    // Matches "ผู้ผ่านแบบทดสอบครั้งแรก" — first attempt per (userId, courseId).
+    // Headline = passed attempts / all attempts (failed retakes count); the
+    // first-attempt share is reported separately. See common/exam-metrics.ts.
     const assessmentPassRate = current.assessmentPassRate;
+    const firstAttemptPassRateValue = current.firstAttemptPassRate;
 
     const overdueEnrollments = (
       await this.enrollmentRepo
@@ -759,6 +757,7 @@ export class DashboardService {
       activeLearners,
       mandatoryCompliance,
       assessmentPassRate,
+      firstAttemptPassRate: firstAttemptPassRateValue,
       overdueLearners,
       overdueLearnerList,
       certification: { active: certActive, expiring: certExpiring, expired: certExpired },

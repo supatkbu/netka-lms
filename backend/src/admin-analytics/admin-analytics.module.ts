@@ -20,6 +20,7 @@ import { DepartmentService } from "../department/department.service";
 import { KeycloakAdminModule } from "../common/keycloak/keycloak-admin.module";
 import { KeycloakAdminClient, KeycloakUser, displayName } from "../common/keycloak/keycloak-admin.client";
 import { EXCLUDED_ANALYTICS_USER_IDS } from "../common/excluded-analytics-users";
+import { attemptPassRate, firstAttemptPassRate } from "../common/exam-metrics";
 import { bangkokDateKey, daysUntilDueBangkok } from "../common/due-status";
 
 const DATE_RANGES = ["last-month", "last-quarter", "last-year", "all"] as const;
@@ -311,7 +312,7 @@ export class AdminAnalyticsService {
         enrollments: enrollments.filter((e) => inWindow(e.createdAt, f, t)).length,
         completions: passedEnr.length,
         examAttempts: att.length,
-        examPassRate: pct(att.filter((a) => a.passed).length, att.length) ?? 0,
+        examPassRate: attemptPassRate(att) ?? 0,
         avgScore: avg(att.map((a) => a.score)) ?? 0,
         learningHours: round1(secs.reduce((s, x) => s + x.seconds, 0) / 3600),
         certificates: certs.filter((c) => inWindow(c.issuedAt, f, t)).length,
@@ -459,7 +460,7 @@ export class AdminAnalyticsService {
         if (drop > 0 && (!biggestDrop || drop > biggestDrop.drop)) biggestDrop = { title: ch.title, drop };
         prevReach = ch.completed;
       }
-      const passRate = pct(att.filter((a) => a.passed).length, att.length);
+      const passRate = attemptPassRate(att);
       const completionRate = pct(passed, enr.length);
       const stalled = enr.filter(isStalled).length;
       const flags: string[] = [];
@@ -482,7 +483,7 @@ export class AdminAnalyticsService {
         examTakers: takers.size,
         attempts: att.length,
         passRate,
-        firstAttemptPassRate: pct(firsts.filter((a) => a.passed).length, firsts.length),
+        firstAttemptPassRate: firstAttemptPassRate(firsts),
         avgScore: avg(att.map((a) => a.score)),
         passScore: quizByCourse.get(courseId)?.passScore,
         chapters: funnel,

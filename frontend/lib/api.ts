@@ -1082,7 +1082,7 @@ export interface LearningResultsQuery {
 
 export interface LearningResultsResponse {
   rows: LearningResultRow[];
-  summary: { employees: number; enrollments: number; passed: number; inProgress: number; overdue: number; examPassed: number; examFailed: number };
+  summary: { employees: number; enrollments: number; passed: number; inProgress: number; overdue: number; examPassed: number; examFailed: number; attempts: number; attemptsPassed: number; attemptsFailed: number; attemptPassRate: number | null };
   options: {
     departments: string[];
     courses: { courseId: string; title: string }[];
@@ -1661,6 +1661,7 @@ export interface ExecutiveSummary {
   activeLearners: { active: number; total: number };
   mandatoryCompliance: { rate: number; notPassed: number };
   assessmentPassRate: number;
+  firstAttemptPassRate: number;
   overdueLearners: number;
   // Exact roster behind overdueLearners (one entry per person) — shown when
   // the executive clicks the "ผู้เรียนที่เกินกำหนด" card.

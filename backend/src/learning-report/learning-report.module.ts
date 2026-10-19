@@ -18,6 +18,7 @@ import { DepartmentService } from "../department/department.service";
 import { KeycloakAdminModule } from "../common/keycloak/keycloak-admin.module";
 import { KeycloakAdminClient, KeycloakUser, displayName } from "../common/keycloak/keycloak-admin.client";
 import { EXCLUDED_ANALYTICS_USER_IDS } from "../common/excluded-analytics-users";
+import { attemptCounts, attemptPassRate } from "../common/exam-metrics";
 
 const LEARNING_STATUSES = ["in-progress", "passed", "overdue", "withdrawn"] as const;
 const EXAM_RESULTS = ["passed", "failed", "not-attempted"] as const;
@@ -66,7 +67,7 @@ export interface LearningResultRow {
 
 export interface LearningResultsResponse {
   rows: LearningResultRow[];
-  summary: { employees: number; enrollments: number; passed: number; inProgress: number; overdue: number; examPassed: number; examFailed: number };
+  summary: { employees: number; enrollments: number; passed: number; inProgress: number; overdue: number; examPassed: number; examFailed: number; attempts: number; attemptsPassed: number; attemptsFailed: number; attemptPassRate: number | null };
   options: {
     departments: string[];
     courses: { courseId: string; title: string }[];
@@ -246,6 +247,8 @@ export class LearningReportService {
           a.courseTitle.localeCompare(b.courseTitle, "th")
       );
 
+    const rowAttempts = [...new Set(rows.map((r) => key(r.userId, r.courseId)))].flatMap((k) => attemptsByKey.get(k) ?? []);
+
     return {
       rows,
       summary: {
@@ -256,6 +259,12 @@ export class LearningReportService {
         overdue: rows.filter((r) => r.status === "overdue").length,
         examPassed: rows.filter((r) => r.exam === "passed").length,
         examFailed: rows.filter((r) => r.exam === "failed").length,
+        // Per-attempt figures (failed retakes included) — same definition as the
+        // executive dashboard / reports. See common/exam-metrics.ts.
+        attempts: rowAttempts.length,
+        attemptsPassed: attemptCounts(rowAttempts).passed,
+        attemptsFailed: attemptCounts(rowAttempts).failed,
+        attemptPassRate: attemptPassRate(rowAttempts),
       },
       options: {
         departments: [...new Set(allRows.map((r) => r.department).filter((d): d is string => !!d))].sort((a, b) => a.localeCompare(b, "th")),

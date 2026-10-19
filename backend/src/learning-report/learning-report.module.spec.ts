@@ -67,6 +67,13 @@ describe("LearningReportService", () => {
     expect(summary).toMatchObject({ employees: 2, enrollments: 3, passed: 1, overdue: 1, inProgress: 1, examPassed: 1, examFailed: 1 });
   });
 
+  it("reports per-attempt pass/fail counts so failed retakes are not hidden by the latest-result view", async () => {
+    // u1/20 passed once but also failed once; u2/10 failed once -> latest-result view says 1/1,
+    // attempt view says 1 passed / 2 failed (same definition as the executive dashboard).
+    const { summary } = await build().getResults({}, NOW);
+    expect(summary).toMatchObject({ examPassed: 1, examFailed: 1, attempts: 3, attemptsPassed: 1, attemptsFailed: 2, attemptPassRate: 33.3 });
+  });
+
   it("applies department, course, status, exam and date filters", async () => {
     const svc = build();
     expect((await svc.getResults({ department: "IT Support" }, NOW)).rows.map((r) => r.userId)).toEqual(["u2"]);
