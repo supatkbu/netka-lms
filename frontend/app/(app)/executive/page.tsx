@@ -373,11 +373,14 @@ export default function ExecutivePage() {
           {summary.departmentPerformance.length === 0 ? (
             <div className="text-[12px] text-muted flex items-center justify-center" style={{ height: 200 }}>ยังไม่มีข้อมูล</div>
           ) : (
-            <ResponsiveContainer width="100%" height={200}>
-              <BarChart data={summary.departmentPerformance}>
+            <ResponsiveContainer width="100%" height={240}>
+              <BarChart data={summary.departmentPerformance} margin={{ top: 18, right: 8, left: 0, bottom: 0 }}>
                 <CartesianGrid stroke="#F0F0EC" />
-                <XAxis dataKey="department" tick={{ fontSize: 11 }} />
-                <YAxis tick={{ fontSize: 11 }} />
+                {/* interval={0}: show every department name (Recharts otherwise
+                    skips labels it thinks overlap, leaving bars under the wrong
+                    name); long names are tilted instead of dropped. */}
+                <XAxis dataKey="department" tick={{ fontSize: 11 }} interval={0} angle={-25} textAnchor="end" height={60} />
+                <YAxis tick={{ fontSize: 11 }} domain={[0, 100]} unit="%" width={44} />
                 <Tooltip />
                 {/* completionRate can legitimately be 0 for a department with
                     no enrollments in the selected range — a 0-height bar

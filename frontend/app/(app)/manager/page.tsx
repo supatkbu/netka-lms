@@ -886,7 +886,7 @@ export default function ManagerPage() {
           </div>
           {summary.monthlyCompletion.some((point) => point.completionRate !== null) ? (
             <ResponsiveContainer width="100%" height={190}>
-              <BarChart data={summary.monthlyCompletion.map((p) => ({ ...p, barValue: p.completionRate ?? 0 }))} margin={{ top: 18, right: 4, left: -20, bottom: 0 }}>
+              <BarChart data={summary.monthlyCompletion.map((p) => ({ ...p, barValue: p.completionRate ?? 0 }))} margin={{ top: 18, right: 4, left: 0, bottom: 0 }}>
                 <CartesianGrid stroke="#F0F0EC" vertical={false} />
                 <XAxis dataKey="month" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
                 <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} axisLine={false} tickLine={false} width={34} unit="%" />

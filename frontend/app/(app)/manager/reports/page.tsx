@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, AlertTriangle, Download, TrendingUp, User } from "lucide-react";
-import { LineChart, Line, ResponsiveContainer, Tooltip } from "recharts";
+import { LineChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid } from "recharts";
 import { api, MemberHealth, TeamDashboardSummary } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
 import { GroupScoreDisplay } from "@/components/ui/GroupScorePanel";
@@ -199,9 +199,12 @@ export default function ManagerReportsPage() {
           {summary.monthlyCompletion.every((m) => m.completionRate === null) ? (
             <div className="text-[12px] text-muted text-center py-6">ยังไม่มีข้อมูลย้อนหลังพอ</div>
           ) : (
-            <ResponsiveContainer width="100%" height={90}>
-              <LineChart data={summary.monthlyCompletion}>
-                <Tooltip formatter={(v) => `${v ?? 0}%`} />
+            <ResponsiveContainer width="100%" height={190}>
+              <LineChart data={summary.monthlyCompletion} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                <CartesianGrid stroke="#F0F0EC" vertical={false} />
+                <XAxis dataKey="month" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
+                <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} axisLine={false} tickLine={false} width={40} unit="%" />
+                <Tooltip formatter={(v) => `${v ?? 0}%`} labelFormatter={(label) => `เดือน ${label}`} />
                 <Line type="monotone" dataKey="completionRate" stroke="#0F766E" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
               </LineChart>
             </ResponsiveContainer>
