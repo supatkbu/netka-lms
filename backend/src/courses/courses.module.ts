@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Controller, Get, Post, Patch, Delete, Param, Body, Module, UseGuards, Req, Query, ForbiddenException, NotFoundException } from "@nestjs/common";
+import { sumLessonMinutesByCourse } from "./lesson-minutes";
 import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
 import { In, Repository } from "typeorm";
 import { IsArray, IsDateString, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, Max, Min } from "class-validator";
@@ -503,7 +504,17 @@ export class CoursesService {
     const real = courses.filter((c: any) => c.id !== 1);
     const metas = await this.courseMetaRepo.find();
     const metaById = new Map(metas.map((m: CourseMeta) => [m.courseId, m]));
-    return real.map((c: any) => mapMoodleCourse(c, metaById.get(String(c.id)), real));
+    const minutes = await this.lessonMinutesByCourse();
+    return real.map((c: any) => ({
+      ...mapMoodleCourse(c, metaById.get(String(c.id)), real),
+      lessonMinutes: minutes.get(String(c.id)) ?? 0,
+    }));
+  }
+
+  // Sum of every lesson's durationMinutes, per course (see lesson-minutes.ts).
+  private async lessonMinutesByCourse() {
+    const [chapters, lessons] = await Promise.all([this.chapterRepo.find(), this.lessonRepo.find()]);
+    return sumLessonMinutesByCourse(chapters, lessons);
   }
 
   async assertCourseMutable(courseId: string): Promise<CourseMeta> {
@@ -878,7 +889,8 @@ export class CoursesService {
       this.moodle.getCourses(),
     ]);
     const meta = await this.courseMetaRepo.findOneBy({ courseId });
-    return mapMoodleCourse(courses[0], meta ?? undefined, allCourses);
+    const minutes = await this.lessonMinutesByCourse();
+    return { ...mapMoodleCourse(courses[0], meta ?? undefined, allCourses), lessonMinutes: minutes.get(String(courses[0].id)) ?? 0 };
   }
 
   async getVisibleCourse(courseId: string, userId?: string, isAdmin = false) {

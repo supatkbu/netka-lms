@@ -1493,6 +1493,7 @@ export default function LearningPage() {
                 <span className="text-[12px] text-white/90 font-semibold truncate">{primaryVideo.title}</span>
                 {watchProgress && (
                   <span
+                    title="ความคืบหน้ารายวิชานับเมื่อดูจบบทเรียน ไม่นับตามเปอร์เซ็นต์ที่ดูระหว่างทาง"
                     className={`flex items-center gap-1 text-[11px] font-semibold shrink-0 ${
                       watchProgress.status === "completed" ? "text-teal" : "text-white/60"
                     }`}

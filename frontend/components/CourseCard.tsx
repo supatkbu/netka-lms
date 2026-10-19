@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Clock, Lock, Sparkles } from "lucide-react";
 import { Pill } from "@/components/ui/Pill";
 import type { Course, CourseLevel } from "@/lib/api";
+import { totalDurationLabel } from "@/lib/course-summary";
 
 // Beginner / Intermediate / Advanced — matches the color scheme in the NDPP
 // curriculum design document (teal-green / amber / crimson).
@@ -115,7 +116,7 @@ export default function CourseCard({
 
       <div className="flex items-center gap-3 text-[11.5px] text-muted mb-3">
         <span className="flex items-center gap-1">
-          <Clock size={12} /> {course.hours} ชม.
+          <Clock size={12} /> {totalDurationLabel(course.lessonMinutes ?? 0, course.hours, course.durationUnit)}
         </span>
         <span>{course.tag}</span>
       </div>

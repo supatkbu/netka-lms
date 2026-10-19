@@ -4,6 +4,7 @@ import { AlertCircle, Award, CheckCircle2, ClipboardCheck, Clock, Download, File
 import { Chapter, ContentFile, Course, CourseRating, CourseRatingSummary, Enrollment, EnrollmentRequest, Lesson, PracticalAssessment } from "@/lib/api";
 import { CertificateGapReasons } from "@/lib/certificateGap";
 import { CourseTrainingSessions } from "@/components/learning/CourseTrainingSessions";
+import { countPracticalLessons, totalDurationLabel } from "@/lib/course-summary";
 
 // ---------- Mock Data ----------
 // Used ONLY as the fallback when no `course` prop is passed — i.e. the
@@ -382,12 +383,19 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
         .map((l) => ({ lessonId: l.lessonId, title: l.title }))
     : [];
 
+  // One duration for the header stat, the section list and the "includes" list:
+  // the sum of the lessons' own durations (falls back to course.hours).
+  const allLessons = Object.values(props.lessonsByChapter ?? {}).flat();
+  const lessonMinutesTotal = allLessons.reduce((s, l) => s + (l.durationMinutes ?? 0), 0);
+  const durationLabel = real ? totalDurationLabel(lessonMinutesTotal, course!.hours, course!.durationUnit) : "";
+  const practicalCount = countPracticalLessons(allLessons, (props.practicalAssessments ?? []).length);
+
   // ---- Stat row ----
   const stats: [string, string][] = real
     ? [
         [String(sortedChapters.length), "บท"],
         [String(totalRealLessons), "บทเรียน"],
-        [`${course!.hours} ${course!.durationUnit === "days" ? "วัน" : "ชม."}`, "เวลาเรียนรวม"],
+        [durationLabel, "เวลาเรียนรวม"],
         ["🏆", "มีใบประกาศนียบัตร"],
       ]
     : [
@@ -418,8 +426,8 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
   const includesItems = real
     ? [
         { icon: Play, text: `วิดีโอบทเรียน ${videoCount} คลิป` },
-        { icon: Clock, text: `เรียนได้ตามเวลาที่สะดวก รวม ${course!.hours} ${course!.durationUnit === "days" ? "วัน" : "ชั่วโมง"}` },
-        { icon: ClipboardCheck, text: `งานปฏิบัติ (Lab/Assignment) ${practicalAssessments.length} ชิ้น` },
+        { icon: Clock, text: `เรียนได้ตามเวลาที่สะดวก รวม ${durationLabel}` },
+        { icon: ClipboardCheck, text: `งานปฏิบัติ (Lab/Assignment) ${practicalCount} ชิ้น` },
         { icon: FileText, text: `เอกสารประกอบการเรียน ${documentCount} ไฟล์` },
         { icon: CheckCircle2, text: `แบบทดสอบท้ายรายวิชา (เกณฑ์ผ่าน ${course!.passScore ?? 70}%)` },
         { icon: Award, text: "ใบประกาศนียบัตรเมื่อเรียนจบและสอบผ่าน" },
@@ -462,12 +470,10 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
             ))}
           </div>
         </div>
-        <div className="flex-1 min-w-[220px] bg-[#1e2f57] rounded-lg p-4">
-          {/* ผู้สอน — Course has no instructor field (identity is 100% Keycloak's,
-              there's no course-owner-as-instructor concept exposed here), so
-              this intentionally stays empty rather than inventing a name. */}
-          <div className="text-sm text-slate-400 mb-2">ผู้สอน</div>
-        </div>
+        {/* ผู้สอน — Course has no instructor field (identity is 100% Keycloak's,
+            there's no course-owner-as-instructor concept exposed here), so the
+            block is not rendered at all instead of showing an empty "ผู้สอน"
+            heading or inventing a name. */}
       </div>
 
       {/* มอบหมายโดยหัวหน้างาน — see Enrollment.type === "assigned" */}

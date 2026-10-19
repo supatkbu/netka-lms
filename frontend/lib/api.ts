@@ -132,6 +132,9 @@ export interface Course {
   endDate?: string;
   level: CourseLevel;
   hours: number;
+  // Sum of the course's lesson durations in minutes (server-computed); the
+  // source of truth for displayed study time, see lib/course-summary.ts.
+  lessonMinutes?: number;
   tag: string;
   passScore: number;
   prerequisiteCourseId?: string;

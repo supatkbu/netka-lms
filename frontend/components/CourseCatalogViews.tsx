@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Clock, LayoutGrid, List, Lock, Sparkles, Table2 } from "lucide-react";
 import { Course } from "@/lib/api";
 import { LEVEL_COLOR, LEVEL_LABEL, getCourseCardCtaLabel, getOverviewDueLabel } from "@/components/CourseCard";
+import { totalDurationLabel } from "@/lib/course-summary";
 
 export type CatalogViewMode = "grid" | "list" | "table";
 
@@ -109,7 +110,7 @@ export function CourseListItem({ course, href, locked, recommended, progress, st
         <div className="text-[14px] font-semibold text-ink truncate">{course.title}</div>
         <div className="flex items-center gap-3 text-[11.5px] text-muted mt-0.5 flex-wrap">
           <span className="flex items-center gap-1">
-            <Clock size={12} /> {course.hours} ชม.
+            <Clock size={12} /> {totalDurationLabel(course.lessonMinutes ?? 0, course.hours, course.durationUnit)}
           </span>
           {course.tag && <span>{course.tag}</span>}
           {dueDate && <span>⏰ {getOverviewDueLabel(dueDate)}</span>}
@@ -179,7 +180,7 @@ export function CourseTable({ items }: { items: CatalogItemProps[] }) {
               </td>
               <td className="px-3 py-2 whitespace-nowrap">{LEVEL_LABEL[course.level]}</td>
               <td className="px-3 py-2">{course.tag ?? "-"}</td>
-              <td className="px-3 py-2 text-right">{course.hours}</td>
+              <td className="px-3 py-2 text-right whitespace-nowrap">{totalDurationLabel(course.lessonMinutes ?? 0, course.hours, course.durationUnit)}</td>
               <td className="px-3 py-2 whitespace-nowrap">{locked ? "ล็อก" : statusLabel}</td>
               <td className="px-3 py-2">{locked ? <span className="text-muted">-</span> : <ProgressBar progress={progress} />}</td>
             </tr>
