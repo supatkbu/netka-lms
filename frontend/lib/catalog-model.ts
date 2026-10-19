@@ -77,7 +77,19 @@ export function filterAndSortCatalog(
     .filter(matchesQuickFilter)
     .filter((course) => !query || course.title.toLocaleLowerCase("th-TH").includes(query) || course.code.toLocaleLowerCase("th-TH").includes(query));
 
+  // An exact course-code match must come first ("NDPP100" before "NDPP1000"),
+  // then codes that merely start with the query, then title matches; the chosen
+  // sort order only breaks ties within each group.
+  const searchRank = (course: Course) => {
+    if (!query) return 0;
+    const code = course.code.toLocaleLowerCase("th-TH");
+    if (code === query) return 0;
+    if (code.startsWith(query)) return 1;
+    return 2;
+  };
   return [...result].sort((left, right) => {
+    const bySearch = searchRank(left) - searchRank(right);
+    if (bySearch !== 0) return bySearch;
     if (filters.sortBy === "ชื่อ A-Z") return left.title.localeCompare(right.title, "th");
     if (filters.sortBy === "ระยะเวลา") return left.hours - right.hours;
     if (filters.sortBy === "ใหม่ล่าสุด") return new Date(right.createdAt ?? 0).getTime() - new Date(left.createdAt ?? 0).getTime();
@@ -88,5 +100,12 @@ export function filterAndSortCatalog(
       return 2;
     };
     return rank(left) - rank(right);
+  
+  it("lists an exact code match before longer codes that merely start with it (NDPP100 vs NDPP1000)", () => {
+    const list = [course("x1", "NDPP1000"), course("x2", "NDPP100"), course("x3", "NDPP2000", { title: "เกี่ยวกับ NDPP100" })];
+    const index = buildCatalogIndex(list, [], []);
+    const result = filterAndSortCatalog(list, index, { search: "ndpp100", quickFilter: "ทั้งหมด", category: "ทั้งหมด", level: "ทั้งหมด", duration: "ทั้งหมด", sortBy: "ชื่อ A-Z" } as any);
+    expect(result.map((c) => c.code)).toEqual(["NDPP100", "NDPP1000", "NDPP2000"]);
   });
+});
 }
