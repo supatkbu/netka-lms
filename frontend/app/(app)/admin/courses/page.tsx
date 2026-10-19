@@ -66,13 +66,20 @@ export default function AdminCoursesPage() {
   // this page out of static prerendering unless wrapped in <Suspense>, which
   // broke the production build. This page is fully client-rendered anyway,
   // so reading window.location once on mount avoids the build-time cost.
+  // ?status=draft (from the admin home's production pipeline) limits the list to one stage.
+  const [statusFilter, setStatusFilter] = useState<CourseStatus | "">("");
   useEffect(() => {
-    const q = new URLSearchParams(window.location.search).get("q");
+    const params = new URLSearchParams(window.location.search);
+    const q = params.get("q");
     if (q) setSearch(q);
+    const st = params.get("status");
+    if (st && (STATUS_ORDER as string[]).includes(st)) setStatusFilter(st as CourseStatus);
   }, []);
 
   const filteredCourses = courses.filter(
-    (c) => !search || c.code.toLowerCase().includes(search.toLowerCase()) || c.title.toLowerCase().includes(search.toLowerCase())
+    (c) =>
+      (!statusFilter || c.status === statusFilter) &&
+      (!search || c.code.toLowerCase().includes(search.toLowerCase()) || c.title.toLowerCase().includes(search.toLowerCase()))
   );
 
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -182,6 +189,12 @@ export default function AdminCoursesPage() {
         </div>
       )}
 
+      {statusFilter && (
+        <div className="text-[12.5px] text-muted mb-3">
+          กำลังแสดงเฉพาะสถานะ &quot;{STATUS_META[statusFilter].label}&quot; ({filteredCourses.length} รายวิชา) —{" "}
+          <button type="button" onClick={() => setStatusFilter("")} className="underline font-semibold text-ink">ล้างตัวกรอง</button>
+        </div>
+      )}
       {statusError && <div className="text-[12.5px] text-red mb-3">{statusError}</div>}
 
       {loading ? (

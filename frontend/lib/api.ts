@@ -1751,6 +1751,27 @@ export interface ExecutiveSummary {
   alerts: { severity: "critical" | "warning"; message: string }[];
 }
 
+// Read-only summary for the v2 admin home (GET /admin/overview).
+export interface AdminOverview {
+  generatedAt: string;
+  queue: {
+    overduePeople: number;
+    topicsOverSla: number;
+    usersWithoutCourses: number;
+    draftCourses: number;
+    pendingEnrollmentRequests: number;
+    practicalToReview: number;
+  };
+  health: {
+    duplicateUsers: { name: string; count: number; userIds: string[] }[];
+    unflaggedTestAccounts: { userId: string; name: string }[];
+    programsWithoutCourses: { programId: string; name: string }[];
+    tracksWithMissingCodes: { trackId: string; name: string; missingCodes: string[] }[];
+    employeesWithoutManager: { userId: string; name: string }[];
+  };
+  pipeline: Record<"draft" | "review" | "needs_revision" | "ready" | "published", number>;
+}
+
 export interface ExecutiveAlertSettings {
   id: string;
   completionRateThreshold: number;
@@ -2630,6 +2651,7 @@ export const api = {
       learningOutcome?: string;
     }) => request<{ id: number; shortname: string }>("/courses", { method: "POST", body: JSON.stringify(data) }),
     listAllCourses: () => request<Course[]>("/courses/admin"),
+    overview: () => request<AdminOverview>("/admin/overview"),
     updateCourseDetails: (
       courseId: string,
       data: {

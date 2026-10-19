@@ -4,7 +4,7 @@ import { buildDecisions, buildDeptBars, buildExecKpis, buildHeatmap, buildImprov
 
 const dept = (o: Partial<ExecutiveSummary["departmentPerformance"][number]>) => ({
   department: "A", employeeCount: 5, enrollmentCount: 10, completionRate: 50, avgScore: 0, attemptCount: 0, learningHours: 0,
-  mandatoryComplianceRate: 0, assignedCount: 0, groupScore: null, groupScoreModel: "hybrid", passedMemberCount: 0, mandatoryMemberCount: 0, atRiskMembers: [], ...o,
+  mandatoryComplianceRate: 0, assignedCount: 0, groupScore: null, groupScoreModel: "hybrid" as const, passedMemberCount: 0, mandatoryMemberCount: 0, atRiskMembers: [], ...o,
 });
 
 const base = (o: Partial<ExecutiveSummary> = {}): ExecutiveSummary => ({
