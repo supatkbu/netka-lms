@@ -49,7 +49,7 @@ export function CatalogViewToggle({ value, onChange }: { value: CatalogViewMode;
             aria-pressed={active}
             title={`แสดงแบบ${label}`}
             className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[12px] font-semibold transition-colors ${
-              active ? "bg-ink text-white" : "text-muted hover:text-ink"
+              active ? "bg-ink text-page" : "text-muted hover:text-ink"
             }`}
           >
             <Icon size={14} />
@@ -85,8 +85,8 @@ function lockText(course: Course) {
 function ProgressBar({ progress }: { progress: number }) {
   return (
     <div className="flex items-center gap-2">
-      <div className="rounded-full h-1.5 flex-1 min-w-[60px]" style={{ background: "#EEF0F3" }}>
-        <div className="rounded-full h-1.5" style={{ width: `${progress}%`, background: progress === 100 ? "#0F766E" : "#C88A00" }} />
+      <div className="rounded-full h-1.5 flex-1 min-w-[60px]" style={{ background: "rgb(var(--c-line))" }}>
+        <div className="rounded-full h-1.5" style={{ width: `${progress}%`, background: progress === 100 ? "rgb(var(--c-ok))" : "rgb(var(--c-ink))" }} />
       </div>
       <span className="text-[11px] font-semibold text-muted w-8 text-right">{progress}%</span>
     </div>
@@ -127,7 +127,7 @@ export function CourseListItem({ course, href, locked, recommended, progress, st
             {progress > 0 ? <ProgressBar progress={progress} /> : null}
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11.5px] text-muted">{statusLabel}</span>
-              <span className="rounded-lg bg-ink text-white text-[12px] font-semibold px-3 py-1.5">{ctaFor(statusLabel)}</span>
+              <span className="rounded-lg bg-primary text-primary-fg text-[12px] font-semibold px-3 py-1.5">{ctaFor(statusLabel)}</span>
             </div>
           </>
         )}

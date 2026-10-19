@@ -43,7 +43,7 @@ export function SkillLearningPlan({ employeeId, skillName }: { employeeId: strin
   const remaining = plan.courses.filter((c) => c.status !== "passed");
 
   return (
-    <div className="rounded-xl border border-teal/40 bg-[#F5F6F8] p-3" aria-live="polite">
+    <div className="rounded-xl border border-teal/40 bg-surface p-3" aria-live="polite">
       <div className="flex flex-wrap items-center gap-2 mb-1">
         <Target size={15} className="text-teal" />
         <span className="text-[13px] font-bold text-ink">ต้องเรียนรู้อะไรเพิ่ม: {plan.skillName}</span>

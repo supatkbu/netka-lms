@@ -226,7 +226,7 @@ export function SupervisorAssignmentPanel() {
             <button
               onClick={handleSaveTeamMembership}
               disabled={teamSaving || !teamUserId.trim() || !teamManagerId.trim()}
-              className="rounded-lg px-4 py-2 bg-ink text-white text-[13px] font-semibold disabled:opacity-50"
+              className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[13px] font-semibold disabled:opacity-50"
             >
               {teamSaving ? "กำลังบันทึก..." : "บันทึก"}
             </button>

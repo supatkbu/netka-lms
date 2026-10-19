@@ -6,7 +6,7 @@ function ToggleSwitch({ checked, onChange }: { checked: boolean; onChange: (v: b
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className={`w-[38px] h-[22px] rounded-full relative transition-colors ${checked ? "bg-ink" : "bg-gray-300"}`}
+      className={`w-[38px] h-[22px] rounded-full relative transition-colors ${checked ? "bg-primary" : "bg-gray-300"}`}
     >
       <span
         className={`absolute top-[2px] w-[18px] h-[18px] rounded-full bg-white transition-all ${

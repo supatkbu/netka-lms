@@ -18,7 +18,7 @@ export default function AdminSettingsPage() {
 
   const [orgName, setOrgName] = useState("");
   const [orgLogoUrl, setOrgLogoUrl] = useState("");
-  const [primaryColor, setPrimaryColor] = useState("#14213D");
+  const [primaryColor, setPrimaryColor] = useState("rgb(var(--c-ink))");
   const [notifyInApp, setNotifyInApp] = useState(true);
   const [notifyEmail, setNotifyEmail] = useState(false);
   const [notifyLine, setNotifyLine] = useState(false);
@@ -145,7 +145,7 @@ export default function AdminSettingsPage() {
       <button
         onClick={handleSave}
         disabled={saving}
-        className="flex items-center gap-1.5 rounded-lg px-4 py-2 bg-amber text-white text-[12.5px] font-semibold disabled:opacity-50"
+        className="flex items-center gap-1.5 rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
       >
         <Save size={13} /> {saving ? "กำลังบันทึก..." : "บันทึกการตั้งค่า"}
       </button>

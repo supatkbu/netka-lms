@@ -36,11 +36,11 @@ const COMPLIANCE_META: Record<AnalyticsComplianceStatus, { label: string; tone: 
 };
 
 const ACTIVITY_META: Record<AnalyticsActivityStatus, { label: string; tone: "teal" | "red" | "amber" | "sky" | "neutral"; color: string }> = {
-  active: { label: "กำลังเรียนอยู่", tone: "teal", color: "#0F766E" },
-  stalled: { label: "หยุดเรียน > 14 วัน", tone: "red", color: "#DC2626" },
-  "not-started": { label: "ลงทะเบียนแต่ยังไม่เริ่ม", tone: "amber", color: "#C88A00" },
+  active: { label: "กำลังเรียนอยู่", tone: "teal", color: "rgb(var(--c-ok))" },
+  stalled: { label: "หยุดเรียน > 14 วัน", tone: "red", color: "rgb(var(--c-red))" },
+  "not-started": { label: "ลงทะเบียนแต่ยังไม่เริ่ม", tone: "amber", color: "rgb(var(--c-amber))" },
   completed: { label: "เรียนครบแล้ว", tone: "sky", color: "#0369A1" },
-  "no-enrollment": { label: "ยังไม่มีรายวิชา", tone: "neutral", color: "#9CA3AF" },
+  "no-enrollment": { label: "ยังไม่มีรายวิชา", tone: "neutral", color: "rgb(var(--c-gray-400))" },
 };
 
 const fmtDate = (v?: string) =>
@@ -81,7 +81,7 @@ function Delta({ value, previous, unit, lowerIsBetter }: { value: number; previo
 
 function RateBar({ rate }: { rate: number | null }) {
   if (rate === null) return <span className="text-muted">-</span>;
-  const color = rate >= 80 ? "#0F766E" : rate >= 50 ? "#C88A00" : "#DC2626";
+  const color = rate >= 80 ? "rgb(var(--c-ok))" : rate >= 50 ? "rgb(var(--c-amber))" : "rgb(var(--c-red))";
   return (
     <div className="flex items-center gap-2 min-w-[110px]">
       <div className="flex-1 h-1.5 rounded-full bg-gray-100 overflow-hidden">
@@ -105,7 +105,7 @@ function Chips<T extends string>({ value, options, onChange }: { value: T; optio
           onClick={() => onChange(v)}
           aria-pressed={value === v}
           className={`rounded-full px-3 py-1 text-[11.5px] font-semibold border ${
-            value === v ? "bg-ink text-white border-ink" : "bg-white text-gray-600 border-gray-200 hover:bg-gray-50"
+            value === v ? "bg-ink text-page border-ink" : "bg-white text-gray-600 border-gray-200 hover:bg-gray-50"
           }`}
         >
           {label}
@@ -200,7 +200,7 @@ export function ReportsView({ adminLinks = false }: { adminLinks?: boolean }) {
             type="button"
             onClick={exportXlsx}
             disabled={exporting || !data}
-            className="flex items-center gap-2 rounded-lg px-4 py-2 bg-ink text-white text-[12.5px] font-semibold disabled:opacity-50"
+            className="flex items-center gap-2 rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
           >
             <Download size={14} /> {exporting ? "กำลังส่งออก..." : "ส่งออก Excel (ทุกหัวข้อ)"}
           </button>
@@ -570,7 +570,7 @@ function Overview({
             {actions.map((a) => (
               <li key={a.text}>
                 <button type="button" onClick={a.go} className="w-full flex items-center gap-3 py-2.5 text-left hover:bg-gray-50 rounded-lg px-2">
-                  <AlertTriangle size={16} className="text-amber shrink-0" aria-hidden="true" />
+                  <AlertTriangle size={16} className="text-muted shrink-0" aria-hidden="true" />
                   <span className="text-lg font-bold text-ink w-10 text-right">{a.n}</span>
                   <span className="text-[12.5px] text-ink flex-1">{a.text}</span>
                   <ChevronRight size={16} className="text-muted" aria-hidden="true" />
@@ -585,27 +585,27 @@ function Overview({
         <Card title="แนวโน้ม 12 เดือน: ลงทะเบียน / เรียนจบ / สอบผ่าน">
           <ResponsiveContainer width="100%" height={240}>
             <LineChart data={monthly}>
-              <CartesianGrid stroke="#F0F0EC" />
+              <CartesianGrid stroke="rgb(var(--c-line))" />
               <XAxis dataKey="label" tick={{ fontSize: 10.5 }} />
               <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
               <Tooltip />
               <Legend wrapperStyle={{ fontSize: 11 }} />
-              <Line type="monotone" dataKey="enrollments" name="ลงทะเบียน" stroke="#14213D" strokeWidth={2} dot={{ r: 2 }} />
-              <Line type="monotone" dataKey="completions" name="เรียนจบ" stroke="#0F766E" strokeWidth={2} dot={{ r: 2 }} />
-              <Line type="monotone" dataKey="examPasses" name="สอบผ่าน" stroke="#C88A00" strokeWidth={2} dot={{ r: 2 }} />
+              <Line type="monotone" dataKey="enrollments" name="ลงทะเบียน" stroke="rgb(var(--c-ink))" strokeWidth={2} dot={{ r: 2 }} />
+              <Line type="monotone" dataKey="completions" name="เรียนจบ" stroke="rgb(var(--c-ok))" strokeWidth={2} dot={{ r: 2 }} />
+              <Line type="monotone" dataKey="examPasses" name="สอบผ่าน" stroke="rgb(var(--c-amber))" strokeWidth={2} dot={{ r: 2 }} />
             </LineChart>
           </ResponsiveContainer>
         </Card>
         <Card title="แนวโน้ม 12 เดือน: ผู้เรียนที่มีกิจกรรม และเวลาเรียนจริง">
           <ResponsiveContainer width="100%" height={240}>
             <BarChart data={monthly}>
-              <CartesianGrid stroke="#F0F0EC" />
+              <CartesianGrid stroke="rgb(var(--c-line))" />
               <XAxis dataKey="label" tick={{ fontSize: 10.5 }} />
               <YAxis yAxisId="l" allowDecimals={false} tick={{ fontSize: 11 }} />
               <YAxis yAxisId="r" orientation="right" tick={{ fontSize: 11 }} />
               <Tooltip />
               <Legend wrapperStyle={{ fontSize: 11 }} />
-              <Bar yAxisId="l" dataKey="activeLearners" name="ผู้เรียน (คน)" fill="#0F766E" radius={[4, 4, 0, 0]} />
+              <Bar yAxisId="l" dataKey="activeLearners" name="ผู้เรียน (คน)" fill="rgb(var(--c-ok))" radius={[4, 4, 0, 0]} />
               <Bar yAxisId="r" dataKey="learningHours" name="เวลาเรียนจริง (ชม.)" fill="#C7D2FE" radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>

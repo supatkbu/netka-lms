@@ -97,7 +97,7 @@ function LearningRadar({ data }: { data: SkillLearningMapData }) {
                 <li key={s.skillName}>
                   <button
                     onClick={() => setSelected(s.skillName)}
-                    className={`w-full flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-[12px] hover:bg-[#F5F6F8] ${selected === s.skillName ? "bg-[#F5F6F8]" : ""}`}
+                    className={`w-full flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-[12px] hover:bg-surface ${selected === s.skillName ? "bg-surface" : ""}`}
                   >
                     <span className="text-ink">{s.skillName}</span>
                     <span className="whitespace-nowrap">

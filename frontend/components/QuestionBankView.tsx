@@ -315,7 +315,7 @@ export function QuestionBankView() {
           <button
             onClick={save}
             disabled={!canSave || saving}
-            className="rounded-lg px-3 py-1.5 bg-ink text-white text-[12px] font-semibold disabled:opacity-40"
+            className="rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-[12px] font-semibold disabled:opacity-40"
           >
             {editingId ? "บันทึกการแก้ไข" : "บันทึกร่าง"}
           </button>

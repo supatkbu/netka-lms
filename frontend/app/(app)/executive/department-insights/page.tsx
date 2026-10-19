@@ -73,7 +73,7 @@ export default function DepartmentInsightsPage() {
                   {/* No enrollments = no data: draw no bar at all (a sliver would read as a tiny real value). */}
                   {d.enrollmentCount > 0 && (
                     <div
-                      className="h-full bg-teal rounded-md"
+                      className="h-full bg-ink rounded-md"
                       style={{ width: `${Math.min(100, Math.max(0, d.completionRate))}%` }}
                     />
                   )}

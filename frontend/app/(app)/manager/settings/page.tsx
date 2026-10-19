@@ -12,7 +12,7 @@ export default function ManagerSettingsPage() {
       <p className="text-[13px] text-muted mb-5">การตั้งค่าสำหรับหัวหน้างาน</p>
 
       <div className="rounded-2xl border border-gray-200 bg-white p-6 flex items-start gap-3">
-        <Info size={18} className="text-amber shrink-0 mt-0.5" />
+        <Info size={18} className="text-muted shrink-0 mt-0.5" />
         <div>
           <div className="text-[13.5px] font-semibold text-ink mb-1">ยังไม่มีการตั้งค่าจริงในส่วนนี้</div>
           <p className="text-[12.5px] text-muted leading-relaxed">

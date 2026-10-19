@@ -203,7 +203,7 @@ export function ExternalLearningCard({ userId }: { userId: string }) {
             <button
               onClick={save}
               disabled={saving}
-              className="rounded-lg px-4 py-2 bg-amber text-white text-[12.5px] font-semibold disabled:opacity-50"
+              className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
             >
               {saving ? "กำลังบันทึก..." : editingId ? "บันทึกการแก้ไข" : "บันทึก"}
             </button>

@@ -95,7 +95,7 @@ export function PendingSsoUsersPanel({ onResolved }: { onResolved?: () => void }
   return (
     <div className="rounded-2xl border border-amber bg-amberbg p-5 mb-8">
       <div className="flex items-center gap-2 mb-1">
-        <UserCheck size={18} className="text-amber" />
+        <UserCheck size={18} className="text-muted" />
         <span className="text-[14px] font-bold text-ink">
           พนักงานใหม่จาก Microsoft SSO ที่ยังไม่ได้ตั้งค่า ({pending.length} คน)
         </span>
@@ -187,7 +187,7 @@ export function PendingSsoUsersPanel({ onResolved }: { onResolved?: () => void }
                   <button
                     onClick={() => handleClaim(u)}
                     disabled={savingUserId === u.userId}
-                    className="rounded-lg px-4 py-2 bg-ink text-white text-[13px] font-semibold disabled:opacity-50"
+                    className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[13px] font-semibold disabled:opacity-50"
                   >
                     {savingUserId === u.userId ? "กำลังบันทึก..." : "ยืนยันตั้งค่า"}
                   </button>

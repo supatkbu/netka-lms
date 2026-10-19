@@ -144,7 +144,7 @@ export function CreateGoalWizard({
 
         <div className="flex gap-1.5 px-5 pt-3">
           {[1, 2, 3].map((s) => (
-            <div key={s} className={`flex-1 h-1 rounded-full ${s <= step ? "bg-teal" : "bg-gray-100"}`} />
+            <div key={s} className={`flex-1 h-1 rounded-full ${s <= step ? "bg-ink" : "bg-gray-100"}`} />
           ))}
         </div>
 
@@ -279,7 +279,7 @@ export function CreateGoalWizard({
                   ))}
                 </select>
               </div>
-              <div className="rounded-lg bg-[#F5F6F8] p-3 text-[11.5px] text-muted">
+              <div className="rounded-lg bg-surface p-3 text-[11.5px] text-muted">
                 <div>
                   <span className="font-semibold text-ink">{safeDisplayName(target?.userDisplayName)}</span> ·{" "}
                   {goalType && GOAL_TYPE_META[goalType].label}
@@ -303,7 +303,7 @@ export function CreateGoalWizard({
             <button
               onClick={() => setStep((s) => Math.min(3, s + 1))}
               disabled={(step === 1 && !canGoStep2) || (step === 2 && !canGoStep3)}
-              className="rounded-lg px-4 py-2 bg-ink text-white text-[12.5px] font-semibold disabled:opacity-50"
+              className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
             >
               ถัดไป
             </button>

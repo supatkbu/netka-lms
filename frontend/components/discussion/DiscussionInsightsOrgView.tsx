@@ -63,7 +63,7 @@ export function DiscussionInsightsOrgView({ discussionBasePath }: { discussionBa
 
         <div className="rounded-2xl border border-gray-200 bg-white p-5">
           <div className="flex items-center gap-2 mb-3">
-            <TrendingUp size={15} className="text-amber" />
+            <TrendingUp size={15} className="text-muted" />
             <span className="text-[13.5px] font-bold text-ink">Skill Gap จากกระทู้ (ถูกถามบ่อย)</span>
           </div>
           {data.topSkillGaps.length === 0 ? (
@@ -125,7 +125,7 @@ export function DiscussionInsightsOrgView({ discussionBasePath }: { discussionBa
 }
 
 function StatCard({ label, value, tone }: { label: string; value: number | string; tone?: "amber" | "red" | "teal" }) {
-  const color = tone === "red" ? "#B3261E" : tone === "amber" ? "#C88A00" : tone === "teal" ? "#0F766E" : "#14213D";
+  const color = tone === "red" ? "rgb(var(--c-red))" : tone === "amber" ? "rgb(var(--c-amber))" : tone === "teal" ? "rgb(var(--c-ok))" : "rgb(var(--c-ink))";
   return (
     <div className="rounded-2xl p-4 border border-gray-200 bg-white">
       <div className="text-[11.5px] text-muted">{label}</div>

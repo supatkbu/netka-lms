@@ -169,7 +169,7 @@ export function NotificationBell({ userId: suppliedUserId, ownerName }: { userId
                       {new Date(n.createdAt).toLocaleDateString("th-TH")}
                     </div>
                   </div>
-                  {!n.read && <span className="w-2 h-2 rounded-full bg-teal shrink-0 mt-1 ml-auto" />}
+                  {!n.read && <span className="w-2 h-2 rounded-full bg-ok shrink-0 mt-1 ml-auto" />}
                 </button>
               );
             })

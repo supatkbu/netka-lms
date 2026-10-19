@@ -625,7 +625,7 @@ export function UploadContentStep({
             }
           }}
           className="flex flex-col items-center justify-center py-8 rounded-xl border-2 border-dashed text-center"
-          style={{ borderColor: dragOver ? "#0F766E" : "#E5E7EB", background: dragOver ? "#E6F4F2" : "transparent" }}
+          style={{ borderColor: dragOver ? "rgb(var(--c-ok))" : "rgb(var(--c-line))", background: dragOver ? "rgb(var(--c-okbg))" : "transparent" }}
         >
           <UploadCloud size={28} className="text-muted" />
           {file ? (
@@ -641,7 +641,7 @@ export function UploadContentStep({
             รองรับ: MP4, MOV, PDF, PPTX, DOCX, XLSX, PNG, JPG, ZIP, H5P — ขนาดไฟล์สูงสุดสำหรับ {contentType}: {MAX_SIZE_LABEL[contentType]}
           </div>
           <div className="flex gap-2 mt-3">
-            <label className="rounded-lg px-3 py-1.5 bg-ink text-white text-xs font-semibold cursor-pointer">
+            <label className="rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-xs font-semibold cursor-pointer">
               เลือกไฟล์จากเครื่อง
               <input
                 type="file"
@@ -984,7 +984,7 @@ export function UploadContentStep({
                             disabled={busy}
                             onChange={(e) => handleStatusChange(f.contentFileId, e.target.value as ContentStatus)}
                             className="rounded border border-gray-200 px-1.5 py-0.5 text-[11px] disabled:opacity-50"
-                            style={{ color: STATUS_TONE[f.status] === "red" ? "#B3261E" : undefined }}
+                            style={{ color: STATUS_TONE[f.status] === "red" ? "rgb(var(--c-red))" : undefined }}
                           >
                             {(Object.keys(STATUS_LABEL) as ContentStatus[]).map((s) => (
                               <option key={s} value={s}>

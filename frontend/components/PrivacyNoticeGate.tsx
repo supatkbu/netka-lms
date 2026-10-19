@@ -103,7 +103,7 @@ export function PrivacyNoticeGate() {
             <p className="mt-3 text-sm leading-6 text-muted">การกดปุ่มด้านล่างเป็นการยืนยันว่าได้อ่านประกาศฉบับ {PRIVACY_NOTICE_VERSION} แล้ว ไม่ใช่การให้ความยินยอมแบบเหมารวมสำหรับการประมวลผลทุกประเภท</p>
             <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="mt-3 inline-block text-sm font-semibold text-teal underline">อ่านประกาศฉบับเต็ม</Link>
             {error && <p className="mt-3 text-sm text-red" role="alert">{error}</p>}
-            <button ref={acknowledgeButtonRef} type="button" onClick={acknowledge} disabled={saving} className="mt-5 w-full rounded-xl bg-[#14213D] px-4 py-3 text-sm font-bold text-white disabled:opacity-60">{saving ? "กำลังบันทึก..." : "รับทราบประกาศความเป็นส่วนตัว"}</button>
+            <button ref={acknowledgeButtonRef} type="button" onClick={acknowledge} disabled={saving} className="mt-5 w-full rounded-xl bg-primary px-4 py-3 text-sm font-bold text-white disabled:opacity-60">{saving ? "กำลังบันทึก..." : "รับทราบประกาศความเป็นส่วนตัว"}</button>
           </>
         )}
       </div>

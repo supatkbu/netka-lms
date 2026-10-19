@@ -379,7 +379,7 @@ export default function AdminTrainingSessionsPage() {
           </div>
 
           {showCreateForm && (
-            <div className="rounded-xl bg-[#F5F6F8] p-4 mb-4 flex flex-col gap-3">
+            <div className="rounded-xl bg-surface p-4 mb-4 flex flex-col gap-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-ink block mb-1">ชื่อรอบ</label>
@@ -456,7 +456,7 @@ export default function AdminTrainingSessionsPage() {
           ) : (
             <div className="flex flex-col gap-2">
               {sessions.map((s) => (
-                <div key={s.sessionId} className="rounded-lg px-4 py-3 bg-[#F5F6F8]">
+                <div key={s.sessionId} className="rounded-lg px-4 py-3 bg-surface">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">

@@ -139,7 +139,7 @@ export function QuizAttemptCorrectionPanel({ courses }: { courses: Course[] }) {
                           </label>
                         </td>
                         <td className="py-1.5 flex gap-2">
-                          <button onClick={saveEdit} disabled={saving} className="rounded-lg px-3 py-1 bg-ink text-white text-[11.5px] font-semibold disabled:opacity-50">
+                          <button onClick={saveEdit} disabled={saving} className="rounded-lg px-3 py-1 bg-primary text-primary-fg text-[11.5px] font-semibold disabled:opacity-50">
                             {saving ? "กำลังบันทึก..." : "บันทึก"}
                           </button>
                           <button onClick={() => setEditingId(null)} className="rounded-lg px-3 py-1 border border-gray-200 text-[11.5px] font-semibold">

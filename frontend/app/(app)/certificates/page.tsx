@@ -139,7 +139,7 @@ export default function CertificatesPage() {
           <div>
             <div className="flex items-center gap-2 mb-1.5">
               <div className="flex items-center justify-center rounded-full bg-amber/15" style={{ width: 30, height: 30 }}>
-                <Award size={16} className="text-amber" />
+                <Award size={16} className="text-muted" />
               </div>
               <h1 className="font-bold text-2xl text-white">{subjectName ? `ใบประกาศนียบัตรของ ${subjectName}` : "ใบประกาศนียบัตรของฉัน"}</h1>
             </div>
@@ -244,13 +244,13 @@ export default function CertificatesPage() {
           <div className="flex border border-gray-300 rounded-lg overflow-hidden">
             <button
               onClick={() => setViewMode("grid")}
-              className={`px-3 py-1.5 text-[13px] transition-colors ${viewMode === "grid" ? "bg-ink text-white" : "bg-white text-gray-700 hover:bg-gray-50"}`}
+              className={`px-3 py-1.5 text-[13px] transition-colors ${viewMode === "grid" ? "bg-ink text-page" : "bg-white text-gray-700 hover:bg-gray-50"}`}
             >
               ▦ กริด
             </button>
             <button
               onClick={() => setViewMode("list")}
-              className={`px-3 py-1.5 text-[13px] transition-colors ${viewMode === "list" ? "bg-ink text-white" : "bg-white text-gray-700 hover:bg-gray-50"}`}
+              className={`px-3 py-1.5 text-[13px] transition-colors ${viewMode === "list" ? "bg-ink text-page" : "bg-white text-gray-700 hover:bg-gray-50"}`}
             >
               ☰ ลิสต์
             </button>
@@ -268,7 +268,7 @@ export default function CertificatesPage() {
           <div className="mt-3">
             <button
               onClick={() => load()}
-              className="rounded-lg bg-ink text-white text-[13px] font-semibold px-4 py-2 transition-colors hover:bg-[#1c2d54]"
+              className="rounded-lg bg-primary text-primary-fg text-[13px] font-semibold px-4 py-2 transition-colors hover:bg-primary-dark"
             >
               ลองใหม่
             </button>
@@ -306,7 +306,7 @@ export default function CertificatesPage() {
 
       <div className="rounded-2xl border border-dashed border-gray-300 text-center p-4 mt-4.5">
         <div className="text-[13px] text-muted mb-2">{subjectName ? `ดูรายวิชาของ ${subjectName} เพื่อวางแผนการเรียนต่อ` : "อยากได้ใบประกาศนียบัตรเพิ่ม? เลือกเรียนรายวิชาใหม่ได้เลย"}</div>
-        <Link href="/catalog" className="inline-block rounded-xl bg-ink text-white text-[14.5px] font-semibold px-7 py-3 transition-colors hover:bg-[#1c2d54]">
+        <Link href="/catalog" className="inline-block rounded-xl bg-primary text-primary-fg text-[14.5px] font-semibold px-7 py-3 transition-colors hover:bg-primary-dark">
           {subjectName ? "ดูรายวิชาของผู้ใช้นี้" : "ไปเลือกรายวิชา →"}
         </Link>
       </div>

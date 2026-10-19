@@ -23,7 +23,7 @@ describe("LearningOverviewPage level bars", () => {
     ]);
     const { container } = render(<LearningOverviewPage />);
     await waitFor(() => expect(screen.getByText("50%", { selector: "div" })).toBeInTheDocument());
-    const widths = [...container.querySelectorAll<HTMLElement>(".bg-teal")].map((el) => el.style.width);
+    const widths = [...container.querySelectorAll<HTMLElement>(".bg-ink")].map((el) => el.style.width);
     // level section first: 101 -> 50%, 201 -> 80% (old code scaled these to 62.5% and 100%)
     expect(widths.slice(0, 2)).toEqual(["50%", "80%"]);
   });

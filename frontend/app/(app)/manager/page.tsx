@@ -34,10 +34,10 @@ const STATUSES = [
 ];
 
 const HEALTH_META: Record<MemberHealth, { label: string; tone: "teal" | "amber" | "red" | "neutral"; color: string }> = {
-  normal: { label: "ปกติ", tone: "teal", color: "#0F766E" },
-  watch: { label: "ต้องติดตาม", tone: "amber", color: "#C88A00" },
-  "at-risk": { label: "เสี่ยง", tone: "amber", color: "#B3261E" },
-  urgent: { label: "เร่งด่วน", tone: "red", color: "#B3261E" },
+  normal: { label: "ปกติ", tone: "teal", color: "rgb(var(--c-ok))" },
+  watch: { label: "ต้องติดตาม", tone: "amber", color: "rgb(var(--c-amber))" },
+  "at-risk": { label: "เสี่ยง", tone: "amber", color: "rgb(var(--c-red))" },
+  urgent: { label: "เร่งด่วน", tone: "red", color: "rgb(var(--c-red))" },
 };
 
 // Real "เทียบช่วงก่อน" delta from the backend (see team.service.ts's
@@ -375,10 +375,10 @@ export default function ManagerPage() {
             v: `ถึงเป้า ${skillCounts.ready}/${skillRows.length} คน`,
             tone: skillTone,
             bar: [
-              { color: "#0F766E", count: skillCounts.ready, label: "ถึงเป้า" },
-              { color: "#C88A00", count: skillCounts.gap1, label: "ยังไม่ถึงเป้า 1 ทักษะ" },
-              { color: "#B3261E", count: skillCounts.gap2, label: "ยังไม่ถึงเป้า 2 ทักษะขึ้นไป" },
-              { color: "#D1D5DB", count: skillCounts.none, label: "ยังไม่มีข้อมูล" },
+              { color: "rgb(var(--c-ok))", count: skillCounts.ready, label: "ถึงเป้า" },
+              { color: "rgb(var(--c-amber))", count: skillCounts.gap1, label: "ยังไม่ถึงเป้า 1 ทักษะ" },
+              { color: "rgb(var(--c-red))", count: skillCounts.gap2, label: "ยังไม่ถึงเป้า 2 ทักษะขึ้นไป" },
+              { color: "rgb(var(--c-gray-300))", count: skillCounts.none, label: "ยังไม่มีข้อมูล" },
             ],
             subs: [
               topMissing ? `ยังไม่ถึงเป้ามากสุด: ${topMissing[0]} (${topMissing[1]} คน)` : "",
@@ -553,7 +553,7 @@ export default function ManagerPage() {
               <div className="text-[11.5px] leading-snug text-muted min-h-[2.6em]">{c.label}</div>
               <div
                 className={`font-bold mt-1 ${valueSize}`}
-                style={{ color: c.tone === "red" ? "#B3261E" : c.tone === "amber" ? "#B45309" : c.tone === "teal" ? "#0F766E" : "#14213D" }}
+                style={{ color: c.tone === "red" ? "rgb(var(--c-red))" : c.tone === "amber" ? "rgb(var(--c-amber))" : c.tone === "teal" ? "rgb(var(--c-ok))" : "rgb(var(--c-ink))" }}
               >
                 {c.v}
               </div>
@@ -632,9 +632,9 @@ export default function ManagerPage() {
       {showSkillMatrix && skillRows && (
         <Modal title="ความพร้อมทักษะของทีม" onClose={() => setShowSkillMatrix(false)}>
           <div className="flex items-center gap-3 flex-wrap mb-3 text-[11px] text-muted">
-            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: "#0F766E" }} /> ถึงเป้า</span>
-            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: "#C88A00" }} /> ต่ำกว่าเป้า</span>
-            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: "#D1D5DB" }} /> ยังไม่มีข้อมูล</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: "rgb(var(--c-ok))" }} /> ถึงเป้า</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: "rgb(var(--c-amber))" }} /> ต่ำกว่าเป้า</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: "rgb(var(--c-gray-300))" }} /> ยังไม่มีข้อมูล</span>
             <span>⏱ ต้องประเมินใหม่ · ตัวเลข = ระดับปัจจุบัน/เป้า (L0–L5)</span>
           </div>
           <table className="w-full text-[12px]">
@@ -670,7 +670,7 @@ export default function ManagerPage() {
                             <span
                               key={sk.skillName}
                               className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px]"
-                              style={{ background: sk.passed ? "#E6F4F1" : "#FDF3E1", color: sk.passed ? "#0F766E" : "#8A5A00" }}
+                              style={{ background: sk.passed ? "rgb(var(--c-okbg))" : "rgb(var(--c-amberbg))", color: sk.passed ? "rgb(var(--c-ok))" : "#8A5A00" }}
                             >
                               {sk.skillName} <b>L{sk.level}/L{sk.targetLevel}</b>{sk.stale && " ⏱"}
                             </span>
@@ -749,7 +749,7 @@ export default function ManagerPage() {
               </span>
             </div>
             {watch && watch.courses.length > 0 && (
-              <div className="rounded-lg bg-[#FDECEA] px-3 py-2 mb-3 text-[11.5px]">
+              <div className="rounded-lg bg-redbg px-3 py-2 mb-3 text-[11.5px]">
                 <div className="font-semibold text-red mb-1">เรื่องที่ต้องติดตาม</div>
                 {watch.courses.map((c) => (
                   <div key={c.courseId}>{c.courseCode} · {c.courseTitle} — {watchReason(c)}</div>
@@ -817,7 +817,7 @@ export default function ManagerPage() {
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 mb-6">
         <div className="rounded-2xl border border-gray-200 bg-white p-5">
           <div className="flex items-center gap-2 mb-3">
-            <ShieldAlert size={16} className="text-amber" />
+            <ShieldAlert size={16} className="text-muted" />
             <span className="text-[13.5px] font-bold text-ink">การแจ้งเตือนของทีม</span>
             {summary.alerts.length > 0 && <Pill tone="red">{summary.alerts.length}</Pill>}
           </div>
@@ -829,7 +829,7 @@ export default function ManagerPage() {
                 <div
                   key={i}
                   className="flex items-center gap-2 rounded-lg px-3 py-2 text-[12px]"
-                  style={{ background: a.severity === "critical" ? "#FDECEA" : "#FBF1DC", color: a.severity === "critical" ? "#B3261E" : "#7A4A12" }}
+                  style={{ background: a.severity === "critical" ? "rgb(var(--c-redbg))" : "rgb(var(--c-amberbg))", color: a.severity === "critical" ? "rgb(var(--c-red))" : "rgb(var(--c-amberfg))" }}
                 >
                   <AlertTriangle size={13} className="shrink-0" /> {a.message}
                 </div>
@@ -847,7 +847,7 @@ export default function ManagerPage() {
                 onClick={() => setHealthFilter(healthFilter === h ? null : h)}
                 className="rounded-xl p-3 text-center border"
                 style={{
-                  borderColor: healthFilter === h ? HEALTH_META[h].color : "#E5E7EB",
+                  borderColor: healthFilter === h ? HEALTH_META[h].color : "rgb(var(--c-line))",
                   background: healthFilter === h ? `${HEALTH_META[h].color}15` : "#fff",
                 }}
               >
@@ -888,7 +888,7 @@ export default function ManagerPage() {
           {summary.monthlyCompletion.some((point) => point.completionRate !== null) ? (
             <ResponsiveContainer width="100%" height={190}>
               <BarChart data={summary.monthlyCompletion.map((p) => ({ ...p, barValue: p.completionRate ?? 0 }))} margin={{ top: 18, right: 4, left: 0, bottom: 0 }}>
-                <CartesianGrid stroke="#F0F0EC" vertical={false} />
+                <CartesianGrid stroke="rgb(var(--c-line))" vertical={false} />
                 <XAxis dataKey="month" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
                 <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} axisLine={false} tickLine={false} width={34} unit="%" />
                 <Tooltip
@@ -901,7 +901,7 @@ export default function ManagerPage() {
                 />
                 <Bar dataKey="barValue" radius={[4, 4, 0, 0]} maxBarSize={36}>
                   {summary.monthlyCompletion.map((p, i) => (
-                    <Cell key={i} fill={p.completionRate === null ? "#F0F0EC" : "#C88A00"} />
+                    <Cell key={i} fill={p.completionRate === null ? "rgb(var(--c-line))" : "rgb(var(--c-amber))"} />
                   ))}
                   {/* Explicit "ไม่มีข้อมูล" label for null months instead of a
                       silent gap/zero-height bar — a real 0% and "no one
@@ -914,13 +914,13 @@ export default function ManagerPage() {
                       const { x, y, width, value } = props;
                       if (value === null || value === undefined) {
                         return (
-                          <text x={x + width / 2} y={y - 4} textAnchor="middle" fontSize={9} fill="#9CA3AF">
+                          <text x={x + width / 2} y={y - 4} textAnchor="middle" fontSize={9} fill="rgb(var(--c-gray-400))">
                             ไม่มีข้อมูล
                           </text>
                         );
                       }
                       return (
-                        <text x={x + width / 2} y={y - 6} textAnchor="middle" fontSize={10} fontWeight={600} fill="#7A4A12">
+                        <text x={x + width / 2} y={y - 6} textAnchor="middle" fontSize={10} fontWeight={600} fill="rgb(var(--c-amberfg))">
                           {value}%
                         </text>
                       );
@@ -946,7 +946,7 @@ export default function ManagerPage() {
                 <div className="w-32 text-[11.5px] text-muted shrink-0">{s.label}</div>
                 <div className="flex-1 h-6 rounded-md bg-gray-100 overflow-hidden">
                   <div
-                    className="h-full bg-amber rounded-md"
+                    className="h-full bg-ink rounded-md"
                     style={{ width: `${Math.max(2, (s.value / funnelMax) * 100)}%` }}
                   />
                 </div>
@@ -973,7 +973,7 @@ export default function ManagerPage() {
                   <div className="h-2 rounded-full bg-gray-100 overflow-hidden">
                     <div
                       className="h-full rounded-full"
-                      style={{ width: `${s.coveragePct}%`, background: s.coveragePct < 40 ? "#B3261E" : s.coveragePct < 70 ? "#C88A00" : "#0F766E" }}
+                      style={{ width: `${s.coveragePct}%`, background: s.coveragePct < 40 ? "rgb(var(--c-red))" : s.coveragePct < 70 ? "rgb(var(--c-amber))" : "rgb(var(--c-ok))" }}
                     />
                   </div>
                 </div>
@@ -995,7 +995,7 @@ export default function ManagerPage() {
                     <span className="text-muted">{p.passedCount} คนผ่าน · {p.completionRate}%</span>
                   </div>
                   <div className="h-2 rounded-full bg-gray-100 overflow-hidden">
-                    <div className="h-full bg-teal rounded-full" style={{ width: `${p.completionRate}%` }} />
+                    <div className="h-full bg-ink rounded-full" style={{ width: `${p.completionRate}%` }} />
                   </div>
                 </div>
               ))}
@@ -1014,9 +1014,9 @@ export default function ManagerPage() {
               onClick={() => setOverdueOnly((v) => !v)}
               className="rounded-lg px-3 py-1.5 text-[11.5px] font-semibold border"
               style={{
-                borderColor: overdueOnly ? "#B3261E" : "#E5E7EB",
-                background: overdueOnly ? "#FDECEA" : "#fff",
-                color: overdueOnly ? "#B3261E" : "#6B7280",
+                borderColor: overdueOnly ? "rgb(var(--c-red))" : "rgb(var(--c-line))",
+                background: overdueOnly ? "rgb(var(--c-redbg))" : "#fff",
+                color: overdueOnly ? "rgb(var(--c-red))" : "rgb(var(--c-muted))",
               }}
             >
               เกินกำหนด ({overdueCount})
@@ -1043,7 +1043,7 @@ export default function ManagerPage() {
         ) : (
           <div className="overflow-y-auto" style={{ maxHeight: 480 }}>
           {filteredProgress.map((r, i) => (
-            <div key={r.enrollmentId} className={`px-5 py-3 ${i > 0 ? "border-t border-[#F0F0EC]" : ""}`} style={{ background: r.health === "urgent" ? "#FDECEA" : "transparent" }}>
+            <div key={r.enrollmentId} className={`px-5 py-3 ${i > 0 ? "border-t border-line" : ""}`} style={{ background: r.health === "urgent" ? "rgb(var(--c-redbg))" : "transparent" }}>
               <div className="flex flex-wrap items-center gap-3 xl:gap-4">
                 <div className="w-full sm:w-40">
                   <div className="text-[13px] font-semibold text-ink">{safeDisplayName(r.userDisplayName)}</div>
@@ -1051,10 +1051,10 @@ export default function ManagerPage() {
                 </div>
                 <div className="w-20 text-[11.5px] text-muted">{r.courseCode}</div>
                 <div className="min-w-[140px] flex-1">
-                  <div className="rounded-full h-1.5" style={{ background: "#EEF0F3" }}>
+                  <div className="rounded-full h-1.5" style={{ background: "rgb(var(--c-line))" }}>
                     <div
                       className="rounded-full h-1.5"
-                      style={{ width: `${r.progressPercent}%`, background: r.status === "overdue" ? "#B83B3B" : r.progressPercent === 100 ? "#0F766E" : "#C88A00" }}
+                      style={{ width: `${r.progressPercent}%`, background: r.status === "overdue" ? "rgb(var(--c-red))" : r.progressPercent === 100 ? "rgb(var(--c-ok))" : "rgb(var(--c-ink))" }}
                     />
                   </div>
                   {/* Workflow 27 ("Course Progress") — Overall Progress ถ่วงน้ำหนัก
@@ -1108,7 +1108,7 @@ export default function ManagerPage() {
                 </KebabMenu>
               </div>
               {evaluatingKey === r.enrollmentId && (
-                <div className="mt-2 rounded-lg bg-[#F5F6F8] px-4 py-3">
+                <div className="mt-2 rounded-lg bg-surface px-4 py-3">
                   <div className="flex items-center justify-between mb-2.5">
                     <span className="text-[12.5px] font-semibold text-ink">
                       Manager Assessment — {safeDisplayName(r.userDisplayName)} · {r.courseCode}

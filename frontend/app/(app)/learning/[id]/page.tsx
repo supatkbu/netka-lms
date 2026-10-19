@@ -46,8 +46,8 @@ function ProgressRing({
   percent,
   size = 40,
   strokeWidth = 4,
-  trackColor = "#E7F5F3",
-  color = "#0F766E",
+  trackColor = "rgb(var(--c-okbg))",
+  color = "rgb(var(--c-ok))",
 }: {
   percent: number;
   size?: number;
@@ -1349,7 +1349,7 @@ export default function LearningPage() {
                     <button
                       onClick={handleMarkLessonComplete}
                       disabled={markingLessonComplete}
-                      className="rounded-lg px-3 py-1.5 bg-ink text-white text-[11.5px] font-bold disabled:opacity-50 shrink-0"
+                      className="rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-[11.5px] font-bold disabled:opacity-50 shrink-0"
                     >
                       {markingLessonComplete ? "กำลังบันทึก..." : "ทำเครื่องหมายว่าเรียนจบ Lesson นี้"}
                     </button>
@@ -1373,7 +1373,7 @@ export default function LearningPage() {
                     <button
                       onClick={handleMarkLessonComplete}
                       disabled={markingLessonComplete}
-                      className="rounded-lg px-3 py-1.5 bg-ink text-white text-[11.5px] font-bold disabled:opacity-50 shrink-0"
+                      className="rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-[11.5px] font-bold disabled:opacity-50 shrink-0"
                     >
                       {markingLessonComplete ? "กำลังบันทึก..." : "ยืนยันว่าส่งงานแล้ว"}
                     </button>
@@ -1421,7 +1421,7 @@ export default function LearningPage() {
           selectedLesson.completionRule === "watch_percent" &&
           !completedLessonIds.includes(selectedLesson.lessonId) && (
             <div className="rounded-xl bg-amberbg px-3.5 py-2.5 mb-3 flex items-start gap-2.5">
-              <AlertTriangle size={16} className="text-amber shrink-0 mt-0.5" />
+              <AlertTriangle size={16} className="text-muted shrink-0 mt-0.5" />
               <span className="text-[12px] text-ink leading-relaxed">
                 <strong>ต้องดูวิดีโอนี้ให้จบ</strong> (อย่างน้อย {100}%)
                 จึงจะนับว่าเรียนบทเรียนนี้เสร็จสิ้น — หากยังดูไม่ครบ{" "}
@@ -1513,7 +1513,7 @@ export default function LearningPage() {
                   version above used to show alone, just with a visual bar added. */}
               <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-teal transition-all duration-300"
+                  className="h-full rounded-full bg-ink transition-all duration-300"
                   style={{ width: `${Math.max(0, Math.min(100, watchProgress?.watchPercent ?? 0))}%` }}
                 />
               </div>
@@ -1538,7 +1538,7 @@ export default function LearningPage() {
           // "broken" from "no video was ever here". Now visible, with a
           // scoped retry that doesn't require a full page reload.
           <div className="rounded-2xl flex flex-col items-center justify-center gap-2 mb-4 px-6 text-center" style={{ background: "#0B1220", height: 320 }}>
-            <AlertTriangle size={22} className="text-amber" />
+            <AlertTriangle size={22} className="text-muted" />
             <span className="text-[12px] text-white/80 font-semibold">โหลดวิดีโอไม่สำเร็จ</span>
             <span className="text-[11px] text-white/50">{videoUrlError}</span>
             <button
@@ -1555,7 +1555,7 @@ export default function LearningPage() {
           // from "this lesson genuinely has no video" (the placeholder right
           // below), which is exactly the "วิดีโอไม่ขึ้น" report this account hit.
           <div className="rounded-2xl flex flex-col items-center justify-center gap-2 mb-4 px-6 text-center" style={{ background: "#0B1220", height: 320 }}>
-            <AlertTriangle size={22} className="text-amber" />
+            <AlertTriangle size={22} className="text-muted" />
             <span className="text-[12px] text-white/80 font-semibold">โหลดข้อมูลบทเรียนไม่สำเร็จ</span>
             <span className="text-[11px] text-white/50">{contentFilesError}</span>
             <button
@@ -1624,7 +1624,7 @@ export default function LearningPage() {
                   {primaryVideo?.description && (
                     <div>
                       <div className="flex items-center gap-1.5 text-[12px] font-bold text-ink mb-2">
-                        <Sparkles size={14} className="text-amber" /> สิ่งสำคัญในบทนี้
+                        <Sparkles size={14} className="text-muted" /> สิ่งสำคัญในบทนี้
                       </div>
                       <ul className="flex flex-col gap-1.5">
                         {primaryVideo.description
@@ -1682,7 +1682,7 @@ export default function LearningPage() {
                                 <button
                                   onClick={() => handleAcknowledge(f.contentFileId)}
                                   disabled={acknowledging === f.contentFileId}
-                                  className="rounded-lg px-2.5 py-1 bg-amber text-white text-[11px] font-semibold disabled:opacity-50"
+                                  className="rounded-lg px-2.5 py-1 bg-primary text-primary-fg text-[11px] font-semibold disabled:opacity-50"
                                 >
                                   {acknowledging === f.contentFileId ? "กำลังบันทึก..." : "ยืนยันว่าอ่านแล้ว"}
                                 </button>
@@ -1804,9 +1804,9 @@ export default function LearningPage() {
             {result ? (
               <div
                 className="rounded-xl p-4 flex items-center justify-between gap-3 flex-wrap"
-                style={{ background: result.passed ? "#E6F4F2" : "#FDECEA" }}
+                style={{ background: result.passed ? "rgb(var(--c-okbg))" : "rgb(var(--c-redbg))" }}
               >
-                <span className="text-[13px] font-semibold" style={{ color: result.passed ? "#0F766E" : "#B3261E" }}>
+                <span className="text-[13px] font-semibold" style={{ color: result.passed ? "rgb(var(--c-ok))" : "rgb(var(--c-red))" }}>
                   {result.passed ? "ผ่านแบบทดสอบแล้ว" : "ยังไม่ผ่านเกณฑ์"} — คะแนน {result.score}%
                 </span>
                 <div className="flex items-center gap-2">
@@ -1822,7 +1822,7 @@ export default function LearningPage() {
                   {!result.passed && (!quiz.maxAttempts || (quiz.attemptsUsed ?? 0) < quiz.maxAttempts) && (
                     <button
                       onClick={handleOpenQuiz}
-                      className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-ink text-white text-[12px] font-semibold"
+                      className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-[12px] font-semibold"
                     >
                       <RotateCcw size={13} /> ทำแบบทดสอบอีกครั้ง
                     </button>
@@ -2107,7 +2107,7 @@ export default function LearningPage() {
                     role="timer"
                     aria-live={secondsLeft === 300 || secondsLeft <= 60 ? "assertive" : "off"}
                     className="text-[14px] font-semibold tabular-nums"
-                    style={{ color: secondsLeft <= 60 ? "#B3261E" : "#0F766E" }}
+                    style={{ color: secondsLeft <= 60 ? "rgb(var(--c-red))" : "rgb(var(--c-ok))" }}
                   >
                     เหลือเวลา {String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:{String(secondsLeft % 60).padStart(2, "0")}
                   </span>
@@ -2123,12 +2123,12 @@ export default function LearningPage() {
                 <>
                   <div
                     className="rounded-xl p-4 mb-4"
-                    style={{ background: result.passed ? "#E6F4F2" : "#FDECEA" }}
+                    style={{ background: result.passed ? "rgb(var(--c-okbg))" : "rgb(var(--c-redbg))" }}
                   >
-                    <div className="text-[15px] font-bold" style={{ color: result.passed ? "#0F766E" : "#B3261E" }}>
+                    <div className="text-[15px] font-bold" style={{ color: result.passed ? "rgb(var(--c-ok))" : "rgb(var(--c-red))" }}>
                       {result.passed ? "ยินดีด้วย ผ่านแบบทดสอบแล้ว 🎉" : "ยังไม่ผ่านเกณฑ์"}
                     </div>
-                    <div className="text-[12.5px] mt-1" style={{ color: result.passed ? "#0F766E" : "#B3261E" }}>
+                    <div className="text-[12.5px] mt-1" style={{ color: result.passed ? "rgb(var(--c-ok))" : "rgb(var(--c-red))" }}>
                       คะแนน {result.score}% (เกณฑ์ผ่าน {quiz.passScore}%)
                     </div>
                     {result.passed && result.certificatePending && (
@@ -2193,7 +2193,7 @@ export default function LearningPage() {
                   {!result.passed && (!quiz.maxAttempts || (quiz.attemptsUsed ?? 0) < quiz.maxAttempts) && (
                     <button
                       onClick={handleOpenQuiz}
-                      className="flex items-center gap-1.5 rounded-lg px-4 py-2.5 bg-ink text-white text-[13px] font-bold"
+                      className="flex items-center gap-1.5 rounded-lg px-4 py-2.5 bg-primary text-primary-fg text-[13px] font-bold"
                     >
                       <RotateCcw size={14} /> ทำแบบทดสอบอีกครั้ง
                     </button>

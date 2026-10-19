@@ -39,7 +39,7 @@ export function AccountSecurityCard({ accountConsoleUrl, otpSetupEnabled }: Acco
           {otpSetupEnabled && (
             <button
               onClick={setup2FA}
-              className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 bg-ink text-white text-[12.5px] font-semibold"
+              className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold"
             >
               ตั้งค่า 2FA
             </button>

@@ -292,7 +292,7 @@ export default function AdminPermissionsPage() {
                 const hasIt = effective.effectivePermissions.includes(key);
                 const busy = busyKey === key;
                 return (
-                  <tr key={key} className="border-b border-[#F0F0EC] last:border-0">
+                  <tr key={key} className="border-b border-line last:border-0">
                     <td className="px-5 py-2.5 text-ink">{key}</td>
                     <td className="py-2.5 text-muted">{TIER_LABEL[ownerTier]}</td>
                     <td className="py-2.5">

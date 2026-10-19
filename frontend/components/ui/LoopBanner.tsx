@@ -4,9 +4,9 @@
 import { RotateCcw, LucideIcon } from "lucide-react";
 
 const TONES = {
-  amber: { bg: "bg-amberbg", text: "text-[#7A4A12]" },
+  amber: { bg: "bg-amberbg", text: "text-amberfg" },
   teal: { bg: "bg-tealbg", text: "text-teal" },
-  red: { bg: "bg-redbg", text: "text-[#7A1F1F]" },
+  red: { bg: "bg-redbg", text: "text-red" },
 } as const;
 
 export function LoopBanner({

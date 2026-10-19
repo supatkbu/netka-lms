@@ -209,7 +209,7 @@ export function CreateEmployeePanel({ onCreated }: { onCreated?: () => void }) {
           <button
             onClick={handleSubmit}
             disabled={!canSubmit}
-            className="rounded-lg px-4 py-2 bg-ink text-white text-[13px] font-semibold disabled:opacity-50"
+            className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[13px] font-semibold disabled:opacity-50"
           >
             {saving ? "กำลังสร้าง..." : "สร้างผู้ใช้"}
           </button>

@@ -110,7 +110,7 @@ export default function AdminLearningTracksPage() {
         <button
           onClick={handleCreate}
           disabled={creating || !name.trim()}
-          className="flex items-center gap-1.5 rounded-lg px-4 py-2 bg-amber text-white text-[12.5px] font-semibold disabled:opacity-50"
+          className="flex items-center gap-1.5 rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
         >
           <Plus size={14} /> {creating ? "กำลังสร้าง..." : "สร้าง Track"}
         </button>

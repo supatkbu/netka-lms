@@ -201,7 +201,7 @@ export function SkillPolicyRulesPanel({
                 )}
 
                 {editing === dept && (
-                  <div className="rounded-xl bg-[#F5F6F8] p-3 mt-2.5 flex flex-col gap-3">
+                  <div className="rounded-xl bg-surface p-3 mt-2.5 flex flex-col gap-3">
                     <div className="grid gap-3 sm:grid-cols-2">
                       <label className="flex flex-col gap-1 text-[11.5px]">
                         <span className="font-semibold text-ink">ระดับเป้าหมายของทักษะแผนก</span>
@@ -265,7 +265,7 @@ export function SkillPolicyRulesPanel({
                                 key={s.skillName}
                                 onClick={() => addMustHave(s.skillName)}
                                 title={s.sources.map((src) => SUGGESTION_SOURCE_LABEL[src]).join(", ")}
-                                className="inline-flex items-center gap-1 rounded-full border border-teal/40 bg-[#F5F6F8] px-2 py-0.5 text-[11px] hover:bg-white"
+                                className="inline-flex items-center gap-1 rounded-full border border-teal/40 bg-surface px-2 py-0.5 text-[11px] hover:bg-white"
                               >
                                 <Plus size={11} />
                                 {s.skillName}

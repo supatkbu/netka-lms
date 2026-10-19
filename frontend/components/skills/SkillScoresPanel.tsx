@@ -86,7 +86,7 @@ export function SkillScoresPanel({ data, catalog = [], showRadar = true }: { dat
                 <button
                   key={p.skillName}
                   onClick={() => setSelectedSkill(p.skillName)}
-                  className={`rounded-full border px-2.5 py-0.5 text-[11.5px] ${selectedSkill === p.skillName ? "border-teal bg-white text-teal" : "border-gray-200 bg-[#F5F6F8] text-ink"}`}
+                  className={`rounded-full border px-2.5 py-0.5 text-[11.5px] ${selectedSkill === p.skillName ? "border-teal bg-white text-teal" : "border-gray-200 bg-surface text-ink"}`}
                 >
                   {p.skillName} <span className="text-muted">· {LAYER_LABEL[p.layer]} เป้า {levelText(p.targetLevel)}</span>
                 </button>
@@ -184,7 +184,7 @@ export function SkillScoresPanel({ data, catalog = [], showRadar = true }: { dat
           </thead>
           <tbody>
             {tableRows.map((s) => (
-              <tr key={s.skillName} className={`border-b border-gray-100 align-top ${selectedSkill === s.skillName ? "bg-[#F5F6F8]" : ""}`}>
+              <tr key={s.skillName} className={`border-b border-gray-100 align-top ${selectedSkill === s.skillName ? "bg-surface" : ""}`}>
                 <td className="py-1.5 pr-2 text-ink font-semibold">
                   <button onClick={() => setSelectedSkill(s.skillName)} className="text-left hover:text-teal">
                     {s.skillName}

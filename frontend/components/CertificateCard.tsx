@@ -63,8 +63,8 @@ export default function CertificateCard({ cert, downloading, onDownload }: Certi
         <div className="relative flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <div className="relative shrink-0" style={{ width: 16, height: 14 }}>
-              <div className="absolute inset-0" style={{ clipPath: "polygon(50% 0%, 0% 100%, 100% 100%)", background: "#C88A00" }} />
-              <div className="absolute rounded-full bg-ink" style={{ width: 5, height: 5, left: 2.5, bottom: 2.5 }} />
+              <div className="absolute inset-0" style={{ clipPath: "polygon(50% 0%, 0% 100%, 100% 100%)", background: "rgb(var(--c-amber))" }} />
+              <div className="absolute rounded-full bg-primary" style={{ width: 5, height: 5, left: 2.5, bottom: 2.5 }} />
             </div>
             <span className="text-amber text-[9.5px] font-bold" style={{ letterSpacing: 1.5 }}>
               NETKA ACADEMY
@@ -93,14 +93,14 @@ export default function CertificateCard({ cert, downloading, onDownload }: Certi
             <Calendar size={13} className="text-teal" /> ออกให้ {formatDate(cert.issuedAt)}
           </span>
           <span className="flex items-center gap-1.5">
-            <Clock size={13} className="text-amber" /> หมดอายุ {formatDate(cert.expiresAt)}
+            <Clock size={13} className="text-muted" /> หมดอายุ {formatDate(cert.expiresAt)}
           </span>
         </div>
         <div className="flex gap-2">
           <button
             onClick={() => onDownload(cert.certificateId)}
             disabled={downloading}
-            className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-ink text-white text-[12.5px] font-semibold py-2 transition-colors hover:bg-[#1c2d54] disabled:opacity-50"
+            className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-primary text-primary-fg text-[12.5px] font-semibold py-2 transition-colors hover:bg-primary-dark disabled:opacity-50"
           >
             <Download size={14} /> {downloading ? "กำลังเปิด..." : "ดาวน์โหลด PDF"}
           </button>

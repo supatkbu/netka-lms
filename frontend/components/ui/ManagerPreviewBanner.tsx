@@ -17,13 +17,13 @@ export function ManagerPreviewBanner({
 }) {
   if (managers.length === 0) {
     return (
-      <div className="rounded-xl px-4 py-2.5 mb-4 bg-amberbg text-[12.5px]" style={{ color: "#7A4A12" }}>
+      <div className="rounded-xl px-4 py-2.5 mb-4 bg-amberbg text-[12.5px]" style={{ color: "rgb(var(--c-amberfg))" }}>
         กำลังดูมุมมองหัวหน้างานในฐานะแอดมิน — แต่ยังไม่มีหัวหน้างานคนไหนถูกกำหนดทีมงานจริงในระบบเลย
       </div>
     );
   }
   return (
-    <div className="rounded-xl px-4 py-2.5 mb-4 bg-amberbg flex items-center gap-2 flex-wrap" style={{ color: "#7A4A12" }}>
+    <div className="rounded-xl px-4 py-2.5 mb-4 bg-amberbg flex items-center gap-2 flex-wrap" style={{ color: "rgb(var(--c-amberfg))" }}>
       <Eye size={15} />
       <span className="text-[12.5px] font-semibold">กำลังดูมุมมองหัวหน้างานในฐานะแอดมิน — ทีมของ</span>
       <select

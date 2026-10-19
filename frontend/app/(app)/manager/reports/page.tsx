@@ -154,7 +154,7 @@ export default function ManagerReportsPage() {
         <div className="col-span-2 rounded-2xl border border-gray-200 bg-white p-5">
           <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
             <div className="flex items-center gap-2">
-              <AlertTriangle size={16} className="text-amber" />
+              <AlertTriangle size={16} className="text-muted" />
               <span className="text-[13.5px] font-bold text-ink">ทีมของฉัน — เรียงตามความเสี่ยง</span>
             </div>
             {/* Group Score (TEAM_GROUP_SCORING_DESIGN.md §5.3) — same
@@ -201,11 +201,11 @@ export default function ManagerReportsPage() {
           ) : (
             <ResponsiveContainer width="100%" height={190}>
               <LineChart data={summary.monthlyCompletion} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                <CartesianGrid stroke="#F0F0EC" vertical={false} />
+                <CartesianGrid stroke="rgb(var(--c-line))" vertical={false} />
                 <XAxis dataKey="month" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
                 <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} axisLine={false} tickLine={false} width={40} unit="%" />
                 <Tooltip formatter={(v) => `${v ?? 0}%`} labelFormatter={(label) => `เดือน ${label}`} />
-                <Line type="monotone" dataKey="completionRate" stroke="#0F766E" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
+                <Line type="monotone" dataKey="completionRate" stroke="rgb(var(--c-ok))" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
               </LineChart>
             </ResponsiveContainer>
           )}
@@ -232,20 +232,20 @@ export default function ManagerReportsPage() {
           <>
             <div className="flex items-center justify-between mb-3">
               <div className="grid grid-cols-4 gap-3 flex-1">
-                <div className="rounded-xl bg-[#F5F6F8] px-3 py-2.5 text-center">
+                <div className="rounded-xl bg-surface px-3 py-2.5 text-center">
                   <div className="text-[16px] font-bold text-ink">{memberPassed.length}/{memberRows.length}</div>
                   <div className="text-[10.5px] text-muted mt-0.5">รายวิชาที่ผ่านแล้ว</div>
                 </div>
-                <div className="rounded-xl bg-[#F5F6F8] px-3 py-2.5 text-center">
+                <div className="rounded-xl bg-surface px-3 py-2.5 text-center">
                   <div className="text-[16px] font-bold text-ink">{memberAvgScore}</div>
                   <div className="text-[10.5px] text-muted mt-0.5">คะแนนเฉลี่ย</div>
                 </div>
-                <div className="rounded-xl bg-[#F5F6F8] px-3 py-2.5 text-center">
+                <div className="rounded-xl bg-surface px-3 py-2.5 text-center">
                   <div className="text-[16px] font-bold text-ink">{memberTotalAttempts}</div>
                   <div className="text-[10.5px] text-muted mt-0.5">ครั้งที่ทำแบบทดสอบรวม</div>
                 </div>
-                <div className="rounded-xl bg-[#F5F6F8] px-3 py-2.5 text-center">
-                  <div className="text-[16px] font-bold" style={{ color: memberTotalResets > 0 ? "#B3261E" : "#14213D" }}>
+                <div className="rounded-xl bg-surface px-3 py-2.5 text-center">
+                  <div className="text-[16px] font-bold" style={{ color: memberTotalResets > 0 ? "rgb(var(--c-red))" : "rgb(var(--c-ink))" }}>
                     {memberTotalResets}
                   </div>
                   <div className="text-[10.5px] text-muted mt-0.5">ครั้งที่ถูกรีเซ็ตรวม</div>

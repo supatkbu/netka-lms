@@ -222,9 +222,9 @@ export default function AdminPage() {
             key={i}
             onClick={() => void handleStepSelect(i)}
             className="flex-1 rounded-2xl border p-4 text-center transition-colors"
-            style={{ borderColor: active === i ? "#C88A00" : "#E5E7EB", background: active === i ? "#FBF1DC" : "#fff" }}
+            style={{ borderColor: active === i ? "rgb(var(--c-amber))" : "rgb(var(--c-line))", background: active === i ? "rgb(var(--c-amberbg))" : "rgb(var(--c-card))" }}
           >
-            <s.icon size={19} className="mx-auto mb-2" color={active === i ? "#C88A00" : "#0F766E"} />
+            <s.icon size={19} className="mx-auto mb-2" color={active === i ? "rgb(var(--c-amber))" : "rgb(var(--c-ok))"} />
             <div className="text-[11.5px] font-bold text-ink">{s.label}</div>
             <div className="text-[9.5px] text-muted mt-0.5">{s.desc}</div>
           </button>
@@ -499,7 +499,7 @@ export default function AdminPage() {
               ? creatingCourse || !shortname.trim() || !fullname.trim()
               : active === 5 && !contentReviewed
           }
-          className="rounded-xl px-6 py-3 bg-ink text-white text-[13.5px] font-bold disabled:opacity-50"
+          className="rounded-xl px-6 py-3 bg-primary text-primary-fg text-[13.5px] font-bold disabled:opacity-50"
         >
           {active === 6
             ? "เสร็จสิ้น — ไปหน้ารายการวิชา"

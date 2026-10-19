@@ -161,7 +161,7 @@ function SkillSetEditor({
                 key={s.skillName}
                 onClick={() => add(s.skillName, s.weight)}
                 title={s.reason}
-                className="inline-flex items-center gap-1 rounded-full border border-dashed border-teal/60 px-2.5 py-0.5 text-[11.5px] text-ink hover:bg-[#F5F6F8]"
+                className="inline-flex items-center gap-1 rounded-full border border-dashed border-teal/60 px-2.5 py-0.5 text-[11.5px] text-ink hover:bg-surface"
               >
                 <Plus size={11} /> {s.skillName} <span className="text-muted">· {s.reason}</span>
               </button>
@@ -190,7 +190,7 @@ function SkillSetEditor({
                   add(s.name);
                   setQuery("");
                 }}
-                className="rounded-full border border-gray-200 bg-[#F5F6F8] px-2.5 py-0.5 text-[11.5px] text-ink hover:border-teal"
+                className="rounded-full border border-gray-200 bg-surface px-2.5 py-0.5 text-[11.5px] text-ink hover:border-teal"
               >
                 + {s.name}
                 {s.competencyName && <span className="text-muted"> · {s.competencyName}</span>}
@@ -217,7 +217,7 @@ function SkillSetEditor({
             <button
               onClick={createSkill}
               disabled={!newCompetency}
-              className="rounded-lg bg-ink px-2.5 py-1 text-white font-semibold disabled:opacity-40"
+              className="rounded-lg bg-primary px-2.5 py-1 text-white font-semibold disabled:opacity-40"
             >
               สร้างทักษะ
             </button>
@@ -243,7 +243,7 @@ function SkillChips({ course }: { course: CourseSkillOverviewRow }) {
     return (
       <div className="flex flex-wrap gap-1">
         {course.mapped.map((s) => (
-          <span key={s.skillName} className="rounded-full border border-gray-200 bg-[#F5F6F8] px-2 py-0.5 text-[11px] text-ink">
+          <span key={s.skillName} className="rounded-full border border-gray-200 bg-surface px-2 py-0.5 text-[11px] text-ink">
             {s.skillName} <span className="text-muted">· {tierOf(s.weight).label}</span>
           </span>
         ))}
@@ -511,7 +511,7 @@ export function CourseSkillCatalog() {
                 setEditing(`product:${p}`);
                 setNewProduct("");
               }}
-              className="rounded-lg bg-ink px-3 py-1.5 text-[12px] font-semibold text-white"
+              className="rounded-lg bg-primary px-3 py-1.5 text-[12px] font-semibold text-white"
             >
               เพิ่ม
             </button>
@@ -534,7 +534,7 @@ export function CourseSkillCatalog() {
                         <span className="text-[11.5px] text-muted">ยังไม่ได้ตั้งชุดทักษะ</span>
                       ) : (
                         p.template.map((t) => (
-                          <span key={t.skillName} className="rounded-full border border-gray-200 bg-[#F5F6F8] px-2 py-0.5 text-[11px] text-ink">
+                          <span key={t.skillName} className="rounded-full border border-gray-200 bg-surface px-2 py-0.5 text-[11px] text-ink">
                             {t.skillName} <span className="text-muted">· {tierOf(t.weight).label}</span>
                           </span>
                         ))

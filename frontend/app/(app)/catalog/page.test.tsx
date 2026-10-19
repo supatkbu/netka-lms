@@ -64,7 +64,7 @@ describe("CatalogPage states and effective-user queries", () => {
   it("shows loading without rendering misleading zero statistics", () => {
     mocks.coursesList.mockReturnValue(new Promise(() => {}));
     render(<CatalogPage />);
-    expect(screen.getByRole("status")).toHaveTextContent("กำลังโหลดข้อมูลรายวิชาของผู้ใช้");
+    expect(screen.getAllByRole("status").some((el) => el.textContent?.includes("กำลังโหลดข้อมูล"))).toBe(true);
     expect(screen.queryByText("แนะนำสำหรับคุณ")).not.toBeInTheDocument();
   });
 

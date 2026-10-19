@@ -200,7 +200,7 @@ function CatalogContent() {
   if (loadError || employeeListError) return (
     <div className="p-8" role="alert">
       <p className="text-sm text-red-700">โหลด Course Catalog ไม่สำเร็จ: {loadError ?? employeeListError}</p>
-      <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm font-semibold text-white" onClick={() => { retryEmployeeList(); setRetryToken((value) => value + 1); }}>ลองใหม่</button>
+      <button className="mt-3 rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-white" onClick={() => { retryEmployeeList(); setRetryToken((value) => value + 1); }}>ลองใหม่</button>
     </div>
   );
   if (!userId) return <div className="p-8 text-sm text-muted">ไม่มีผู้ใช้สำหรับแสดง Course Catalog</div>;
@@ -267,7 +267,7 @@ function CatalogContent() {
               onClick={() => setQuickFilter(f)}
               aria-pressed={quickFilter === f}
               className={`rounded-full px-4 py-1.5 text-[12.5px] font-semibold border ${
-                quickFilter === f ? "bg-ink text-white border-ink" : "bg-white text-gray-600 border-gray-200"
+                quickFilter === f ? "bg-ink text-page border-ink" : "bg-white text-gray-600 border-gray-200"
               }`}
             >
               {f}
@@ -318,12 +318,12 @@ function CatalogContent() {
                 <div className="text-[11px] font-bold text-teal">{continueLearningCourse.code}</div>
                 <div className="text-[14px] font-semibold text-ink mt-0.5">{continueLearningCourse.title}</div>
                 <div className="mt-2 flex items-center justify-between gap-3">
-                  <div className="rounded-full h-1.5 flex-1" style={{ background: "#EEF0F3" }}>
+                  <div className="rounded-full h-1.5 flex-1" style={{ background: "rgb(var(--c-line))" }}>
                     <div
                       className="rounded-full h-1.5"
                       style={{
                         width: `${continueLearning.status === "passed" ? 100 : inProgressPercents[continueLearning.courseId] ?? 0}%`,
-                        background: continueLearning.status === "overdue" ? "#B83B3B" : "#C88A00",
+                        background: continueLearning.status === "overdue" ? "rgb(var(--c-red))" : "rgb(var(--c-ink))",
                       }}
                     />
                   </div>
@@ -407,8 +407,8 @@ function CatalogContent() {
                   onClick={() => setPage(p)}
                   className="rounded-lg px-3 py-1.5 text-[12.5px] font-semibold"
                   style={{
-                    background: p === page ? "#14213D" : "transparent",
-                    color: p === page ? "#fff" : "#6B7280",
+                    background: p === page ? "rgb(var(--c-primary))" : "transparent",
+                    color: p === page ? "#fff" : "rgb(var(--c-muted))",
                   }}
                 >
                   {p}
@@ -436,8 +436,8 @@ function CatalogContent() {
                     <span className="text-ink font-medium">{name}</span>
                     <span className="text-muted">ช่องว่าง {gap}%</span>
                   </div>
-                  <div className="rounded-full h-1.5" style={{ background: "#EEF0F3" }}>
-                    <div className="rounded-full h-1.5" style={{ width: `${gap}%`, background: "#C88A00" }} />
+                  <div className="rounded-full h-1.5" style={{ background: "rgb(var(--c-line))" }}>
+                    <div className="rounded-full h-1.5" style={{ width: `${gap}%`, background: "rgb(var(--c-ink))" }} />
                   </div>
                 </div>
               ))}
@@ -450,8 +450,8 @@ function CatalogContent() {
             <div className="text-[12.5px] text-muted mb-1">
               เลเวล {profile.level} · {profile.points} คะแนน
             </div>
-            <div className="rounded-full h-1.5 mb-3" style={{ background: "#EEF0F3" }}>
-              <div className="rounded-full h-1.5" style={{ width: `${levelPct}%`, background: "#0F766E" }} />
+            <div className="rounded-full h-1.5 mb-3" style={{ background: "rgb(var(--c-line))" }}>
+              <div className="rounded-full h-1.5" style={{ width: `${levelPct}%`, background: "rgb(var(--c-ok))" }} />
             </div>
             <div className="text-[12.5px] text-ink">
               ปลดล็อกเหรียญตราแล้ว {badgesEarned}/{badgesTotal}
@@ -475,10 +475,11 @@ function CatalogContent() {
 
 function StatCard({ label, value, tone }: { label: string; value: number; tone: "teal" | "amber" | "blue" | "green" }) {
   const colors: Record<string, string> = {
-    teal: "text-teal bg-tealbg",
-    amber: "text-amber-700 bg-amber-50",
-    blue: "text-blue-700 bg-blue-50",
-    green: "text-green-700 bg-green-50",
+    // One neutral tile style; the tone prop is kept so call sites don't change.
+    teal: "text-ink bg-surface",
+    amber: "text-ink bg-surface",
+    blue: "text-ink bg-surface",
+    green: "text-ink bg-surface",
   };
   return (
     <div className={`rounded-xl p-3.5 ${colors[tone]}`}>
@@ -503,7 +504,7 @@ function LevelSegment({
         onClick={() => onChange("ทั้งหมด")}
         aria-label="ทุกระดับ"
         className={`px-3.5 py-1.5 text-[12.5px] font-semibold border-r border-gray-200 ${
-          value === "ทั้งหมด" ? "bg-ink text-white" : "bg-white text-gray-600"
+          value === "ทั้งหมด" ? "bg-ink text-page" : "bg-white text-gray-600"
         }`}
       >
         ทุกระดับ
@@ -516,7 +517,7 @@ function LevelSegment({
             onClick={() => onChange(lv)}
             aria-label={LEVEL_LABEL[lv]}
             className={`px-3.5 py-1.5 text-[12.5px] font-semibold ${i < levels.length - 1 ? "border-r border-gray-200" : ""}`}
-            style={{ background: active ? LEVEL_COLOR[lv] : "#fff", color: active ? "#fff" : "#4B5563" }}
+            style={{ background: active ? LEVEL_COLOR[lv] : "rgb(var(--c-card))", color: active ? "#fff" : "rgb(var(--c-muted))" }}
           >
             {LEVEL_LABEL[lv]}
           </button>

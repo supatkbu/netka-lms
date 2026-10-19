@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { NavGroup, SidebarNav, findActiveHref } from "@/components/ui/SidebarNav";
 import { NetkaLogo } from "@/components/ui/NetkaLogo";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { NotificationBell } from "@/components/ui/NotificationBell";
 import { EmployeePreviewBanner } from "@/components/ui/EmployeePreviewBanner";
 import { IdleSessionGuard } from "@/components/IdleSessionGuard";
@@ -200,13 +201,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="flex overflow-hidden" style={{ height: "100vh", background: "#f4f5f7" }}>
+    <div className="flex overflow-hidden" style={{ height: "100vh", background: "rgb(var(--c-surface))" }}>
       <IdleSessionGuard />
       <PresenceHeartbeat />
       <PrivacyNoticeGate />
       {sidebarOpen && <div className="fixed inset-0 z-30 bg-black/40 md:hidden" onClick={() => setSidebarOpen(false)} />}
       <div
-        className={`flex flex-col justify-between bg-white border-r border-gray-200 fixed md:static inset-y-0 left-0 z-40 transition-transform duration-200 md:translate-x-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}
+        className={`flex flex-col justify-between bg-sidebar border-r border-line fixed md:static inset-y-0 left-0 z-40 transition-transform duration-200 md:translate-x-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}`}
         style={{ width: 240 }}
       >
         <div className="flex-1 min-h-0 flex flex-col">
@@ -218,7 +219,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <SidebarNav groups={navGroups} activeHref={activeHref} />
           </div>
         </div>
-        <div className="p-4 m-3 rounded-xl shrink-0" style={{ background: "#f4f5f7" }}>
+        <div className="p-4 m-3 rounded-xl shrink-0" style={{ background: "rgb(var(--c-surface))" }}>
           <div className="text-[11px] text-muted mb-1">{effectiveUser.isPreviewing ? "ผู้ถูกดูแทน" : "กำลังดูข้อมูลของ"}</div>
           <div className="text-[12.5px] font-bold text-ink truncate" title={viewedUserName}>{viewedUserName}</div>
           <div className="text-[11.5px] font-semibold text-ink mt-0.5">{viewedRoleLabel}</div>
@@ -233,11 +234,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
 
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
-        <div className="flex items-center justify-between px-3 md:px-6 py-4 border-b border-gray-200 bg-white gap-3">
+        <div className="flex items-center justify-between px-3 md:px-6 py-4 border-b border-line bg-card gap-3">
           <div className="flex items-center gap-3 flex-1 min-w-0">
             <button onClick={() => setSidebarOpen(true)} aria-label="เปิดเมนู" className="md:hidden text-ink shrink-0"><Menu size={20} /></button>
             {showSearch ? (
-              <form onSubmit={search} className="hidden sm:flex items-center gap-2 rounded-lg px-3 py-1.5 max-w-full" style={{ background: "#f4f5f7", width: 340 }}>
+              <form onSubmit={search} className="hidden sm:flex items-center gap-2 rounded-lg px-3 py-1.5 max-w-full" style={{ background: "rgb(var(--c-surface))", width: 340 }}>
                 <Search size={16} className="text-muted" />
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={searchPlaceholder} className="bg-transparent outline-none w-full min-w-0 text-[13.5px]" />
               </form>
@@ -268,12 +269,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </button>
             )}
             {isAdmin && (
-              <div className="hidden lg:flex rounded-lg p-1 gap-1" style={{ background: "#f4f5f7" }}>
-                {ROLE_TABS.filter((t) => allowedViews.includes(t.role)).map((t) => <Link key={t.role} href={t.href} className="px-3 py-1 rounded-md text-xs font-semibold" style={{ background: activeTab === t.role ? "#fff" : "transparent", color: activeTab === t.role ? "#14213D" : "#6B7280", boxShadow: activeTab === t.role ? "0 1px 3px rgba(0,0,0,0.08)" : "none" }}>{t.label}</Link>)}
+              <div className="hidden lg:flex rounded-lg p-1 gap-1" style={{ background: "rgb(var(--c-surface))" }}>
+                {ROLE_TABS.filter((t) => allowedViews.includes(t.role)).map((t) => <Link key={t.role} href={t.href} className="px-3 py-1 rounded-md text-xs font-semibold" style={{ background: activeTab === t.role ? "rgb(var(--c-card))" : "transparent", color: activeTab === t.role ? "rgb(var(--c-ink))" : "rgb(var(--c-muted))", boxShadow: activeTab === t.role ? "0 1px 3px rgba(0,0,0,0.08)" : "none" }}>{t.label}</Link>)}
               </div>
             )}
+            <ThemeToggle />
             <NotificationBell userId={session?.userId} ownerName={session?.user?.name ?? undefined} />
-            <button onClick={() => { window.location.href = "/api/auth/federated-logout"; }} className="rounded-full flex items-center justify-center text-white" style={{ width: 32, height: 32, background: "#14213D" }} title="ออกจากระบบ" aria-label="ออกจากระบบ"><LogOut size={14} /></button>
+            <button onClick={() => { window.location.href = "/api/auth/federated-logout"; }} className="rounded-full flex items-center justify-center text-white" style={{ width: 32, height: 32, background: "rgb(var(--c-primary))" }} title="ออกจากระบบ" aria-label="ออกจากระบบ"><LogOut size={14} /></button>
           </div>
         </div>
         <div className="flex-1 overflow-y-auto min-w-0">

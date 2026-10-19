@@ -75,7 +75,7 @@ export default function ManagerAnnouncementsPage() {
         <button
           onClick={handleSend}
           disabled={sending || !title.trim() || !body.trim()}
-          className="flex items-center gap-1.5 rounded-lg px-4 py-2 bg-amber text-white text-[12.5px] font-semibold disabled:opacity-50"
+          className="flex items-center gap-1.5 rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
         >
           <Send size={13} /> {sending ? "กำลังส่ง..." : "ส่งประกาศ"}
         </button>

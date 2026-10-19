@@ -151,7 +151,7 @@ export function EmployeeFeedbackPanel() {
                         rows={2}
                       />
                       <div className="flex gap-2">
-                        <button onClick={saveEdit} disabled={saving} className="rounded-lg px-3 py-1.5 bg-ink text-white text-[11.5px] font-semibold disabled:opacity-50">
+                        <button onClick={saveEdit} disabled={saving} className="rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-[11.5px] font-semibold disabled:opacity-50">
                           {saving ? "กำลังบันทึก..." : "บันทึก"}
                         </button>
                         <button onClick={() => setEditingId(null)} className="rounded-lg px-3 py-1.5 border border-gray-200 text-[11.5px] font-semibold">
@@ -197,7 +197,7 @@ export function EmployeeFeedbackPanel() {
             <button
               onClick={create}
               disabled={creating || !newText.trim()}
-              className="rounded-lg px-4 py-2 bg-ink text-white text-[13px] font-semibold disabled:opacity-50"
+              className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[13px] font-semibold disabled:opacity-50"
             >
               {creating ? "กำลังส่ง..." : "ส่ง Feedback"}
             </button>

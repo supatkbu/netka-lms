@@ -137,7 +137,7 @@ export function SkillMappingView() {
           <button
             onClick={createCompetency}
             disabled={!newName.trim() || creating}
-            className="rounded-lg px-3 py-1.5 bg-ink text-white text-[12px] font-semibold disabled:opacity-40"
+            className="rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-[12px] font-semibold disabled:opacity-40"
           >
             + สร้าง Competency
           </button>
@@ -199,7 +199,7 @@ export function SkillMappingView() {
             <button
               onClick={saveWeights}
               disabled={savingWeights}
-              className="mt-2 rounded-lg px-3 py-1.5 bg-ink text-white text-[12px] font-semibold disabled:opacity-40"
+              className="mt-2 rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-[12px] font-semibold disabled:opacity-40"
             >
               บันทึก Weight
             </button>

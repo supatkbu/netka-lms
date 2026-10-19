@@ -258,7 +258,7 @@ export default function AdminDiscussionModerationPage() {
               <input value={catName} onChange={(e) => setCatName(e.target.value)} placeholder="ชื่อหมวดหมู่" className="rounded-lg border border-gray-200 px-3 py-1.5 text-[12px]" />
             </div>
             <input value={catDescription} onChange={(e) => setCatDescription(e.target.value)} placeholder="คำอธิบาย (ถ้ามี)" className="rounded-lg border border-gray-200 px-3 py-1.5 text-[12px]" />
-            <button type="submit" disabled={catSaving || !catKey.trim() || !catName.trim()} className="self-start rounded-lg px-3 py-1.5 bg-ink text-white text-[12px] font-semibold disabled:opacity-50">
+            <button type="submit" disabled={catSaving || !catKey.trim() || !catName.trim()} className="self-start rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-[12px] font-semibold disabled:opacity-50">
               {catSaving ? "กำลังเพิ่ม..." : "เพิ่มหมวดหมู่"}
             </button>
             {catError && <div className="text-[11.5px] text-red">{catError}</div>}
@@ -433,7 +433,7 @@ export default function AdminDiscussionModerationPage() {
               <button
                 onClick={saveAlertSettings}
                 disabled={alertSettingsSaving}
-                className="rounded-lg px-4 py-2 bg-ink text-white text-[12.5px] font-semibold disabled:opacity-50"
+                className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
               >
                 {alertSettingsSaving ? "กำลังบันทึก..." : "บันทึก"}
               </button>
@@ -510,7 +510,7 @@ export default function AdminDiscussionModerationPage() {
               <button
                 onClick={saveScoringSettings}
                 disabled={scoringSettingsSaving}
-                className="rounded-lg px-4 py-2 bg-ink text-white text-[12.5px] font-semibold disabled:opacity-50"
+                className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
               >
                 {scoringSettingsSaving ? "กำลังบันทึก..." : "บันทึก"}
               </button>

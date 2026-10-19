@@ -20,7 +20,7 @@ function ResultCell({ row }: { row: SkillSummaryRow }) {
   return (
     <div className="flex items-center gap-2 min-w-[140px]">
       <div className="h-2 flex-1 rounded-full bg-gray-100 overflow-hidden">
-        <div className="h-full bg-teal" style={{ width: `${pct}%` }} />
+        <div className="h-full bg-ink" style={{ width: `${pct}%` }} />
       </div>
       <span className="text-[11.5px] tabular-nums text-ink whitespace-nowrap">
         {row.atTarget}/{row.profileSize}
@@ -200,7 +200,7 @@ export function SkillResultsTable({ onOpen, onGoPolicy }: { onOpen: (userId: str
               </tr>
             )}
             {rows.map((r) => (
-              <tr key={r.userId} className="border-b border-gray-100 hover:bg-[#F5F6F8] cursor-pointer" onClick={() => onOpen(r.userId)}>
+              <tr key={r.userId} className="border-b border-gray-100 hover:bg-surface cursor-pointer" onClick={() => onOpen(r.userId)}>
                 <td className="py-2 px-3">
                   <div className="font-semibold text-ink">{r.name}</div>
                   <div className="text-[11px] text-muted">{r.position || r.email || ""}</div>

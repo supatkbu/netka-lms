@@ -85,7 +85,7 @@ export default function LoginPage() {
           <button
             type="button"
             onClick={() => void startKeycloakSignIn()}
-            className="mt-5 min-h-11 rounded-lg bg-slate-900 px-5 py-2 text-sm font-semibold text-white"
+            className="mt-5 min-h-11 rounded-lg bg-primary px-5 py-2 text-sm font-semibold text-primary-fg"
           >
             Try SSO Portal again
           </button>

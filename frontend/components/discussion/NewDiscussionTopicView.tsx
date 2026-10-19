@@ -237,7 +237,7 @@ export function NewDiscussionTopicView({ basePath }: { basePath: string }) {
                 type="button"
                 onClick={() => setTopicType(t)}
                 className={`rounded-full px-4 py-1.5 text-[12.5px] font-semibold border ${
-                  topicType === t ? "bg-ink text-white border-ink" : "bg-white text-gray-600 border-gray-200"
+                  topicType === t ? "bg-ink text-page border-ink" : "bg-white text-gray-600 border-gray-200"
                 }`}
               >
                 {t === "question" ? "คำถาม" : t === "sharing" ? "แบ่งปันความรู้" : "ประกาศ"}
@@ -486,7 +486,7 @@ export function NewDiscussionTopicView({ basePath }: { basePath: string }) {
           >
             {submitting ? "กำลังบันทึก..." : "บันทึกฉบับร่าง"}
           </button>
-          <button type="submit" disabled={submitting} className="rounded-lg px-5 py-2.5 bg-ink text-white text-[13px] font-semibold disabled:opacity-50">
+          <button type="submit" disabled={submitting} className="rounded-lg px-5 py-2.5 bg-primary text-primary-fg text-[13px] font-semibold disabled:opacity-50">
             {submitting ? "กำลังโพสต์..." : "เผยแพร่กระทู้"}
           </button>
         </div>

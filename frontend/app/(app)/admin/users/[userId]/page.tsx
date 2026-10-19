@@ -397,7 +397,7 @@ export default function AdminUserDetailPage() {
             <button
               onClick={saveDepartment}
               disabled={deptSaving || !department}
-              className="rounded-lg px-4 py-2 bg-ink text-white text-[13px] font-semibold disabled:opacity-50"
+              className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[13px] font-semibold disabled:opacity-50"
             >
               {deptSaving ? "กำลังบันทึก..." : "บันทึก"}
             </button>
@@ -450,7 +450,7 @@ export default function AdminUserDetailPage() {
             <button
               onClick={saveTeam}
               disabled={teamSaving || !managerId.trim()}
-              className="rounded-lg px-4 py-2 bg-ink text-white text-[13px] font-semibold disabled:opacity-50"
+              className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[13px] font-semibold disabled:opacity-50"
             >
               {teamSaving ? "กำลังบันทึก..." : "บันทึก"}
             </button>
@@ -679,7 +679,7 @@ export default function AdminUserDetailPage() {
             <button
               onClick={cancelDeletion}
               disabled={statusSaving || deletionStatus === "processing"}
-              className="rounded-lg px-4 py-2 bg-amber text-white text-[13px] font-semibold disabled:opacity-50"
+              className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[13px] font-semibold disabled:opacity-50"
             >
               {deletionStatus === "processing"
                 ? "กำลังดำเนินการลบ"
@@ -744,7 +744,7 @@ export default function AdminUserDetailPage() {
               {pendingApprovals.map((a) => (
                 <div
                   key={a.approvalId}
-                  className="rounded-lg bg-[#F5F6F8] px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap"
+                  className="rounded-lg bg-surface px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap"
                 >
                   <div className="text-[12.5px] text-ink">
                     <strong>{a.courseTitle}</strong>
@@ -788,7 +788,7 @@ export default function AdminUserDetailPage() {
           ) : (
             <div className="flex flex-col gap-2 overflow-y-auto" style={{ maxHeight: 280 }}>
               {auditLog.map((a) => (
-                <div key={a.logId} className="rounded-lg bg-[#F5F6F8] px-3 py-2 text-[12px]">
+                <div key={a.logId} className="rounded-lg bg-surface px-3 py-2 text-[12px]">
                   <div className="text-ink">
                     <strong>{FIELD_LABEL[a.field] ?? a.field}</strong>: {a.oldValue ?? "(ว่าง)"} → {a.newValue ?? "(ว่าง)"}
                   </div>

@@ -34,7 +34,7 @@ export function SupportRequestView() {
 
         <Link
           href={href}
-          className="mt-6 inline-flex items-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-sm font-semibold text-white"
+          className="mt-6 inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-white"
           aria-label="สร้างคำขอ Support แบบส่วนตัว"
         >
           สร้างคำขอ Support <ArrowRight size={16} aria-hidden="true" />

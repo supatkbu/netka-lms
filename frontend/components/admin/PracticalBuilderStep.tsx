@@ -178,7 +178,7 @@ export function PracticalBuilderStep({
                   key={a.assessmentId}
                   onClick={() => selectExisting(a)}
                   className="rounded-lg border p-2.5 text-left"
-                  style={{ borderColor: selectedId === a.assessmentId ? "#C88A00" : "#E5E7EB", background: selectedId === a.assessmentId ? "#FBF1DC" : "#fff" }}
+                  style={{ borderColor: selectedId === a.assessmentId ? "rgb(var(--c-amber))" : "rgb(var(--c-line))", background: selectedId === a.assessmentId ? "rgb(var(--c-amberbg))" : "rgb(var(--c-card))" }}
                 >
                   <div className="text-[12.5px] font-semibold text-ink">{a.title || "(ไม่มีชื่อ)"}</div>
                   <div className="flex gap-1.5 mt-1">
@@ -287,7 +287,7 @@ export function PracticalBuilderStep({
                 <div className="mt-2">
                   <div className="flex items-center justify-between mb-2">
                     <div className="text-[12.5px] font-bold text-ink">4. Rubric (ไม่บังคับ)</div>
-                    <div className="text-[10.5px]" style={{ color: rubricMismatch ? "#DC2626" : "#6B7280" }}>
+                    <div className="text-[10.5px]" style={{ color: rubricMismatch ? "rgb(var(--c-red))" : "rgb(var(--c-muted))" }}>
                       รวม {rubricTotal} / {form.maxScore}
                     </div>
                   </div>
@@ -339,7 +339,7 @@ export function PracticalBuilderStep({
                               <button
                                 onClick={() => togglePublish(current)}
                                 className="rounded-lg px-3 py-2 text-[12.5px] font-bold"
-                                style={{ background: current.isPublished ? "#FEE2E2" : "#DCFCE7", color: current.isPublished ? "#B91C1C" : "#15803D" }}
+                                style={{ background: current.isPublished ? "rgb(var(--c-redbg))" : "rgb(var(--c-okbg))", color: current.isPublished ? "rgb(var(--c-red))" : "rgb(var(--c-ok))" }}
                               >
                                 {current.isPublished ? "ถอนการเผยแพร่" : "เผยแพร่กิจกรรม (Publish)"}
                               </button>

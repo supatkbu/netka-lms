@@ -169,11 +169,11 @@ export default function AdminCoursesPage() {
           <div className="text-[13px] font-bold text-ink mb-3">สถานะรายวิชาโดยรวม</div>
           <div className="grid grid-cols-5 gap-3">
             {statusCounts.map(({ status, count }) => (
-              <div key={status} className="rounded-xl p-3 text-center" style={{ background: STATUS_META[status].bg }}>
-                <div className="text-2xl font-bold" style={{ color: STATUS_META[status].text }}>
+              <div key={status} className="rounded-xl p-3 text-center" style={{ background: "rgb(var(--c-surface))" }}>
+                <div className="text-2xl font-bold text-ink">
                   {count}
                 </div>
-                <div className="text-[11px] font-semibold mt-0.5" style={{ color: STATUS_META[status].text }}>
+                <div className="text-[11px] font-semibold mt-0.5 text-muted">
                   {STATUS_META[status].label}
                 </div>
               </div>

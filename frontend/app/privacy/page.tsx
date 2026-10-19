@@ -11,7 +11,7 @@ import {
 
 export default function PrivacyNoticePage() {
   return (
-    <main className="min-h-screen bg-[#f4f5f7] px-4 py-10 text-ink">
+    <main className="min-h-screen bg-surface px-4 py-10 text-ink">
       <article className="mx-auto max-w-3xl rounded-2xl bg-white p-6 shadow-sm md:p-10">
         <NetkaLogo height={48} />
         <h1 className="mt-6 text-2xl font-bold">ประกาศความเป็นส่วนตัวสำหรับ Netka Academy</h1>

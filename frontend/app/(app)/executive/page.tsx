@@ -61,7 +61,7 @@ function Trend({ value, unit }: { value?: number; unit: "%" | "" }) {
 
 function TeamKpi({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl bg-[#F5F6F8] px-2.5 py-2 text-center">
+    <div className="rounded-xl bg-surface px-2.5 py-2 text-center">
       <div className="text-[14px] font-bold text-ink">{value}</div>
       <div className="text-[10px] text-muted mt-0.5">{label}</div>
     </div>
@@ -135,27 +135,27 @@ export default function ExecutivePage() {
   const rangeLabel = DATE_RANGES.find((r) => r.value === dateRange)?.label ?? "";
   const cards = [
     {
-      label: "อัตราเรียนจบ", v: `${summary.completionRate}%`, icon: TrendingUp, bg: "#EEF2FF", color: "#4F46E5",
+      label: "อัตราเรียนจบ", v: `${summary.completionRate}%`, icon: TrendingUp, bg: "rgb(var(--c-blue-50))", color: "#4F46E5",
       trend: summary.trends?.completionRate,
     },
     {
-      label: "ผู้เรียนที่ลงทะเบียนเรียน", v: `${summary.activeLearners.active}/${summary.activeLearners.total}`, icon: Users, bg: "#EFF6FF", color: "#2563EB",
+      label: "ผู้เรียนที่ลงทะเบียนเรียน", v: `${summary.activeLearners.active}/${summary.activeLearners.total}`, icon: Users, bg: "rgb(var(--c-blue-50))", color: "rgb(var(--c-accent))",
       trend: summary.trends?.activeLearners, unit: "" as const, sub: `มีรายวิชาที่ลงทะเบียนใน${rangeLabel}`,
     },
     {
-      label: "ชั่วโมงหลักสูตรที่เรียนจบ", v: summary.learningHours.toLocaleString(), icon: Clock, bg: "#FBF1DC", color: "#C88A00",
+      label: "ชั่วโมงหลักสูตรที่เรียนจบ", v: summary.learningHours.toLocaleString(), icon: Clock, bg: "rgb(var(--c-amberbg))", color: "rgb(var(--c-amber))",
       trend: summary.trends?.learningHours, unit: "" as const, sub: `ผลรวมชั่วโมงของรายวิชาที่จบ (${rangeLabel}) ไม่ใช่เวลาเรียนจริง`,
     },
     {
-      label: "การปฏิบัติตามรายวิชาบังคับ", v: `${summary.mandatoryCompliance.rate}%`, icon: ShieldCheck, bg: "#E6F4F2", color: "#0F766E",
+      label: "การปฏิบัติตามรายวิชาบังคับ", v: `${summary.mandatoryCompliance.rate}%`, icon: ShieldCheck, bg: "rgb(var(--c-okbg))", color: "rgb(var(--c-ok))",
       trend: summary.trends?.mandatoryComplianceRate, sub: `เหลือ ${summary.mandatoryCompliance.notPassed} คนยังไม่ผ่าน`,
     },
     {
-      label: "อัตราสอบผ่าน", v: `${summary.assessmentPassRate}%`, icon: CheckCircle2, bg: "#CCFBF1", color: "#0D9488",
+      label: "อัตราสอบผ่าน", v: `${summary.assessmentPassRate}%`, icon: CheckCircle2, bg: "rgb(var(--c-okbg))", color: "#0D9488",
       trend: summary.trends?.assessmentPassRate, sub: `ทุกครั้งที่สอบ · ผ่านครั้งแรก ${summary.firstAttemptPassRate}%`,
     },
     {
-      label: "ผู้เรียนที่เกินกำหนด", v: `${summary.overdueLearners} คน`, icon: AlertTriangle, bg: "#FDECEA", color: "#B3261E",
+      label: "ผู้เรียนที่เกินกำหนด", v: `${summary.overdueLearners} คน`, icon: AlertTriangle, bg: "rgb(var(--c-redbg))", color: "rgb(var(--c-red))",
       onClick: summary.overdueLearners > 0 ? () => setShowOverdueList(true) : undefined,
       sub: summary.overdueLearners > 0 ? "กดเพื่อดูรายชื่อ" : undefined,
     },
@@ -362,11 +362,11 @@ export default function ExecutivePage() {
           <div className="text-[13.5px] font-bold text-ink mb-3">อัตราเรียนจบรายเดือน</div>
           <ResponsiveContainer width="100%" height={200}>
             <LineChart data={summary.monthlyCompletion}>
-              <CartesianGrid stroke="#F0F0EC" />
+              <CartesianGrid stroke="rgb(var(--c-line))" />
               <XAxis dataKey="month" tick={{ fontSize: 11 }} />
               <YAxis tick={{ fontSize: 11 }} />
               <Tooltip />
-              <Line type="monotone" dataKey="completionRate" stroke="#C88A00" strokeWidth={2.5} dot={{ r: 3 }} />
+              <Line type="monotone" dataKey="completionRate" stroke="rgb(var(--c-amber))" strokeWidth={2.5} dot={{ r: 3 }} />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -378,7 +378,7 @@ export default function ExecutivePage() {
           ) : (
             <ResponsiveContainer width="100%" height={240}>
               <BarChart data={summary.departmentPerformance} margin={{ top: 18, right: 8, left: 0, bottom: 0 }}>
-                <CartesianGrid stroke="#F0F0EC" />
+                <CartesianGrid stroke="rgb(var(--c-line))" />
                 {/* interval={0}: show every department name (Recharts otherwise
                     skips labels it thinks overlap, leaving bars under the wrong
                     name); long names are tilted instead of dropped. */}
@@ -389,8 +389,8 @@ export default function ExecutivePage() {
                     no enrollments in the selected range — a 0-height bar
                     reads as "missing" rather than "zero", so always label
                     the real value on top regardless of bar height. */}
-                <Bar dataKey="completionRate" fill="#0F766E" radius={[6, 6, 0, 0]}>
-                  <LabelList dataKey="completionRate" position="top" style={{ fontSize: 11, fill: "#6B7280" }} formatter={(v) => `${v ?? 0}%`} />
+                <Bar dataKey="completionRate" fill="rgb(var(--c-ok))" radius={[6, 6, 0, 0]}>
+                  <LabelList dataKey="completionRate" position="top" style={{ fontSize: 11, fill: "rgb(var(--c-muted))" }} formatter={(v) => `${v ?? 0}%`} />
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
@@ -400,7 +400,7 @@ export default function ExecutivePage() {
         <div className="rounded-2xl border border-gray-200 bg-white p-5">
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2">
-              <ShieldAlert size={16} className="text-amber" />
+              <ShieldAlert size={16} className="text-muted" />
               <span className="text-[13.5px] font-bold text-ink">การแจ้งเตือนผู้บริหาร</span>
             </div>
             {summary.alerts.length > 0 && <Pill tone="red">{summary.alerts.length}</Pill>}
@@ -413,7 +413,7 @@ export default function ExecutivePage() {
                 <div
                   key={i}
                   className="flex items-start gap-2 rounded-lg px-3 py-2 text-[12px]"
-                  style={{ background: a.severity === "critical" ? "#FDECEA" : "#FBF1DC", color: a.severity === "critical" ? "#B3261E" : "#7A4A12" }}
+                  style={{ background: a.severity === "critical" ? "rgb(var(--c-redbg))" : "rgb(var(--c-amberbg))", color: a.severity === "critical" ? "rgb(var(--c-red))" : "rgb(var(--c-amberfg))" }}
                 >
                   <AlertTriangle size={13} className="mt-0.5 shrink-0" />
                   <div className="flex-1">{a.message}</div>
@@ -448,7 +448,7 @@ export default function ExecutivePage() {
                 <RadarChart data={radarData}>
                   <PolarGrid />
                   <PolarAngleAxis dataKey="skill" tick={{ fontSize: 10 }} />
-                  <Radar dataKey="readiness" stroke="#0F766E" fill="#0F766E" fillOpacity={0.35} />
+                  <Radar dataKey="readiness" stroke="rgb(var(--c-ok))" fill="rgb(var(--c-ok))" fillOpacity={0.35} />
                 </RadarChart>
               </ResponsiveContainer>
             </div>
@@ -504,7 +504,7 @@ export default function ExecutivePage() {
         const heatmapProducts = [...new Set(summary.departmentProductMatrix.map((c) => c.product))];
         const cellByKey = new Map(summary.departmentProductMatrix.map((c) => [`${c.department}::${c.product}`, c]));
         const cellTone = (rate: number): string =>
-          rate >= 80 ? "#0F766E" : rate >= 48 ? "#C88A00" : "#B3261E";
+          rate >= 80 ? "rgb(var(--c-ok))" : rate >= 48 ? "rgb(var(--c-amber))" : "rgb(var(--c-red))";
         return (
           <div className="rounded-2xl p-5 border border-gray-200 bg-white mb-6 overflow-x-auto">
             <div className="text-[13.5px] font-bold text-ink mb-3">อัตราเรียนจบ: แผนก × Product</div>
@@ -519,7 +519,7 @@ export default function ExecutivePage() {
               </thead>
               <tbody>
                 {heatmapDepartments.map((d) => (
-                  <tr key={d} className="border-t border-[#F0F0EC]">
+                  <tr key={d} className="border-t border-line">
                     <td className="px-2 py-1.5 font-semibold text-ink whitespace-nowrap">{d}</td>
                     {heatmapProducts.map((p) => {
                       const cell = cellByKey.get(`${d}::${p}`);
@@ -562,7 +562,7 @@ export default function ExecutivePage() {
                     <span className="text-muted">{p.passedCount} คนผ่าน · {p.completionRate}%</span>
                   </div>
                   <div className="h-2 rounded-full bg-gray-100 overflow-hidden">
-                    <div className="h-full bg-teal rounded-full" style={{ width: `${p.completionRate}%` }} />
+                    <div className="h-full bg-ink rounded-full" style={{ width: `${p.completionRate}%` }} />
                   </div>
                 </div>
               ))}
@@ -580,7 +580,7 @@ export default function ExecutivePage() {
                 <div className="w-32 text-[11.5px] text-muted shrink-0">{s.label}</div>
                 <div className="flex-1 h-6 rounded-md bg-gray-100 overflow-hidden">
                   <div
-                    className="h-full bg-amber rounded-md"
+                    className="h-full bg-ink rounded-md"
                     style={{ width: `${Math.max(2, (s.value / funnelMax) * 100)}%` }}
                   />
                 </div>
@@ -628,7 +628,7 @@ export default function ExecutivePage() {
                       <td className="py-1.5">
                         <div className="flex items-center gap-2">
                           <div className="w-16 h-1.5 rounded-full bg-gray-100 overflow-hidden">
-                            <div className="h-full bg-teal rounded-full" style={{ width: `${c.completionRate}%` }} />
+                            <div className="h-full bg-ink rounded-full" style={{ width: `${c.completionRate}%` }} />
                           </div>
                           <span className="text-teal font-semibold">{c.completionRate}%</span>
                         </div>
@@ -636,7 +636,7 @@ export default function ExecutivePage() {
                       <td className="py-1.5">
                         <div className="flex items-center gap-2">
                           <div className="w-16 h-1.5 rounded-full bg-gray-100 overflow-hidden">
-                            <div className="h-full bg-amber rounded-full" style={{ width: `${c.passRate}%` }} />
+                            <div className="h-full bg-ink rounded-full" style={{ width: `${c.passRate}%` }} />
                           </div>
                           <span>{c.passRate}%</span>
                         </div>
@@ -726,9 +726,9 @@ export default function ExecutivePage() {
               onClick={() => setShowAtRiskManagersOnly((v) => !v)}
               className="rounded-lg px-3 py-1.5 text-[11.5px] font-semibold border"
               style={{
-                borderColor: showAtRiskManagersOnly ? "#B3261E" : "#E5E7EB",
-                background: showAtRiskManagersOnly ? "#FDECEA" : "#fff",
-                color: showAtRiskManagersOnly ? "#B3261E" : "#6B7280",
+                borderColor: showAtRiskManagersOnly ? "rgb(var(--c-red))" : "rgb(var(--c-line))",
+                background: showAtRiskManagersOnly ? "rgb(var(--c-redbg))" : "#fff",
+                color: showAtRiskManagersOnly ? "rgb(var(--c-red))" : "rgb(var(--c-muted))",
               }}
             >
               แสดงเฉพาะทีมที่มีปัญหา

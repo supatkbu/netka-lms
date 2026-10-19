@@ -16,11 +16,12 @@ export const LEVEL_TONE: Record<CourseLevel, "teal" | "amber" | "red"> = {
 };
 
 export const LEVEL_COLOR: Record<CourseLevel, string> = {
-  "101": "#0F766E",
-  "201": "#C88A00",
-  "301": "#B91C1C",
-  "401": "#B91C1C",
-  "501": "#B91C1C",
+  // One neutral ramp (darker = harder) so level colours never read as status.
+  "101": "rgb(var(--c-gray-400))",
+  "201": "rgb(var(--c-gray-500))",
+  "301": "rgb(var(--c-gray-600))",
+  "401": "rgb(var(--c-gray-700))",
+  "501": "rgb(var(--c-ink))",
 };
 
 export const LEVEL_LABEL: Record<CourseLevel, string> = {
@@ -137,10 +138,10 @@ export default function CourseCard({
       ) : progress > 0 ? (
         <div className="mb-2">
           <div className="flex items-center justify-between gap-2 mb-1">
-            <div className="rounded-full h-1.5 flex-1" style={{ background: "#EEF0F3" }}>
+            <div className="rounded-full h-1.5 flex-1" style={{ background: "rgb(var(--c-line))" }}>
               <div
                 className="rounded-full h-1.5"
-                style={{ width: `${progress}%`, background: progress === 100 ? "#0F766E" : "#C88A00" }}
+                style={{ width: `${progress}%`, background: progress === 100 ? "rgb(var(--c-ok))" : "rgb(var(--c-ink))" }}
               />
             </div>
             <span className="text-[11px] font-semibold text-muted">{progress}%</span>
@@ -159,7 +160,7 @@ export default function CourseCard({
             {ctaLabel}
           </div>
         ) : (
-          <div className="mt-2 w-full text-center rounded-lg bg-ink text-white text-[13px] font-semibold py-2">{ctaLabel}</div>
+          <div className="mt-2 w-full text-center rounded-lg bg-primary text-primary-fg text-[13px] font-semibold py-2">{ctaLabel}</div>
         ))}
     </>
   );

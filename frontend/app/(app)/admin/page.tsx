@@ -17,7 +17,7 @@ const STATUS_LABEL: Record<CourseStatus, string> = {
 };
 
 function StatCard({ icon: Icon, label, value, tone }: { icon: any; label: string; value: number | string; tone?: "amber" | "red" | "teal" }) {
-  const color = tone === "red" ? "#B3261E" : tone === "amber" ? "#C88A00" : tone === "teal" ? "#0F766E" : "#14213D";
+  const color = tone === "red" ? "rgb(var(--c-red))" : tone === "amber" ? "rgb(var(--c-amber))" : tone === "teal" ? "rgb(var(--c-ok))" : "rgb(var(--c-ink))";
   return (
     <div className="rounded-2xl p-4 border border-gray-200 bg-white">
       <div className="flex items-center gap-1.5 text-[11.5px] text-muted">

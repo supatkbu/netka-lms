@@ -72,7 +72,7 @@ export default function AccountSettingsPage() {
           this note, that split would silently contradict the sidebar/banner
           which both say the employee is the one being viewed. */}
       {isPreviewing && previewContext && (
-        <div role="status" className="rounded-xl px-4 py-2.5 mb-4 bg-amberbg flex items-start gap-2" style={{ color: "#7A4A12" }}>
+        <div role="status" className="rounded-xl px-4 py-2.5 mb-4 bg-amberbg flex items-start gap-2" style={{ color: "rgb(var(--c-amberfg))" }}>
           <Eye size={15} aria-hidden="true" className="shrink-0 mt-0.5" />
           <span className="text-[12.5px]">
             ข้อมูลบัญชีและความปลอดภัยด้านล่างนี้เป็นของบัญชีแอดมิน &quot;{previewContext.viewerName}&quot; ของคุณเองเท่านั้น
@@ -82,7 +82,7 @@ export default function AccountSettingsPage() {
       )}
 
       <div className="rounded-xl border border-gray-200 p-5 mb-6 flex items-center gap-4">
-        <div className="rounded-full flex items-center justify-center shrink-0" style={{ width: 48, height: 48, background: "#14213D" }}>
+        <div className="rounded-full flex items-center justify-center shrink-0" style={{ width: 48, height: 48, background: "rgb(var(--c-primary))" }}>
           <User size={22} className="text-white" />
         </div>
         <div>
@@ -102,7 +102,7 @@ export default function AccountSettingsPage() {
             href={accountConsoleUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 bg-amber text-white text-[12.5px] font-semibold"
+            className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold"
           >
             แก้ไขข้อมูลบัญชี <ExternalLink size={13} />
           </a>

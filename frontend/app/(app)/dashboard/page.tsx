@@ -571,7 +571,7 @@ export default function DashboardPage() {
   return (
     <div className="p-8 max-w-6xl mx-auto">
       {partialWarnings.length > 0 && (
-        <div role="status" className="mb-4 rounded-xl border border-amber/30 bg-amberbg px-4 py-3 text-[14px]" style={{ color: "#7A4A12" }}>
+        <div role="status" className="mb-4 rounded-xl border border-amber/30 bg-amberbg px-4 py-3 text-[14px]" style={{ color: "rgb(var(--c-amberfg))" }}>
           ข้อมูลบางส่วนไม่สมบูรณ์: {partialWarnings.join(" · ")}
         </div>
       )}
@@ -603,7 +603,7 @@ export default function DashboardPage() {
                   className="rounded-lg border border-gray-200 px-3 py-2 text-[14px]"
                 />
                 <div className="flex gap-2">
-                  <button onClick={saveGoal} disabled={savingGoal} className="rounded-lg px-3 py-1.5 bg-ink text-white text-[13px] font-semibold disabled:opacity-50">
+                  <button onClick={saveGoal} disabled={savingGoal} className="rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-[13px] font-semibold disabled:opacity-50">
                     {savingGoal ? "กำลังบันทึก..." : "บันทึก"}
                   </button>
                   <button onClick={() => setEditingGoal(false)} className="rounded-lg px-3 py-1.5 border border-gray-200 text-[13px] font-semibold">
@@ -612,8 +612,8 @@ export default function DashboardPage() {
                 </div>
               </div>
             ) : (
-              <div className="rounded-lg px-3 py-2 flex items-start justify-between gap-2 border" style={{ maxWidth: 420, background: "#fff7ed", borderColor: "#fbd8d5" }}>
-                <span className="text-[14px]" style={{ color: "#7A4A12" }}>
+              <div className="rounded-lg px-3 py-2 flex items-start justify-between gap-2 border" style={{ maxWidth: 420, background: "rgb(var(--c-amberbg))", borderColor: "rgb(var(--c-redbg))" }}>
+                <span className="text-[14px]" style={{ color: "rgb(var(--c-amberfg))" }}>
                   {profile.quarterlyGoalText || "ยังไม่ได้ตั้งเป้าหมายไตรมาสนี้"}
                 </span>
                 <button onClick={() => setEditingGoal(true)} className="shrink-0 text-[13px] font-semibold text-amber flex items-center gap-1" aria-label={profile.quarterlyGoalText ? "แก้ไขเป้าหมายไตรมาสนี้" : "ตั้งเป้าหมายไตรมาสนี้"}>
@@ -658,14 +658,14 @@ export default function DashboardPage() {
                   <k.icon size={14} className={k.tone === "red" ? "text-red" : k.tone === "amber" ? "text-amber" : "text-teal"} />
                   <span>{k.label}</span>
                 </div>
-                <div className="text-[26px] font-extrabold leading-tight text-gray-900" style={{ color: k.tone === "red" ? "#B3261E" : undefined }}>{k.v}</div>
+                <div className="text-[26px] font-extrabold leading-tight text-gray-900" style={{ color: k.tone === "red" ? "rgb(var(--c-red))" : undefined }}>{k.v}</div>
                 {k.sub && <div className="text-[13px] text-muted mt-0.5">{k.sub}</div>}
               </div>
             ))}
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-8">
-            <div className="lg:col-span-2 rounded-2xl p-6 flex items-center justify-between bg-ink">
+            <div className="lg:col-span-2 rounded-2xl p-6 flex items-center justify-between bg-[#14213D] dark:bg-[#101828] border border-line">
               {continueLearning && continueCourse ? (
                 <>
                   <div>
@@ -683,7 +683,7 @@ export default function DashboardPage() {
                     <button
                       onClick={() => router.push(dashboardCourseHref(continueLearning.courseId, continueLearning.status))}
                       className={`flex items-center gap-2 mt-4 rounded-lg px-4 py-2 text-white text-[14px] font-bold ${
-                        continueProgress >= 100 ? "bg-teal" : "bg-amber"
+                        continueProgress >= 100 ? "bg-primary" : "bg-primary"
                       }`}
                     >
                       <Play size={15} fill="#fff" /> {continueProgress >= 100 ? "ไปทำแบบทดสอบ" : "เรียนต่อ"}
@@ -694,7 +694,7 @@ export default function DashboardPage() {
                       <circle cx={45} cy={45} r={38} stroke="rgba(255,255,255,0.15)" strokeWidth={8} fill="none" />
                       <circle
                         cx={45} cy={45} r={38}
-                        stroke={continueProgress >= 100 ? "#0F766E" : "#C88A00"} strokeWidth={8} fill="none"
+                        stroke={continueProgress >= 100 ? "rgb(var(--c-ok))" : "rgb(var(--c-amber))"} strokeWidth={8} fill="none"
                         strokeDasharray={2 * Math.PI * 38}
                         strokeDashoffset={2 * Math.PI * 38 * (1 - continueProgress / 100)}
                         strokeLinecap="round"
@@ -744,7 +744,7 @@ export default function DashboardPage() {
                   </div>
                   <div className="rounded-full h-1.5 bg-gray-100 mt-2 overflow-hidden">
                     <div
-                      className="h-full bg-teal rounded-full"
+                      className="h-full bg-ink rounded-full"
                       style={{ width: `${Math.round((profile.videosCompleted / profile.videosTotal) * 100)}%` }}
                     />
                   </div>
@@ -785,7 +785,7 @@ export default function DashboardPage() {
                             className="h-full rounded-full"
                             style={{
                               width: `${progress}%`,
-                              background: e.status === "passed" ? "#0F766E" : awaitingQuiz ? "#7C3AED" : "#C88A00",
+                              background: e.status === "passed" ? "rgb(var(--c-ok))" : awaitingQuiz ? "#7C3AED" : "rgb(var(--c-amber))",
                             }}
                           />
                         </div>
@@ -847,7 +847,7 @@ export default function DashboardPage() {
                         <td className="py-2.5">
                           <div className="flex items-center gap-2">
                             <div className="w-20 h-1.5 rounded-full bg-gray-100 overflow-hidden">
-                              <div className="h-full rounded-full" style={{ width: `${progress}%`, background: isOverdue ? "#B83B3B" : progress === 100 ? "#0F766E" : "#C88A00" }} />
+                              <div className="h-full rounded-full" style={{ width: `${progress}%`, background: isOverdue ? "rgb(var(--c-red))" : progress === 100 ? "rgb(var(--c-ok))" : "rgb(var(--c-ink))" }} />
                             </div>
                             <span className="text-muted" title="ความคืบหน้าคำนวณจากกิจกรรมบังคับของรายวิชา เช่น วิดีโอ บทอ่าน แบบทดสอบ และ Lab">{progress}%</span>
                           </div>
@@ -888,12 +888,12 @@ export default function DashboardPage() {
                   <div key={w} className="text-[13px] text-muted font-semibold pb-1">{w}</div>
                 ))}
                 {calendarCells.map((day, i) => (
-                  <div key={i} className="relative text-[13px] py-1.5 rounded" style={{ background: day === bangkokToday ? "#FBF1DC" : "transparent" }}>
+                  <div key={i} className="relative text-[13px] py-1.5 rounded" style={{ background: day === bangkokToday ? "rgb(var(--c-amberbg))" : "transparent" }}>
                     {day ?? ""}
                     {day && dueDatesThisMonth.has(day) && (
                       <div
                         className="absolute rounded-full"
-                        style={{ width: 5, height: 5, bottom: 2, left: "50%", transform: "translateX(-50%)", background: dueDatesThisMonth.get(day) === "red" ? "#B3261E" : "#C88A00" }}
+                        style={{ width: 5, height: 5, bottom: 2, left: "50%", transform: "translateX(-50%)", background: dueDatesThisMonth.get(day) === "red" ? "rgb(var(--c-red))" : "rgb(var(--c-ink))" }}
                       />
                     )}
                   </div>
@@ -918,7 +918,7 @@ export default function DashboardPage() {
                 (previously two separate full-width sections). */}
             <div className="lg:col-span-2 card-surface rounded-2xl bg-white p-5">
               <div className="flex items-center gap-2 mb-3">
-                <Bell size={16} className="text-amber" />
+                <Bell size={16} className="text-muted" />
                 <span className="text-[14px] font-bold text-ink" title="สรุปสิ่งที่ต้องทำจากสถานะการเรียนปัจจุบัน ส่วนประวัติการแจ้งเตือนทั้งหมดอยู่ที่ไอคอนกระดิ่งด้านบน">สิ่งที่ต้องทำและคำแนะนำ</span>
                 {notices.length > 0 && <Pill tone="red">{notices.length}</Pill>}
               </div>
@@ -934,8 +934,8 @@ export default function DashboardPage() {
                       disabled={!n.href}
                       className="w-full text-left flex items-center gap-2 rounded-lg px-3 py-2 text-[14px] disabled:cursor-default"
                       style={{
-                        background: n.tone === "red" ? "#FDECEA" : n.tone === "amber" ? "#FBF1DC" : "#E6F4F2",
-                        color: n.tone === "red" ? "#B3261E" : n.tone === "amber" ? "#7A4A12" : "#0F766E",
+                        background: n.tone === "red" ? "rgb(var(--c-redbg))" : n.tone === "amber" ? "rgb(var(--c-amberbg))" : "rgb(var(--c-okbg))",
+                        color: n.tone === "red" ? "rgb(var(--c-red))" : n.tone === "amber" ? "rgb(var(--c-amberfg))" : "rgb(var(--c-ok))",
                       }}
                     >
                       <AlertCircle size={13} className="shrink-0" aria-hidden="true" /> {n.text}
@@ -972,7 +972,7 @@ export default function DashboardPage() {
               บังคับ" (already shown on the ภาพรวมของฉัน tab, no need twice). */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-6">
             <div className="sm:col-span-2 card-surface rounded-2xl bg-white p-4 flex items-center gap-3">
-              <div role="img" aria-label={`รูปโปรไฟล์ของ ${effectiveDisplayName ?? "ผู้ใช้"}`} className="w-11 h-11 rounded-full bg-ink text-white flex items-center justify-center font-bold text-[15px] shrink-0">
+              <div role="img" aria-label={`รูปโปรไฟล์ของ ${effectiveDisplayName ?? "ผู้ใช้"}`} className="w-11 h-11 rounded-full bg-primary text-primary-fg flex items-center justify-center font-bold text-[15px] shrink-0">
                 {profileInitials(effectiveDisplayName)}
               </div>
               <div className="text-[14px] min-w-0">
@@ -1056,7 +1056,7 @@ export default function DashboardPage() {
                         </Link>
                       )}
                       {i < tagCourses.length - 1 && (
-                        <div className={`h-0.5 w-10 mt-[18px] ${passedCourse ? "bg-teal" : "bg-gray-200"}`} style={{ borderTop: passedCourse ? undefined : "2px dashed #E5E7EB" }} />
+                        <div className={`h-0.5 w-10 mt-[18px] ${passedCourse ? "bg-ink" : "bg-gray-200"}`} style={{ borderTop: passedCourse ? undefined : "2px dashed #E5E7EB" }} />
                       )}
                     </div>
                   );
@@ -1145,7 +1145,7 @@ export default function DashboardPage() {
                         tick={{ fontSize: 10 }}
                         tickFormatter={(v: string) => (v.length > 9 ? `${v.slice(0, 9)}…` : v)}
                       />
-                      <Radar dataKey="readiness" stroke="#0F766E" fill="#0F766E" fillOpacity={0.35} />
+                      <Radar dataKey="readiness" stroke="rgb(var(--c-ok))" fill="rgb(var(--c-ok))" fillOpacity={0.35} />
                     </RadarChart>
                   </ResponsiveContainer>
                 </div>
@@ -1234,7 +1234,7 @@ export default function DashboardPage() {
                 <span className="text-[14px] font-bold text-ink">การเติบโตในสายอาชีพ</span>
               </div>
               {readiness?.careerGoal ? (
-                <div className="mb-4 rounded-xl bg-[#F5F6F8] p-3.5">
+                <div className="mb-4 rounded-xl bg-surface p-3.5">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <span className="text-[14px] font-bold text-ink">{readiness.careerGoal.targetPosition}</span>
                     {readiness.careerGoal.managerApproved && <Pill tone="teal">หัวหน้างานอนุมัติแล้ว</Pill>}
@@ -1295,8 +1295,8 @@ export default function DashboardPage() {
                       {item.mentorDisplayName && (
                         <div className="text-[13px] text-muted mt-1">Mentor: {item.mentorDisplayName}</div>
                       )}
-                      <div className="rounded-full h-1 mt-1.5" style={{ background: "#EEF0F3" }}>
-                        <div className="rounded-full h-1" style={{ width: `${item.progressPercent}%`, background: "#EE291E" }} />
+                      <div className="rounded-full h-1 mt-1.5" style={{ background: "rgb(var(--c-line))" }}>
+                        <div className="rounded-full h-1" style={{ width: `${item.progressPercent}%`, background: "rgb(var(--c-primary))" }} />
                       </div>
                     </button>
                   ))
@@ -1426,7 +1426,7 @@ function TablePager({ page, setPage, total, pageSize }: { page: number; setPage:
           key={p}
           onClick={() => setPage(p)}
           className="rounded-lg px-3 py-1.5 text-[14px] font-semibold"
-          style={{ background: p === page ? "#14213D" : "transparent", color: p === page ? "#fff" : "#6B7280" }}
+          style={{ background: p === page ? "rgb(var(--c-primary))" : "transparent", color: p === page ? "#fff" : "rgb(var(--c-muted))" }}
         >
           {p}
         </button>

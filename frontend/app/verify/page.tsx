@@ -24,7 +24,7 @@ export default function VerifyByCodePage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-6" style={{ background: "#14213D" }}>
+    <div className="min-h-screen flex items-center justify-center p-6" style={{ background: "#101828" }}>
       <div className="w-full max-w-md rounded-2xl bg-white p-7">
         <div className="text-center mb-5">
           <div className="text-[13px] font-bold text-teal tracking-wide">NETKA ACADEMY</div>

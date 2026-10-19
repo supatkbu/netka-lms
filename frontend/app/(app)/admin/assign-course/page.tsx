@@ -268,7 +268,7 @@ export default function AdminAssignCoursePage() {
         <button
           type="submit"
           disabled={submitting}
-          className="self-start rounded-lg bg-amber text-white text-sm font-semibold px-4 py-2 disabled:opacity-50"
+          className="self-start rounded-lg bg-primary text-primary-fg text-sm font-semibold px-4 py-2 disabled:opacity-50"
         >
           มอบหมายรายวิชา
         </button>

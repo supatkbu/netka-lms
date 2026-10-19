@@ -100,7 +100,7 @@ export default function AdminEnrollmentRequestsPage() {
                 key={s || "all"}
                 onClick={() => setStatusFilter(s)}
                 className={`rounded-full px-3 py-1 text-[11.5px] font-semibold ${
-                  statusFilter === s ? "bg-ink text-white" : "bg-gray-100 text-gray-600"
+                  statusFilter === s ? "bg-ink text-page" : "bg-gray-100 text-gray-600"
                 }`}
               >
                 {s ? STATUS_LABEL[s] : "ทั้งหมด"}
@@ -119,7 +119,7 @@ export default function AdminEnrollmentRequestsPage() {
         ) : (
           <div className="flex flex-col gap-3">
             {requests.map((r) => (
-              <div key={r.requestId} className="rounded-lg px-4 py-3 bg-[#F5F6F8]">
+              <div key={r.requestId} className="rounded-lg px-4 py-3 bg-surface">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <div>
                     <span className="text-[13px] font-semibold text-ink">{r.userDisplayName ?? r.userId}</span>

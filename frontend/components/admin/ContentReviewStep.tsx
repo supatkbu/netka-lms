@@ -322,7 +322,7 @@ export function ContentReviewStep({
                   <button
                     onClick={handleSubmitResult}
                     disabled={savingResult}
-                    className="rounded-lg px-4 py-2 bg-ink text-white text-[12.5px] font-semibold disabled:opacity-50"
+                    className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
                   >
                     {savingResult ? "กำลังบันทึก..." : "ส่งผลประเมิน"}
                   </button>
@@ -341,7 +341,7 @@ export function ContentReviewStep({
               </div>
               <div className="flex flex-col gap-2">
                 {history.map((r) => (
-                  <div key={r.reviewId} className="rounded-lg bg-[#F5F6F8] px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+                  <div key={r.reviewId} className="rounded-lg bg-surface px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap">
                     <div className="text-[12px]">
                       <span className="font-semibold text-ink">รอบที่ {r.roundNumber}</span>
                       <span className="text-muted"> — ส่งโดย {r.submittedByDisplayName ?? r.submittedBy} เมื่อ {formatDate(r.submittedAt)}</span>
@@ -361,8 +361,8 @@ export function ContentReviewStep({
           )}
 
           <div className="flex items-center gap-3 rounded-xl p-4 bg-amberbg">
-            <ShieldCheck size={20} className="text-amber" />
-            <span className="text-[13px]" style={{ color: "#7A4A12" }}>
+            <ShieldCheck size={20} className="text-muted" />
+            <span className="text-[13px]" style={{ color: "rgb(var(--c-amberfg))" }}>
               ต้องตรวจสอบเนื้อหา วิดีโอ เอกสาร แบบทดสอบ และเงื่อนไขการเรียนให้ครบถ้วนก่อน Approve
             </span>
           </div>

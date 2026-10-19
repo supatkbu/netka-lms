@@ -20,12 +20,12 @@ export function SkillRing({
     <div className="flex flex-col items-center gap-2">
       <div style={{ width: size, height: size, position: "relative" }}>
         <svg width={size} height={size}>
-          <circle cx={size / 2} cy={size / 2} r={r} stroke="#E7E5DC" strokeWidth={stroke} fill="none" />
+          <circle cx={size / 2} cy={size / 2} r={r} stroke="rgb(var(--c-line))" strokeWidth={stroke} fill="none" />
           <circle
             cx={size / 2}
             cy={size / 2}
             r={r}
-            stroke="#C88A00"
+            stroke="rgb(var(--c-amber))"
             strokeWidth={stroke}
             fill="none"
             strokeDasharray={c}

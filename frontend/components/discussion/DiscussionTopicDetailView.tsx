@@ -270,7 +270,7 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
       <div className="rounded-2xl border border-gray-200 bg-white p-6 mb-5">
         <div className="flex items-start justify-between gap-3 flex-wrap mb-2">
           <div className="flex items-center gap-2 flex-wrap">
-            {topic.isPinned && <Pin size={14} className="text-amber" />}
+            {topic.isPinned && <Pin size={14} className="text-muted" />}
             <h1 className="font-bold text-xl text-ink">{topic.title}</h1>
           </div>
           <Pill tone={displayedStatus.tone}>{displayedStatus.label}</Pill>
@@ -464,7 +464,7 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
           <div className="px-5 py-8 text-center text-[13px] text-muted">ยังไม่มีคำตอบ — เป็นคนแรกที่ช่วยตอบ</div>
         ) : (
           orderedReplies.map((r, i) => (
-            <div key={r.replyId} className={`px-5 py-4 ${i > 0 ? "border-t border-[#F0F0EC]" : ""}`}>
+            <div key={r.replyId} className={`px-5 py-4 ${i > 0 ? "border-t border-line" : ""}`}>
               <div className="flex items-center justify-between gap-3 flex-wrap mb-1.5">
                 <div className="flex items-center gap-2 flex-wrap text-[12px]">
                   <span className="font-semibold text-ink">{r.authorDisplayName ?? r.authorId}</span>
@@ -567,7 +567,7 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
             </div>
           )}
           {replyError && !replyWarnings && <div className="text-[12px] text-red">{replyError}</div>}
-          <button type="submit" disabled={replySubmitting || !replyBody.trim()} className="self-end rounded-lg px-4 py-2 bg-ink text-white text-[12.5px] font-semibold disabled:opacity-50">
+          <button type="submit" disabled={replySubmitting || !replyBody.trim()} className="self-end rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50">
             {replySubmitting ? "กำลังส่ง..." : "ส่งคำตอบ"}
           </button>
         </form>

@@ -296,7 +296,7 @@ export default function SkillWorkspacePage() {
           </div>
           </details>
 
-          <div className="rounded-xl bg-[#F5F6F8] p-3 mt-4">
+          <div className="rounded-xl bg-surface p-3 mt-4">
             <div className="text-[11px] font-bold text-ink mb-2">บันทึกผลประเมินทักษะ (แทนหัวหน้างาน)</div>
             {skillOptions.length === 0 ? (
               <div className="text-[11px] text-muted">ยังไม่มีทักษะในกรอบ Competency Framework ให้ประเมิน</div>

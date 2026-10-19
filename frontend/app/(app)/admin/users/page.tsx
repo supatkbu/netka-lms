@@ -218,7 +218,7 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
           </thead>
           <tbody>
             {filtered.map((r) => (
-              <tr key={r.userId} className="border-b border-[#F0F0EC] last:border-0">
+              <tr key={r.userId} className="border-b border-line last:border-0">
                 <td className="px-5 py-2.5 font-semibold text-ink">
                   {r.userDisplayName}
                   {r.deletionStatus ? (
@@ -239,7 +239,7 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
                 <td className="py-2.5">
                   <span className="inline-flex items-center gap-1.5">
                     <span
-                      className={`inline-block w-2 h-2 rounded-full ${r.online ? "bg-teal" : "bg-gray-300"}`}
+                      className={`inline-block w-2 h-2 rounded-full ${r.online ? "bg-ok" : "bg-gray-300"}`}
                       aria-hidden="true"
                     />
                     <span className={r.online ? "text-teal font-semibold" : "text-muted"}>
@@ -314,9 +314,9 @@ export default function AdminUsersPage() {
             key={t.key}
             onClick={() => setTab(t.key)}
             className="flex-1 rounded-2xl border p-4 text-center transition-colors"
-            style={{ borderColor: tab === t.key ? "#C88A00" : "#E5E7EB", background: tab === t.key ? "#FBF1DC" : "#fff" }}
+            style={{ borderColor: tab === t.key ? "rgb(var(--c-amber))" : "rgb(var(--c-line))", background: tab === t.key ? "rgb(var(--c-amberbg))" : "rgb(var(--c-card))" }}
           >
-            <t.icon size={19} className="mx-auto mb-2" color={tab === t.key ? "#C88A00" : "#0F766E"} />
+            <t.icon size={19} className="mx-auto mb-2" color={tab === t.key ? "rgb(var(--c-amber))" : "rgb(var(--c-ok))"} />
             <div className="text-[11.5px] font-bold text-ink">{t.label}</div>
             <div className="text-[9.5px] text-muted mt-0.5">{t.desc}</div>
           </button>

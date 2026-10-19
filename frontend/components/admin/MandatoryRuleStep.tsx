@@ -286,7 +286,7 @@ function ToggleRow({ label, value, onChange }: { label: string; value: boolean; 
       <button
         onClick={() => onChange(!value)}
         className="rounded-full transition-colors"
-        style={{ width: 34, height: 19, background: value ? "#0F766E" : "#D1D5DB", position: "relative" }}
+        style={{ width: 34, height: 19, background: value ? "rgb(var(--c-ok))" : "rgb(var(--c-gray-300))", position: "relative" }}
       >
         <span
           className="block rounded-full bg-white transition-transform"

@@ -27,6 +27,7 @@ vi.mock("@/lib/api", () => ({
     certificates: { mine: (...args: unknown[]) => mocks.mine(...args), forPreview: (...args: unknown[]) => mocks.preview(...args), downloadPdf: vi.fn() },
     enrollments: { mine: vi.fn().mockResolvedValue([]) },
     courses: { list: vi.fn().mockResolvedValue([]) },
+    quizAttempts: { results: vi.fn().mockResolvedValue([]), downloadResultsPdf: vi.fn() },
   },
 }));
 

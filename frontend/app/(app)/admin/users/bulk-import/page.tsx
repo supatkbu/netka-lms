@@ -86,7 +86,7 @@ export default function BulkImportPage() {
         <button
           onClick={handleUpload}
           disabled={!file || uploading}
-          className="mt-3 flex items-center gap-1.5 rounded-lg px-4 py-2 bg-amber text-white text-[12.5px] font-semibold disabled:opacity-50"
+          className="mt-3 flex items-center gap-1.5 rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
         >
           <Upload size={14} /> {uploading ? "กำลังนำเข้า..." : "นำเข้า"}
         </button>

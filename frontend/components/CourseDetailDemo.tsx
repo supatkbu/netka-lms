@@ -448,9 +448,9 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
         : "ลงทะเบียนเรียน";
 
   return (
-    <div className="max-w-[1100px] mx-auto px-5 py-7 font-sans text-[#14213D]">
+    <div className="max-w-[1100px] mx-auto px-5 py-7 font-sans text-ink">
       {/* Hero */}
-      <div className="bg-[#14213D] text-white rounded-xl p-8 mb-6 flex flex-wrap gap-8">
+      <div className="bg-[#14213D] dark:bg-[#101828] text-white rounded-xl p-8 mb-6 flex flex-wrap gap-8">
         <div className="flex-[2] min-w-[300px]">
           <span className="inline-flex items-center gap-1.5 bg-teal-900 text-teal-300 px-2.5 py-1 rounded-full text-sm mr-2">
             ★ {ratingAvg.toFixed(1)} ({ratingCount} คะแนน)
@@ -480,7 +480,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
       {/* มอบหมายโดยหัวหน้างาน — see Enrollment.type === "assigned" */}
       {real && enrollment?.type === "assigned" && (
         <div className="rounded-xl p-4 mb-5 flex items-center gap-3 bg-amber-50">
-          <AlertCircle size={18} className="text-amber-500" />
+          <AlertCircle size={18} className="text-muted-500" />
           <span className="text-sm text-amber-800">
             <b>มอบหมายโดยหัวหน้างาน</b> — รายวิชานี้เป็นรายวิชาบังคับ ต้องเรียนให้ผ่านภายใน {enrollment.dueDate ?? "-"}
           </span>
@@ -494,7 +494,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
             <span className="font-bold">{enrollment.status === "passed" ? 100 : props.courseProgress}%</span>
           </div>
           <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-            <div className="h-full rounded-full bg-teal-500" style={{ width: `${enrollment.status === "passed" ? 100 : props.courseProgress}%` }} />
+            <div className="h-full rounded-full bg-ink-500" style={{ width: `${enrollment.status === "passed" ? 100 : props.courseProgress}%` }} />
           </div>
         </div>
       )}
@@ -625,7 +625,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
             <button
               onClick={props.onEnroll}
               disabled={props.enrolling || (locked && !enrollment)}
-              className="rounded-xl px-6 py-3 bg-[#14213D] text-white text-sm font-bold disabled:opacity-50"
+              className="rounded-xl px-6 py-3 bg-primary text-white text-sm font-bold disabled:opacity-50"
             >
               {primaryLabel}
             </button>
@@ -660,7 +660,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
       {real && enrollment?.status === "passed" && props.hasCertificate === false && (
         <div className="bg-white rounded-xl p-6 mb-5 shadow-sm border border-amber-200">
           <div className="flex items-center gap-2 mb-3">
-            <Award size={18} className="text-amber-500 shrink-0" />
+            <Award size={18} className="text-muted-500 shrink-0" />
             <h2 className="text-base font-semibold">คุณผ่านแบบทดสอบท้ายวิชานี้แล้ว แต่ยังไม่ได้รับใบประกาศนียบัตร</h2>
           </div>
 
@@ -730,7 +730,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
           <button
             onClick={props.onSubmitRating}
             disabled={props.ratingSaving || !props.ratingValue}
-            className="rounded-lg px-4 py-2 bg-[#14213D] text-white text-sm font-semibold disabled:opacity-50"
+            className="rounded-lg px-4 py-2 bg-primary text-white text-sm font-semibold disabled:opacity-50"
           >
             {props.ratingSaving ? "กำลังบันทึก..." : props.myRating ? "แก้ไขคะแนน" : "ส่งคะแนน"}
           </button>
@@ -745,7 +745,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
         <div className="bg-white rounded-xl p-6 mb-5 shadow-sm">
           {props.requestForThisCourse?.status === "pending" && (
             <div className="rounded-xl p-4 bg-amber-50 flex items-center gap-3">
-              <Send size={16} className="text-amber-500" />
+              <Send size={16} className="text-muted-500" />
               <span className="text-sm text-amber-800">ส่งคำขอลงทะเบียนไปยังหัวหน้างานแล้ว — รอการอนุมัติ</span>
             </div>
           )}
@@ -770,7 +770,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
                   <button
                     onClick={props.onRequestEnrollment}
                     disabled={props.requesting}
-                    className="rounded-lg px-4 py-2 bg-[#14213D] text-white text-sm font-semibold disabled:opacity-50"
+                    className="rounded-lg px-4 py-2 bg-primary text-white text-sm font-semibold disabled:opacity-50"
                   >
                     {props.requesting ? "กำลังส่ง..." : "ส่งคำขอ"}
                   </button>
@@ -884,7 +884,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
                 {props.previewFile.title}
                 <span className="rounded-full bg-teal-50 text-teal-700 text-[10px] font-bold px-2 py-0.5">ตัวอย่าง</span>
               </span>
-              <button onClick={props.onClosePreview} className="text-slate-500 hover:text-[#14213D]" aria-label="ปิด">
+              <button onClick={props.onClosePreview} className="text-slate-500 hover:text-ink" aria-label="ปิด">
                 <X size={18} />
               </button>
             </div>

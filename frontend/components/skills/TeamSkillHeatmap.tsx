@@ -34,8 +34,8 @@ export function TeamSkillHeatmap({ rows, onSelect }: { rows: TeamSkillRow[]; onS
       <div className="overflow-x-auto rounded-xl border border-gray-200">
         <table className="text-[11.5px] border-collapse">
           <thead>
-            <tr className="bg-[#F5F6F8]">
-              <th className="sticky left-0 bg-[#F5F6F8] text-left font-semibold text-ink px-3 py-2 min-w-[160px]">สมาชิก</th>
+            <tr className="bg-surface">
+              <th className="sticky left-0 bg-surface text-left font-semibold text-ink px-3 py-2 min-w-[160px]">สมาชิก</th>
               {skillNames.map((name) => (
                 <th key={name} className="px-1.5 py-2 font-medium text-muted align-bottom" style={{ minWidth: 96 }}>
                   <div className="w-[88px] mx-auto text-[10.5px] leading-tight [overflow-wrap:normal] [word-break:normal]" title={name}>

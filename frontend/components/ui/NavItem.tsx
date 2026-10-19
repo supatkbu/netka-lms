@@ -20,7 +20,7 @@ export function NavItem({
     <Link
       href={href}
       className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-[10px] transition-colors ${
-        active ? "bg-brand-primary text-white shadow-[0_4px_14px_rgba(238,41,30,0.35)]" : "text-gray-700 hover:bg-gray-100"
+        active ? "bg-surface text-ink font-bold border border-line" : "text-ink/80 hover:bg-surface border border-transparent"
       }`}
     >
       <Icon size={18} strokeWidth={2} />
@@ -28,7 +28,7 @@ export function NavItem({
       {badge != null && (
         <span
           className={`text-[10.5px] font-bold px-[7px] py-[1px] rounded-full ${
-            active ? "bg-white/25 text-white" : "bg-amberbg text-amber"
+            active ? "bg-primary/10 text-ink" : "bg-amberbg text-amber"
           }`}
         >
           {badge}
