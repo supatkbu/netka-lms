@@ -616,7 +616,7 @@ export default function DashboardPage() {
         pathSteps={buildPathSteps(pathCourses.map((c) => ({ courseId: c.courseId, code: c.code, title: courseName(c), locked: c.locked, lockReason: c.lockReason, passed: passedCourseIds.has(c.courseId) })))}
         skills={skillGaps}
         skillEmptyText={skillStatus?.status === "NOT_CONFIGURED" ? "ยังไม่ได้กำหนดกรอบทักษะสำหรับตำแหน่งของคุณ" : "ยังไม่ได้ประเมินทักษะ"}
-        onSaveWeeklyGoal={async (hours) => { await api.profile.setGoal(userId, { weeklyHoursGoal: hours }); await load(); }}
+        onSaveWeeklyGoal={async (hours) => { await api.profile.setGoal(userId, { weeklyHoursGoal: hours }); setProfile((cur) => (cur ? { ...cur, weeklyHoursGoal: hours } : cur)); }}
       />
     );
   }

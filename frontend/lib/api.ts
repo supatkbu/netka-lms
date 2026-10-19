@@ -1,7 +1,7 @@
 // lib/api.ts
 // Thin fetch wrapper to talk to the NestJS backend (proxied via /api/* in next.config.js)
 
-import { getSession } from "next-auth/react";
+import { getAccessToken, invalidateAccessToken } from "@/lib/session-token";
 
 const BASE = "/api";
 
@@ -39,8 +39,7 @@ function parseErrorWarnings(body: string): string[] | undefined {
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   // Attach the Keycloak access token from the NextAuth session, so the
   // NestJS backend can verify it (see backend/src/auth/keycloak.guard.ts).
-  const session = await getSession();
-  const accessToken = (session as any)?.accessToken;
+  const accessToken = await getAccessToken();
 
   const res = await fetch(`${BASE}${path}`, {
     headers: {
@@ -52,6 +51,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   });
 
   if (!res.ok) {
+    if (res.status === 401) invalidateAccessToken();
     const body = await res.text();
     const err = new Error(parseErrorMessage(body)) as Error & { warnings?: string[] };
     const warnings = parseErrorWarnings(body);
@@ -76,8 +76,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 // PDF as a blob here (same auth attachment as `request`) and handing back an
 // object URL lets the caller open/download it after the fact.
 async function requestBlob(path: string): Promise<Blob> {
-  const session = await getSession();
-  const accessToken = (session as any)?.accessToken;
+  const accessToken = await getAccessToken();
 
   const res = await fetch(`${BASE}${path}`, {
     headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
@@ -95,8 +94,7 @@ async function requestBlob(path: string): Promise<Blob> {
 // would omit the boundary parameter and the backend's FileInterceptor
 // wouldn't be able to parse the body at all.
 async function requestForm<T>(path: string, form: FormData, method: string = "POST"): Promise<T> {
-  const session = await getSession();
-  const accessToken = (session as any)?.accessToken;
+  const accessToken = await getAccessToken();
 
   const res = await fetch(`${BASE}${path}`, {
     method,
