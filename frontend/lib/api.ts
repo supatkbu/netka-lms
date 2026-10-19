@@ -706,6 +706,7 @@ export interface Program {
   createdBy?: string;
   createdAt?: string;
   courseCount: number;
+  publishedCourseCount?: number;
 }
 
 export interface LearningTrack {

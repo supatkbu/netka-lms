@@ -8,6 +8,7 @@ import { CourseMeta } from "../courses/course-meta.entity";
 import { CoursesModule } from "../courses/courses.module";
 import { CoursesService } from "../courses/courses.module";
 import { LearningTrack } from "./learning-track.entity";
+import { countProgramCourses, sameProgramKey } from "./program-course-counts";
 
 // ป้ายกำกับ Level มาตรฐาน 5-tier เดียวกับที่ใช้ทั่วระบบ (ดู admin/new-course
 // wizard's LEVELS) — Workflow 9 เรียก "Level 1 Foundation / Level 3 Advanced /
@@ -47,16 +48,15 @@ export class ProgramsService {
     private courses: CoursesService
   ) {}
 
-  async list(): Promise<(Program & { courseCount: number })[]> {
+  async list(): Promise<(Program & { courseCount: number; publishedCourseCount: number })[]> {
     const programs = await this.repo.find({ order: { name: "ASC" } });
-    const counts = await this.courseMetaRepo
-      .createQueryBuilder("c")
-      .select("c.tag", "tag")
-      .addSelect("COUNT(*)", "count")
-      .groupBy("c.tag")
-      .getRawMany<{ tag: string; count: string }>();
-    const countByTag = new Map(counts.map((c) => [c.tag, Number(c.count)]));
-    return programs.map((p) => ({ ...p, courseCount: countByTag.get(p.programId) ?? 0 }));
+    const metas = await this.courseMetaRepo.find({ select: { tag: true, status: true } });
+    const counts = countProgramCourses(programs.map((p) => p.programId), metas);
+    return programs.map((p) => ({
+      ...p,
+      courseCount: counts.get(p.programId)?.total ?? 0,
+      publishedCourseCount: counts.get(p.programId)?.published ?? 0,
+    }));
   }
 
   async create(dto: CreateProgramDto, createdBy: string): Promise<Program> {
@@ -79,7 +79,7 @@ export class ProgramsService {
     if (!program) throw new NotFoundException(`ไม่พบ Program "${programId}"`);
 
     const all = await this.courses.listAll();
-    const inProgram = all.filter((c) => c.tag === programId);
+    const inProgram = all.filter((c) => sameProgramKey(c.tag, programId));
     const byId = new Map(inProgram.map((c) => [c.courseId, c]));
 
     // Workflow 9 ("Program, Level และ Track") ขั้นตอน "สร้าง Privacy Track" /

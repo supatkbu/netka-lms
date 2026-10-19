@@ -93,7 +93,7 @@ export default function AdminProgramsPage() {
               <div className="text-[13px] font-semibold text-ink">
                 {p.programId} — {p.name}
               </div>
-              <div className="text-[11.5px] text-muted">{p.courseCount} รายวิชา — ดูแผนที่หลักสูตร</div>
+              <div className="text-[11.5px] text-muted">{p.courseCount} รายวิชา (เผยแพร่แล้ว {p.publishedCourseCount ?? p.courseCount}) — ดูแผนที่หลักสูตร</div>
             </div>
             {p.objectives && <div className="text-[12px] text-muted mt-1">{p.objectives}</div>}
           </a>
