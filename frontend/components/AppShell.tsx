@@ -152,6 +152,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   useEffect(() => { setSidebarOpen(false); }, [pathname]);
+  // The header search box belongs to the page it was typed on; carrying the old
+  // text to another page made it look like that page was already filtered.
+  useEffect(() => { setQ(""); }, [pathname]);
 
   const activeTab: Role = pathname?.startsWith("/manager")
     ? "manager"
