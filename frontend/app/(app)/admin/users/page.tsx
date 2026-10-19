@@ -36,6 +36,7 @@ interface DirectoryRow {
   userId: string;
   userDisplayName: string;
   roleTier: RoleTier;
+  roles?: RoleTier[];
   department?: string;
   position?: string;
   enabled: boolean;
@@ -90,6 +91,7 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
                 userId: u.userId,
                 userDisplayName: u.userDisplayName,
                 roleTier: u.roleTier,
+                roles: u.roles,
                 department: dept?.department,
                 position: dept?.position ?? membership?.position,
                 enabled: u.enabled,
@@ -221,7 +223,7 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
                     </span>
                   )}
                 </td>
-                <td className="py-2.5"><Pill tone="neutral">{ROLE_LABEL[r.roleTier]}</Pill></td>
+                <td className="py-2.5" title={r.roles && r.roles.length > 1 ? `มีหลายบทบาท: ${r.roles.map((x) => ROLE_LABEL[x]).join(", ")}` : undefined}><Pill tone="neutral">{ROLE_LABEL[r.roleTier]}</Pill>{r.roles && r.roles.length > 1 && <span className="ml-1 text-[10.5px] text-muted">+{r.roles.length - 1}</span>}</td>
                 <td className="py-2.5 text-muted">{r.department ?? "-"}</td>
                 <td className="py-2.5 text-muted">{r.position ?? "-"}</td>
                 <td className="py-2.5">

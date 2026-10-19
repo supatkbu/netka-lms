@@ -3086,7 +3086,7 @@ export const api = {
   },
   permissions: {
     listUsers: () =>
-      request<{ userId: string; userDisplayName: string; roleTier: RoleTier; enabled: boolean; online: boolean }[]>(
+      request<{ userId: string; userDisplayName: string; roleTier: RoleTier; roles: RoleTier[]; enabled: boolean; online: boolean }[]>(
         "/permissions/users"
       ),
     getEffective: (userId: string, roleTier: RoleTier) =>

@@ -32,30 +32,42 @@ export class PermissionsService {
   // something (not a locally-invented user list). `online` comes from the
   // Postgres heartbeat table (see presence module), not Keycloak, since
   // Keycloak has no concept of "currently has the app open".
+  //
+  // One row per person. A Keycloak account can carry more than one tier role
+  // (e.g. admin + employee); listing per role showed such a person twice, which
+  // read as a duplicate account. `roleTier` is the highest tier held (TIERS is
+  // ordered low -> high) and `roles` keeps every tier so nothing is hidden.
   async listUsersWithRoles(): Promise<
-    { userId: string; userDisplayName: string; roleTier: RoleTier; enabled: boolean; online: boolean }[]
+    { userId: string; userDisplayName: string; roleTier: RoleTier; roles: RoleTier[]; enabled: boolean; online: boolean }[]
   > {
     const [perTier, onlineUserIds] = await Promise.all([
       Promise.all(TIERS.map((tier) => this.keycloakAdmin.listUsersWithRole(tier))),
       this.presence.listOnlineUserIds(),
     ]);
-    const result: { userId: string; userDisplayName: string; roleTier: RoleTier; enabled: boolean; online: boolean }[] = [];
+    const byUser = new Map<string, { userId: string; userDisplayName: string; roleTier: RoleTier; roles: RoleTier[]; enabled: boolean; online: boolean }>();
     perTier.forEach((users, i) => {
       for (const u of users) {
+        const existing = byUser.get(u.id);
+        if (existing) {
+          existing.roles.push(TIERS[i]);
+          existing.roleTier = TIERS[i];
+          continue;
+        }
         // Keycloak keeps role-mappings intact for a disabled user (this is
         // deliberate here, not a fallback) — a deactivated employee must
         // still show up in this list so an admin can find and reactivate
         // them; `enabled` just flags which ones can currently log in.
-        result.push({
+        byUser.set(u.id, {
           userId: u.id,
           userDisplayName: displayName(u),
           roleTier: TIERS[i],
+          roles: [TIERS[i]],
           enabled: u.enabled ?? true,
           online: onlineUserIds.has(u.id),
         });
       }
     });
-    return result;
+    return [...byUser.values()];
   }
 
   async getEffectivePermissions(userId: string, roleTier: RoleTier): Promise<EffectivePermissions> {
