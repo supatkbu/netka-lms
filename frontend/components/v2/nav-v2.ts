@@ -3,7 +3,8 @@ import {
   FlaskConical, GraduationCap, RefreshCw, Sliders, Target, Sparkles, ShieldCheck, Eye,
   MessageCircle, ShieldAlert, Settings, FileBarChart, UserPlus, Route as RouteIcon, Activity,
 } from "lucide-react";
-import type { NavGroup } from "@/components/ui/SidebarNav";
+import type { NavGroup, NavLeaf, NavSub } from "@/components/ui/SidebarNav";
+import type { AdminOverview } from "@/lib/api";
 import type { Role } from "@/lib/role";
 
 // Redesign v2 navigation (spec §2, §6). Every href must resolve to an existing
@@ -132,3 +133,22 @@ export const ADMIN_NAV_V2: NavGroup[] = [
     items: [{ href: "/admin/settings", label: "ตั้งค่าระบบ", icon: Settings }],
   },
 ];
+
+const isSub = (n: NavLeaf | NavSub): n is NavSub => "items" in n;
+
+/** Adds open-work counts from GET /admin/overview to the admin sidebar. Overdue people and
+ *  topics past SLA are urgent (red); everything else is an ordinary count. */
+export function withAdminBadges(groups: NavGroup[], overview: AdminOverview | null): NavGroup[] {
+  if (!overview) return groups;
+  const q = overview.queue;
+  const byHref: Record<string, { count: number; urgent?: boolean }> = {
+    "/admin/learning-results": { count: q.overduePeople, urgent: true },
+    "/admin/discussion": { count: q.topicsOverSla, urgent: true },
+    "/admin/enrollment-requests": { count: q.pendingEnrollmentRequests },
+    "/admin/practical-review": { count: q.practicalToReview },
+    "/admin/assign-course": { count: q.usersWithoutCourses },
+    "/admin/courses": { count: q.draftCourses },
+  };
+  const add = (l: NavLeaf): NavLeaf => (byHref[l.href] ? { ...l, badge: byHref[l.href] } : l);
+  return groups.map((g) => ({ ...g, items: g.items.map((n) => (isSub(n) ? { ...n, items: n.items.map(add) } : add(n))) }));
+}

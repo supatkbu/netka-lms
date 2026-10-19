@@ -26,7 +26,8 @@ import { useUiV2 } from "@/lib/ui-v2";
 import { TopNav } from "@/components/v2/TopNav";
 import { AccountMenu } from "@/components/v2/AccountMenu";
 import { AdminViewBar } from "@/components/v2/AdminViewBar";
-import { ADMIN_NAV_V2, TOP_NAV_V2 } from "@/components/v2/nav-v2";
+import { ADMIN_NAV_V2, TOP_NAV_V2, withAdminBadges } from "@/components/v2/nav-v2";
+import { api, type AdminOverview } from "@/lib/api";
 
 const ROLE_TABS: { role: Role; href: string; label: string }[] = [
   { role: "employee", href: "/dashboard", label: "พนักงาน" },
@@ -156,6 +157,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const uiV2 = useUiV2();
   const [q, setQ] = useState("");
+  // Open-work counts for the v2 admin sidebar (one read-only call, refreshed every minute).
+  const [adminOverview, setAdminOverview] = useState<AdminOverview | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   useEffect(() => { setSidebarOpen(false); }, [pathname]);
@@ -189,7 +192,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       ? effectiveUser.previewContext?.subjectName ?? session?.user?.name ?? "-"
       : session?.user?.name ?? "-";
   const viewedRoleLabel = activeTab === "employee" ? ROLE_LABEL.employee : ROLE_LABEL[activeTab];
-  const navGroups = uiV2 && activeTab === "admin" ? ADMIN_NAV_V2 : NAV_BY_ROLE[activeTab];
+  const showAdminBadges = uiV2 && activeTab === "admin" && isAdmin;
+  useEffect(() => {
+    if (!showAdminBadges) return;
+    let cancelled = false;
+    const load = () => api.admin.overview().then((o) => { if (!cancelled) setAdminOverview(o); }).catch(() => { /* badges are optional */ });
+    load();
+    const timer = setInterval(load, 60_000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [showAdminBadges]);
+  const navGroups = uiV2 && activeTab === "admin" ? withAdminBadges(ADMIN_NAV_V2, adminOverview) : NAV_BY_ROLE[activeTab];
   const activeHref = findActiveHref(navGroups, pathname);
 
   const adminSearchConfig = pathname?.startsWith("/admin/discussion")

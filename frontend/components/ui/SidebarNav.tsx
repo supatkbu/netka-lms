@@ -4,7 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, LucideIcon } from "lucide-react";
 import { NavItem } from "@/components/ui/NavItem";
 
-export type NavLeaf = { href: string; label: string; icon: LucideIcon };
+// `badge`: number of open work items behind the link (admin v2); hidden when 0.
+export type NavBadge = { count: number; urgent?: boolean };
+export type NavLeaf = { href: string; label: string; icon: LucideIcon; badge?: NavBadge };
 // A sub-menu nested inside a group, e.g. "การลงทะเบียน ▸ อนุมัติคำขอ…".
 export type NavSub = { label: string; icon: LucideIcon; items: NavLeaf[] };
 // A group with a `group` label renders as a collapsible section header;
@@ -88,7 +90,21 @@ export function SidebarNav({ groups, activeHref }: { groups: NavGroup[]; activeH
   const anyOpen = allKeys.some(isOpen);
   const setAll = (value: boolean) => save(Object.fromEntries(allKeys.map((k) => [k, value])));
 
-  const renderLeaf = (n: NavLeaf) => <NavItem key={n.href} icon={n.icon} label={n.label} href={n.href} active={n.href === activeHref} />;
+  const renderLeaf = (n: NavLeaf) => (
+    <NavItem
+      key={n.href}
+      icon={n.icon}
+      label={n.label}
+      href={n.href}
+      active={n.href === activeHref}
+      badge={n.badge && n.badge.count > 0 ? n.badge.count : undefined}
+      badgeUrgent={n.badge?.urgent}
+    />
+  );
+  const groupBadge = (g: NavGroup) => {
+    const leaves = g.items.flatMap((n) => (isSub(n) ? n.items : [n]));
+    return { count: leaves.reduce((sum, l) => sum + (l.badge?.count ?? 0), 0), urgent: leaves.some((l) => l.badge?.urgent && l.badge.count > 0) };
+  };
 
   return (
     <>
@@ -123,7 +139,17 @@ export function SidebarNav({ groups, activeHref }: { groups: NavGroup[]; activeH
               aria-controls={panelId}
               className="w-full flex items-center justify-between px-2.5 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wide text-gray-400 hover:text-ink"
             >
-              <span>{g.group}</span>
+              <span className="flex items-center gap-1.5">
+                {g.group}
+                {!groupOpen && groupBadge(g).count > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 text-[10px] font-bold normal-case ${groupBadge(g).urgent ? "bg-redbg text-red" : "bg-amberbg text-amber"}`}
+                    aria-label={`${groupBadge(g).count} รายการรอดำเนินการในกลุ่มนี้`}
+                  >
+                    {groupBadge(g).count}
+                  </span>
+                )}
+              </span>
               {groupOpen ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
             </button>
             {groupOpen && (

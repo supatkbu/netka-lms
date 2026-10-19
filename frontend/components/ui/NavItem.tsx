@@ -9,12 +9,15 @@ export function NavItem({
   href,
   active,
   badge,
+  badgeUrgent = false,
 }: {
   icon: LucideIcon;
   label: string;
   href: string;
   active: boolean;
   badge?: string | number;
+  /** Red badge for work that is overdue / past its SLA. */
+  badgeUrgent?: boolean;
 }) {
   return (
     <Link
@@ -28,8 +31,9 @@ export function NavItem({
       {badge != null && (
         <span
           className={`text-[10.5px] font-bold px-[7px] py-[1px] rounded-full ${
-            active ? "bg-primary/10 text-ink" : "bg-amberbg text-amber"
+            badgeUrgent ? "bg-redbg text-red" : active ? "bg-primary/10 text-ink" : "bg-amberbg text-amber"
           }`}
+          aria-label={`${badge} รายการ`}
         >
           {badge}
         </span>
