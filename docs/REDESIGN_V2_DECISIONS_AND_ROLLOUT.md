@@ -123,3 +123,29 @@
 - ความกว้าง 375px วัดบนแอปจริงแล้ว 6 หน้า (`/dashboard`, `/manager`, `/executive`, `/admin`, `/admin/pdpa-requests`, `/settings/privacy`) ไม่มีการเลื่อนแนวนอนระดับหน้า ส่วน 768px วัดจาก harness ข้อมูลจำลองก่อนเพิ่มเมนู badge/palette/PDPA และ 1280px ยังไม่ได้วัดเลย
 - ภาพก่อน/หลังของแต่ละหน้า (สเปกข้อ 7) ยังไม่ได้เก็บ
 - ข้อมูลใน prod ยังเล็ก ผลการใช้งานจริงของ v2 ต้องดูหลังเปิด opt-in
+
+---
+
+## 7. บันทึกการ deploy จริง — 2026-10-20
+
+คำสั่งจากสุพัฒน์: ลบประกาศทดสอบ 3 รายการ, เกณฑ์ผ่าน 80 ให้ 13 รายวิชา, merge ใน `wt-exec-overdue` และ deploy
+
+| ขั้น | ผล |
+|---|---|
+| Backup | `D:\LMS\.claude\backups\ui-v2-prod-20261020\lms_reporting-prod.dump` (2.5 MB, sha256 `05be8a75…5480`) ทดสอบ restore ใน container `--network none` แล้ว จำนวนแถวตรง prod (announcements 3, course_meta 32, enrollments 64, team_membership 13, migrations 15) |
+| ข้อมูล prod | ลบประกาศทดสอบ 3 รายการ (guard: ต้องลบได้ 3 พอดี) · ตั้ง `course_meta.passScore = 80` ให้ 13 รายวิชา (76–87, 89) (guard: ต้องอัปเดต 13 พอดี) ตรวจซ้ำแล้ว: ที่ 80 = 22, ที่ 70 = 10 (88, 90–93, 115–118, 120 ซึ่งตรงกับข้อสอบอยู่แล้ว) |
+| Merge | `fix/ui-test-2026-10-19` (`wt-exec-overdue`) fast-forward `9be985f` → `3369bbc` |
+| backend | `netka-lms-backend:uiv2b-20261020` (ฐาน = build dir `autoenroll-off-20261020-backend` + 7 ไฟล์) |
+| frontend | `netka-lms-frontend:uiv2-20261020` (ฐาน = `logoutfix-20261019-frontend` + 67 ไฟล์, ลบ 4 ไฟล์) `NEXT_PUBLIC_UI_V2=optin` |
+| ตรวจหลัง deploy | `/login` 200; route `/admin/overview` ถูก map; หน้า admin / executive v2 ใช้งานได้กับข้อมูลจริง; "ผู้เรียน active" 8/17 ตรงกับหน้ารายงาน (8); "เกินกำหนด" 3 = 3 ไม่มีบัญชีทดสอบ |
+
+### เหตุการณ์ระหว่าง deploy (ความผิดพลาดและการแก้)
+build dir ฐานของ backend ครั้งแรกคือ `uifix-20261019-backend` แต่ prod ถูกอัปเดตเป็น `autoenroll-off-20261020` ไปก่อนหน้า (นโยบายไม่บังคับลงทะเบียนอัตโนมัติตอนล็อกอิน `MANDATORY_AUTO_ENROLL`) ผม deploy `uiv2-20261020` ทับ ทำให้การแก้นั้นหายไปชั่วคราว (ราว 2 นาที ตั้งแต่ ~04:34 ถึง ~04:36 UTC) แล้ว `docker service update --rollback` กลับทันที จากนั้นสร้างใหม่ (`uiv2b`) บนฐาน `autoenroll-off-20261020-backend` และตรวจใน image ว่ามีทั้ง `MANDATORY_AUTO_ENROLL` และโค้ดใหม่ก่อนอัปเดต
+**อย่าใช้ image `netka-lms-backend:uiv2-20261020`** (ไม่มี auto-enroll) docker ลบไม่ได้เพราะ container เก่าอ้างถึง
+**การแก้ auto-enroll ยังไม่ได้ commit ใน git** (เป็นการแก้ค้างใน `wt-exec-overdue`: `enrollments.service.ts` + spec) build ครั้งถัดไปจาก git จะทำให้หายอีก ต้อง commit เมื่อเจ้าของงานยืนยัน
+
+### Rollback
+- frontend: `docker service update --image netka-lms-frontend:logoutfix-20261019 netka_frontend`
+- backend: `docker service update --image netka-lms-backend:autoenroll-off-20261020 netka_backend` (ไม่ใช่ `uifix-20261019`)
+- ผ่าน `ssh nks-lms-proxy` · ไม่มี migration ใหม่ จึงย้อนได้ทันที
+- ข้อมูล: `lms_reporting-prod.dump` (ประกาศทดสอบ 3 แถว และ `passScore` เดิมของ 13 รายวิชาคือ 70)
