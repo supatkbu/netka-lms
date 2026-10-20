@@ -109,7 +109,7 @@ export function CourseListItem({ course, href, locked, recommended, progress, st
           )}
         </div>
         <div title={courseNameParts(course).full}>
-          <div className="text-[14px] font-semibold text-ink truncate">{courseNameParts(course).main}</div>
+          <div className={`text-[14px] font-semibold text-ink ${courseNameParts(course).sub ? "truncate" : "line-clamp-2 break-words"}`}>{courseNameParts(course).main}</div>
           {courseNameParts(course).sub && <div className="text-[12px] text-muted truncate">{courseNameParts(course).sub}</div>}
         </div>
         <div className="flex items-center gap-3 text-[11.5px] text-muted mt-0.5 flex-wrap">

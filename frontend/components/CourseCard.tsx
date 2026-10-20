@@ -115,7 +115,7 @@ export default function CourseCard({
       )}
 
       <div className="mb-1.5" style={{ minHeight: 44 }} title={nameParts.full}>
-        <div className="text-[15px] font-semibold text-ink leading-snug line-clamp-2 break-words">{nameParts.main}</div>
+        <div className={`text-[15px] font-semibold text-ink leading-snug break-words ${nameParts.sub ? "line-clamp-2" : "line-clamp-3"}`}>{nameParts.main}</div>
         {nameParts.sub && <div className="text-[12px] text-muted leading-snug line-clamp-2 break-words mt-0.5">{nameParts.sub}</div>}
       </div>
 

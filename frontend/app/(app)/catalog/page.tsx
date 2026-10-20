@@ -217,7 +217,7 @@ function CatalogContent() {
     : 0;
 
   return (
-    <div className="p-4 md:p-8 max-w-7xl mx-auto grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-6 items-start">
+    <div className="p-4 md:p-8 max-w-7xl mx-auto grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_300px] gap-6 items-start">
       <div>
         <h1 className="font-bold text-2xl text-ink mb-1">เลือกรายวิชา</h1>
         <p className="text-[13px] text-muted mb-5">ค้นหารายวิชาและลงทะเบียนเรียนที่เหมาะกับคุณ</p>
