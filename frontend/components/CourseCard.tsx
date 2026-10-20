@@ -3,7 +3,7 @@ import { Clock, Lock, Sparkles } from "lucide-react";
 import { Pill } from "@/components/ui/Pill";
 import type { Course, CourseLevel } from "@/lib/api";
 import { totalDurationLabel } from "@/lib/course-summary";
-import { courseName } from "@/lib/course-name";
+import { courseNameParts } from "@/lib/course-name";
 
 // Beginner / Intermediate / Advanced — matches the color scheme in the NDPP
 // curriculum design document (teal-green / amber / crimson).
@@ -93,6 +93,8 @@ export default function CourseCard({
     status: passed ? "passed" : statusLabel === "เกินกำหนด" ? "overdue" : statusLabel === "กำลังเรียน" ? "in-progress" : "not-started",
   });
 
+  const nameParts = courseNameParts(course);
+
   const body = (
     <>
       {thumbnailUrl && (
@@ -112,8 +114,9 @@ export default function CourseCard({
         </div>
       )}
 
-      <div className="text-[15px] font-semibold text-ink mb-1.5" style={{ minHeight: 44 }}>
-        {courseName(course)}
+      <div className="mb-1.5" style={{ minHeight: 44 }} title={nameParts.full}>
+        <div className="text-[15px] font-semibold text-ink leading-snug line-clamp-2 break-words">{nameParts.main}</div>
+        {nameParts.sub && <div className="text-[12px] text-muted leading-snug line-clamp-2 break-words mt-0.5">{nameParts.sub}</div>}
       </div>
 
       <div className="flex items-center gap-3 text-[11.5px] text-muted mb-3">
