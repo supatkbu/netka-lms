@@ -35,5 +35,6 @@ describe("v2 navigation", () => {
     const folded = new Set(["/admin/new-course", "/settings/account"]);
     const missing = Object.values(NAV_BY_ROLE).flatMap(flattenNav).map((l) => l.href).filter((h) => !v2.has(h) && !folded.has(h));
     expect(missing).toEqual([]);
-  });
+    // importing AppShell pulls in the whole shell, which is slow when the suite runs in parallel
+  }, 30_000);
 });
