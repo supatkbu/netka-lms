@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { courseLabel, courseName } from "./course-name";
+import { courseLabel, courseName, courseNameParts } from "./course-name";
 
 const pmp101 = {
   code: "PMP101",
@@ -28,5 +28,26 @@ describe("courseName / courseLabel", () => {
 
   it("never returns an empty name", () => {
     expect(courseName({ code: "X1", title: "X1" })).toBe("X1");
+  });
+});
+
+describe("courseNameParts", () => {
+  it("splits a long title at the first colon into a headline and a detail line", () => {
+    const p = courseNameParts({
+      code: "NET201",
+      title: "เครือข่ายบนเครื่อง Linux (นอก Docker): Interface, Netplan, Default route, DNS และ Firewall ในเครื่อง",
+    });
+    expect(p.main).toBe("เครือข่ายบนเครื่อง Linux (นอก Docker)");
+    expect(p.sub).toBe("Interface, Netplan, Default route, DNS และ Firewall ในเครื่อง");
+    expect(p.full).toContain(p.main);
+  });
+
+  it("keeps a title without a colon whole", () => {
+    const p = courseNameParts({ code: "NET302", title: "พอร์ตที่จำเป็น การขอเปิด Firewall และ DNS" });
+    expect(p).toEqual({ main: "พอร์ตที่จำเป็น การขอเปิด Firewall และ DNS", full: "พอร์ตที่จำเป็น การขอเปิด Firewall และ DNS" });
+  });
+
+  it("does not split on a time-like or very short prefix", () => {
+    expect(courseNameParts({ title: "A: B" }).sub).toBeUndefined();
   });
 });

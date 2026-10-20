@@ -5,7 +5,7 @@ import { Clock, LayoutGrid, List, Lock, Sparkles, Table2 } from "lucide-react";
 import { Course } from "@/lib/api";
 import { LEVEL_COLOR, LEVEL_LABEL, getCourseCardCtaLabel, getOverviewDueLabel } from "@/components/CourseCard";
 import { totalDurationLabel } from "@/lib/course-summary";
-import { courseName } from "@/lib/course-name";
+import { courseNameParts } from "@/lib/course-name";
 
 export type CatalogViewMode = "grid" | "list" | "table";
 
@@ -108,7 +108,10 @@ export function CourseListItem({ course, href, locked, recommended, progress, st
             </span>
           )}
         </div>
-        <div className="text-[14px] font-semibold text-ink truncate">{courseName(course)}</div>
+        <div title={courseNameParts(course).full}>
+          <div className="text-[14px] font-semibold text-ink truncate">{courseNameParts(course).main}</div>
+          {courseNameParts(course).sub && <div className="text-[12px] text-muted truncate">{courseNameParts(course).sub}</div>}
+        </div>
         <div className="flex items-center gap-3 text-[11.5px] text-muted mt-0.5 flex-wrap">
           <span className="flex items-center gap-1">
             <Clock size={12} /> {totalDurationLabel(course.lessonMinutes ?? 0, course.hours, course.durationUnit)}
@@ -168,13 +171,18 @@ export function CourseTable({ items }: { items: CatalogItemProps[] }) {
               <td className="px-3 py-2 font-bold text-teal whitespace-nowrap">{course.code}</td>
               <td className="px-3 py-2">
                 {locked ? (
-                  <span className="flex items-center gap-1.5 text-ink" title={lockText(course)}>
-                    <Lock size={12} className="text-muted shrink-0" /> {courseName(course)}
+                  <span className="flex items-center gap-1.5 text-ink" title={`${courseNameParts(course).full} — ${lockText(course)}`}>
+                    <Lock size={12} className="text-muted shrink-0" /> {courseNameParts(course).main}
                   </span>
                 ) : (
-                  <Link href={href} className="font-semibold text-ink hover:underline">
-                    {courseName(course)}
+                  <Link href={href} className="font-semibold text-ink hover:underline" title={courseNameParts(course).full}>
+                    {courseNameParts(course).main}
                   </Link>
+                )}
+                {courseNameParts(course).sub && (
+                  <div className="mt-0.5 max-w-[34rem] text-[11.5px] leading-snug text-muted line-clamp-2 break-words" title={courseNameParts(course).full}>
+                    {courseNameParts(course).sub}
+                  </div>
                 )}
                 {recommended && <span className="ml-2 text-[11px] text-teal font-semibold">แนะนำ</span>}
                 {dueDate && <div className="text-[11px] text-amber-700">⏰ {getOverviewDueLabel(dueDate)}</div>}
