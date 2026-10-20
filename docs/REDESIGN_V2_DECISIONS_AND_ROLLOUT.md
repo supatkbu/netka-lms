@@ -149,3 +149,8 @@ build dir ฐานของ backend ครั้งแรกคือ `uifix-20
 - backend: `docker service update --image netka-lms-backend:autoenroll-off-20261020 netka_backend` (ไม่ใช่ `uifix-20261019`)
 - ผ่าน `ssh nks-lms-proxy` · ไม่มี migration ใหม่ จึงย้อนได้ทันที
 - ข้อมูล: `lms_reporting-prod.dump` (ประกาศทดสอบ 3 แถว และ `passScore` เดิมของ 13 รายวิชาคือ 70)
+
+### 7.1 ข้อมูล prod เพิ่มเติม — 2026-10-20 (ต่อจากการ deploy)
+- **Learning Track "NDPP Certified Consultant Track"** (สุพัฒน์เลือกทาง "แก้รหัส"): แก้ข้อความ `objectives` จาก `NDPP101 -> NDPP201 -> NDPP301` เป็น `NDPP100 -> NDPP200 -> NDPP300` (แถวเดียว, guard ต้องอัปเดต 1 แถวพอดี) NDPP100/200/300 มีอยู่และเผยแพร่แล้ว ตรวจจากหน้าสุขภาพข้อมูล: `tracksWithMissingCodes = []` ข้อความเดิมเก็บไว้ที่ `D:\LMS\.claude\backups\ui-v2-prod-20261020\learning_tracks-before.txt` หมายเหตุ: Track ยังมี 0 รายวิชาผูกอยู่ (รหัสเป็นแค่ข้อความในคำอธิบาย) และการแมป 101→100 ฯลฯ เป็นการแมปตรงตัว ถ้าต้องการให้เส้นทางผู้รับรองจบที่ NDPP2000 (Certification) ต้องแก้ข้อความเพิ่ม
+- **พนักงาน 4 คนไม่มีหัวหน้างาน** (Phakchaya Hengsritrakoon, Sukanin Manmak, Thodsapol Polkhet และอีก 1): รอแอดมินกำหนดทีมภายหลัง ไม่ได้แตะข้อมูล หน้าแรกแอดมินจะแสดงรายการนี้ใน "สุขภาพข้อมูล" จนกว่าจะแก้
+- สถานะสุขภาพข้อมูล prod หลังแก้: ผู้ใช้ซ้ำ 0 · บัญชีทดสอบที่ยังนับ 0 · Program ไม่มีรายวิชา 0 · Track อ้างรหัสไม่มีอยู่ 0 · พนักงานไม่มีหัวหน้า 4
