@@ -147,8 +147,8 @@ export default function ExecutivePage() {
       trend: summary.trends?.completionRate,
     },
     {
-      label: "ผู้เรียนที่ลงทะเบียนเรียน", v: `${summary.activeLearners.active}/${summary.activeLearners.total}`, icon: Users, bg: "rgb(var(--c-blue-50))", color: "rgb(var(--c-accent))",
-      trend: summary.trends?.activeLearners, unit: "" as const, sub: `มีรายวิชาที่ลงทะเบียนใน${rangeLabel}`,
+      label: "ผู้เรียนที่มีกิจกรรม", v: `${summary.activeLearners.active}/${summary.activeLearners.total}`, icon: Users, bg: "rgb(var(--c-blue-50))", color: "rgb(var(--c-accent))",
+      trend: summary.trends?.activeLearners, unit: "" as const, sub: `ทำข้อสอบ เรียนจบบทเรียน หรือมีเวลาเรียนใน${rangeLabel}`,
     },
     {
       label: "ชั่วโมงหลักสูตรที่เรียนจบ", v: summary.learningHours.toLocaleString(), icon: Clock, bg: "rgb(var(--c-amberbg))", color: "rgb(var(--c-amber))",

@@ -21,6 +21,7 @@ import { KeycloakAdminModule } from "../common/keycloak/keycloak-admin.module";
 import { KeycloakAdminClient, KeycloakUser, displayName } from "../common/keycloak/keycloak-admin.client";
 import { EXCLUDED_ANALYTICS_USER_IDS } from "../common/excluded-analytics-users";
 import { attemptPassRate, firstAttemptPassRate } from "../common/exam-metrics";
+import { activeLearnerIds } from "../common/active-learners";
 import { bangkokDateKey, daysUntilDueBangkok } from "../common/due-status";
 
 const DATE_RANGES = ["last-month", "last-quarter", "last-year", "all"] as const;
@@ -302,11 +303,8 @@ export class AdminAnalyticsService {
       const att = attempts.filter((a) => inWindow(a.attemptedAt, f, t));
       const passedEnr = enrollments.filter((e) => e.status === "passed" && inWindow(passedAt(e), f, t));
       const secs = learningTime.filter((x) => inWindow(new Date(`${x.learningDate}T12:00:00+07:00`), f, t));
-      const active = new Set([
-        ...att.map((a) => a.userId),
-        ...progress.filter((p) => inWindow(p.completedAt, f, t)).map((p) => p.userId),
-        ...secs.filter((x) => x.seconds > 0).map((x) => x.userId),
-      ]);
+      // shared with the executive dashboard so both show the same number
+      const active = activeLearnerIds({ attempts, lessonCompletions: progress, learningTime }, f, t);
       return {
         activeLearners: active.size,
         enrollments: enrollments.filter((e) => inWindow(e.createdAt, f, t)).length,

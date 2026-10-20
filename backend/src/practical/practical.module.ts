@@ -413,8 +413,8 @@ export class PracticalService {
 // POST   /practical/assessments/:id/unpublish      — ถอนการเผยแพร่ (admin)
 // POST   /practical/assessments/:id/submit         — พนักงานส่งงาน
 // GET    /practical/attempts/mine?courseId=        — ประวัติการส่งของตัวเอง
-// GET    /practical/attempts/pending               — คิวรอตรวจ (manager/admin)
-// PATCH  /practical/attempts/:id/review            — ตรวจให้คะแนนตาม rubric + ผ่าน/ไม่ผ่าน (manager/admin)
+// GET    /practical/attempts/pending               — คิวรอตรวจ (admin เท่านั้น)
+// PATCH  /practical/attempts/:id/review            — ตรวจให้คะแนนตาม rubric + ผ่าน/ไม่ผ่าน (admin เท่านั้น)
 // GET    /practical/score/mine?courseId=           — Practical Score ของตัวเอง
 // POST   /practical/attempts/:id/attachments       — แนบไฟล์กับ submission
 // GET    /practical/attempts/:id/attachments        — ไฟล์แนบของ submission
@@ -470,8 +470,10 @@ export class PracticalController {
     return this.service.listAttemptsForUser(req.user?.sub, courseId);
   }
 
+  // Admin only (2026-10-20): the queue is org-wide and a review decides certificates, so a manager
+  // must not list or grade every learner's work. Managers are not team-scoped here.
   @Get("attempts/pending")
-  @Roles("manager", "admin")
+  @Roles("admin")
   pending() {
     return this.service.listPendingAttempts();
   }
@@ -506,7 +508,7 @@ export class PracticalController {
   }
 
   @Patch("attempts/:id/review")
-  @Roles("manager", "admin")
+  @Roles("admin")
   review(@Param("id") id: string, @Body() dto: ReviewAttemptDto, @Req() req: any) {
     return this.service.review(id, dto, req.user?.sub);
   }

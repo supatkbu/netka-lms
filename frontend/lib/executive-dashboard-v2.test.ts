@@ -25,8 +25,9 @@ describe("buildExecKpis", () => {
     expect(k.pass.def).toContain("29 จาก 31 ครั้งที่สอบ (นับทุกครั้ง)");
     expect(k.completion.def).toContain("≈ 18 จาก 30 รายวิชาที่ลงทะเบียน");
     expect(k.active.value).toBe("12/18");
-    expect(k.active.def).toContain("ไตรมาสล่าสุด");
+    expect(k.active.def).toContain("มีกิจกรรมเรียนในไตรมาสล่าสุด");
     expect(k.overdue.def).toContain("นับเป็นคน");
+    expect(k.overdue.def).toContain("ไม่รวมบัญชีทดสอบ");
     expect(k.overdue.def).toContain("รวม 2 รายวิชา");
     expect(k.overdue.action).toBe("overdue-list");
   });

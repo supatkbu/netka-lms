@@ -53,13 +53,13 @@ export function buildExecKpis(s: Summary, rangeText: string): ExecKpi[] {
     {
       key: "active", label: "ผู้เรียน active", value: total > 0 ? `${active}/${total}` : "—", percent: activePct,
       status: statusFromPercent(activePct),
-      def: total > 0 ? `${active} จาก ${total} พนักงานมีรายวิชาที่ลงทะเบียนใน${rangeText}` : "ยังไม่มีพนักงานในรายงาน",
+      def: total > 0 ? `${active} จาก ${total} พนักงานมีกิจกรรมเรียนใน${rangeText} (ทำข้อสอบ เรียนจบบทเรียน หรือมีเวลาเรียน)` : "ยังไม่มีพนักงานในรายงาน",
     },
     {
       key: "overdue", label: "เกินกำหนด", value: `${s.overdueLearners} คน`, percent: null,
       status: s.overdueLearners > 0 ? "danger" : "success",
       def: s.overdueLearners > 0
-        ? `นับเป็นคน ไม่ใช่รายวิชา${overdueCourses > 0 ? ` (รวม ${overdueCourses} รายวิชา)` : ""}`
+        ? `นับเป็นคน ไม่ใช่รายวิชา ไม่รวมบัญชีทดสอบ${overdueCourses > 0 ? ` (รวม ${overdueCourses} รายวิชา)` : ""}`
         : "ไม่มีผู้เรียนเกินกำหนด",
       action: s.overdueLearners > 0 ? "overdue-list" : undefined,
     },

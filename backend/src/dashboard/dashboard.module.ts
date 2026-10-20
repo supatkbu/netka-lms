@@ -13,10 +13,13 @@ import { DepartmentModule } from "../department/department.module";
 import { DepartmentService } from "../department/department.service";
 import { DEPARTMENTS } from "../department/user-department.entity";
 import { TeamMembership } from "../team/team-membership.entity";
+import { LessonProgress } from "../content/lesson-progress.entity";
+import { LearningTimeDaily } from "../content/learning-time-daily.entity";
 import { KeycloakAdminModule } from "../common/keycloak/keycloak-admin.module";
 import { KeycloakAdminClient, KeycloakUser, displayName } from "../common/keycloak/keycloak-admin.client";
 import { EXCLUDED_ANALYTICS_USER_IDS } from "../common/excluded-analytics-users";
 import { attemptPassRate, firstAttemptPassRate } from "../common/exam-metrics";
+import { activeLearnerIds } from "../common/active-learners";
 import { ExecutiveAlertSettings } from "./alert-settings.entity";
 import { TeamScoringSettingsModule } from "../team-scoring/team-scoring-settings.module";
 import { TeamScoringSettingsService } from "../team-scoring/team-scoring-settings.service";
@@ -185,6 +188,8 @@ export class DashboardService {
     @InjectRepository(CourseMeta) private courseMetaRepo: Repository<CourseMeta>,
     @InjectRepository(ExecutiveAlertSettings) private alertSettingsRepo: Repository<ExecutiveAlertSettings>,
     @InjectRepository(TeamMembership) private teamMembershipRepo: Repository<TeamMembership>,
+    @InjectRepository(LessonProgress) private lessonProgressRepo: Repository<LessonProgress>,
+    @InjectRepository(LearningTimeDaily) private learningTimeRepo: Repository<LearningTimeDaily>,
     private courses: CoursesService,
     private departments: DepartmentService,
     private keycloakAdmin: KeycloakAdminClient,
@@ -239,6 +244,8 @@ export class DashboardService {
       keycloakUsers,
       keycloakManagers,
       scoringSettings,
+      rawLessonProgress,
+      rawLearningTime,
     ] = await Promise.all([
       this.enrollmentRepo.find(),
       this.attemptRepo.find(),
@@ -250,6 +257,8 @@ export class DashboardService {
       this.keycloakAdmin.listAllUsers().catch(() => []),
       this.keycloakAdmin.listUsersWithRole("manager").catch(() => []),
       this.teamScoringSettings.get(),
+      this.lessonProgressRepo.find(),
+      this.learningTimeRepo.find(),
     ]);
     // Filtered at the source, before any aggregate below touches them, so
     // every KPI/completion-rate/roster computation in this summary is
@@ -415,7 +424,20 @@ export class DashboardService {
     const totalKnownUsers = department
       ? allUserDepts.filter((u) => u.department === department).length
       : allUserDepts.length;
-    const activeLearners = { active: enrolledUserIds.size, total: Math.max(totalKnownUsers, enrolledUserIds.size) };
+    // "Active" = had learning activity in the selected window (exam attempt, lesson completed,
+    // learning time) — the same definition as the reports (common/active-learners.ts). Having an
+    // enrolment alone no longer counts. Learning time has no course, so it is left out when a
+    // Program/category filter is on (the other two are scoped by course).
+    const activityIds = activeLearnerIds(
+      {
+        attempts: allAttempts.filter((a) => inScope(a.userId) && courseInScope(a.courseId)),
+        lessonCompletions: rawLessonProgress.filter((p) => !EXCLUDED_ANALYTICS_USER_IDS.has(p.userId) && inScope(p.userId) && courseInScope(p.courseId)),
+        learningTime: product || category ? [] : rawLearningTime.filter((t) => !EXCLUDED_ANALYTICS_USER_IDS.has(t.userId) && inScope(t.userId)),
+      },
+      cutoff,
+      new Date(),
+    );
+    const activeLearners = { active: activityIds.size, total: Math.max(totalKnownUsers, activityIds.size) };
 
     const assignedEnrollments = enrollments.filter((e) => e.type === "assigned");
     const assignedPassed = assignedEnrollments.filter((e) => e.status === "passed");
@@ -444,11 +466,12 @@ export class DashboardService {
     ).filter(
       (e) =>
         courseInScope(e.courseId) &&
-        // Every overdue mandatory enrollment is listed — including people with
-        // no department row yet, accounts kept out of the KPI rollups, and
-        // since-deleted accounts — so the executive sees every real overdue
-        // record instead of a silently shortened list. A department filter
-        // still narrows to that department.
+        // Overdue is counted in PEOPLE and never includes accounts kept out of the reports
+        // (test accounts), so this card, the alert, the click-through list and the
+        // reports page all agree (decision 2026-10-20). People with no department row yet
+        // and since-deleted accounts are still listed. A department filter narrows to that
+        // department.
+        !EXCLUDED_ANALYTICS_USER_IDS.has(e.userId) &&
         (!department || rawDeptByUser.get(e.userId) === department)
     );
     // Display name for userIds Keycloak no longer knows: the newest non-empty
@@ -831,7 +854,7 @@ export class DashboardController {
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Enrollment, QuizAttempt, Certificate, CourseMeta, ExecutiveAlertSettings, TeamMembership]),
+    TypeOrmModule.forFeature([Enrollment, QuizAttempt, Certificate, CourseMeta, ExecutiveAlertSettings, TeamMembership, LessonProgress, LearningTimeDaily]),
     CoursesModule,
     DepartmentModule,
     KeycloakAdminModule,
