@@ -37,7 +37,7 @@ const FORMATS: LearningFormat[] = ["Video", "Document", "Workshop", "Quiz", "Pro
 const STEPS = [
   { icon: Plus, label: "สร้างรายวิชาใหม่", desc: "รหัส เช่น NDPP103" },
   { icon: UploadCloud, label: "อัปโหลดเนื้อหา", desc: "วิดีโอ/เอกสาร/H5P" },
-  { icon: ClipboardCheck, label: "ตั้งแบบทดสอบ", desc: "เกณฑ์ผ่าน 70%" },
+  { icon: ClipboardCheck, label: "ตั้งแบบทดสอบ", desc: "เกณฑ์ผ่าน 80%" },
   { icon: FlaskConical, label: "Lab/Assignment + แท็กทักษะ", desc: "งานปฏิบัติ + Rubric + Competency" },
   { icon: Settings2, label: "ตั้งกฎบังคับเรียน", desc: "ระบุแผนก" },
   { icon: ShieldCheck, label: "ตรวจสอบเนื้อหา", desc: "Content Review" },
@@ -73,7 +73,7 @@ export default function AdminPage() {
   const [description, setDescription] = useState("");
   const [objectives, setObjectives] = useState("");
   const [learningOutcome, setLearningOutcome] = useState("");
-  const [passScore, setPassScore] = useState(70);
+  const [passScore, setPassScore] = useState(80);
 
   // Course Metadata (Section 2 of the plan) — who owns this course, who
   // it's for, and how it's delivered. All optional: courses created before
