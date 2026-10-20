@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Injectable,
   Module,
@@ -19,7 +20,7 @@ import {
 import { FileInterceptor } from "@nestjs/platform-express";
 import type { Response } from "express";
 import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
+import { In, Repository } from "typeorm";
 import { randomUUID } from "crypto";
 import {
   IsArray,
@@ -38,6 +39,7 @@ import { Roles } from "../auth/roles.guard";
 import { PracticalAssessment } from "./practical-assessment.entity";
 import { PracticalAttempt, PracticalAttemptStatus } from "./practical-attempt.entity";
 import { PracticalAttemptAttachment } from "./practical-attempt-attachment.entity";
+import { TeamMembership } from "../team/team-membership.entity";
 import { Quiz } from "../quiz/quiz.entity";
 import { QuizAttempt } from "../quiz/quiz-attempt.entity";
 import { Certificate } from "../certificates/certificate.entity";
@@ -148,6 +150,17 @@ class ReviewAttemptDto {
 // this course has a required assessment the learner hasn't passed yet (see
 // hasUnpassedRequiredPractical); the review() path here picks issuance back
 // up the moment the last required practical is marked passed.
+export interface PracticalCaller {
+  userId: string;
+  isAdmin: boolean;
+  isManager: boolean;
+}
+
+export function practicalCaller(req: any): PracticalCaller {
+  const roles: string[] = req.user?.roles ?? [];
+  return { userId: req.user?.sub, isAdmin: roles.includes("admin"), isManager: roles.includes("manager") };
+}
+
 @Injectable()
 export class PracticalService {
   constructor(
@@ -158,6 +171,7 @@ export class PracticalService {
     @InjectRepository(QuizAttempt) private quizAttemptRepo: Repository<QuizAttempt>,
     @InjectRepository(ManagerCourseEvaluation) private managerEvalRepo: Repository<ManagerCourseEvaluation>,
     @InjectRepository(LessonProgress) private lessonProgressRepo: Repository<LessonProgress>,
+    @InjectRepository(TeamMembership) private teamRepo: Repository<TeamMembership>,
     private certificates: CertificatesService,
     private courses: CoursesService,
     private keycloakAdmin: KeycloakAdminClient,
@@ -245,17 +259,44 @@ export class PracticalService {
   // Keycloak id only (no local users table — see AGENTS.md); the reviewer
   // UI needs an actual name to show next to "ผู้ส่ง" instead of a raw uuid,
   // so resolve it here the same way maybeIssueCertificate() already does.
-  async listPendingAttempts(): Promise<(PracticalAttempt & { userDisplayName?: string })[]> {
-    const attempts = await this.attemptRepo.find({ where: { status: "submitted" }, order: { submittedAt: "ASC" } });
+  async listPendingAttempts(caller: PracticalCaller): Promise<(PracticalAttempt & { userDisplayName?: string })[]> {
+    let attempts: PracticalAttempt[];
+    if (caller.isAdmin) {
+      attempts = await this.attemptRepo.find({ where: { status: "submitted" }, order: { submittedAt: "ASC" } });
+    } else {
+      // Manager: only direct reports (team_membership.managerId = caller), never the manager's own work.
+      const team = await this.teamRepo.find({ where: { managerId: caller.userId } });
+      const memberIds = team.map((m) => m.userId).filter((id) => id !== caller.userId);
+      if (memberIds.length === 0) return [];
+      attempts = await this.attemptRepo.find({
+        where: { status: "submitted", userId: In(memberIds) },
+        order: { submittedAt: "ASC" },
+      });
+    }
     if (attempts.length === 0) return attempts;
     const users = await this.keycloakAdmin.listAllUsers();
     const nameById = new Map(users.map((u) => [u.id, displayName(u)]));
     return attempts.map((a) => ({ ...a, userDisplayName: nameById.get(a.userId) }));
   }
 
-  async review(attemptId: string, dto: ReviewAttemptDto, reviewerId?: string): Promise<PracticalAttempt> {
+  // Admin: any attempt. Manager: only an attempt submitted by one of their direct reports, and
+  // never their own. Everyone else is refused; the learner who owns it passes only when allowOwner.
+  private async assertCanReviewOrView(attempt: PracticalAttempt, caller: PracticalCaller, opts: { allowOwner: boolean }): Promise<void> {
+    if (caller.isAdmin) return;
+    if (attempt.userId === caller.userId) {
+      if (opts.allowOwner) return;
+      throw new ForbiddenException("ตรวจงานของตัวเองไม่ได้");
+    }
+    const membership = await this.teamRepo.findOneBy({ userId: attempt.userId });
+    if (caller.isManager && membership?.managerId === caller.userId) return;
+    throw new ForbiddenException("ดูหรือตรวจงานของผู้อื่นได้เฉพาะสมาชิกในทีมของคุณเท่านั้น");
+  }
+
+  async review(attemptId: string, dto: ReviewAttemptDto, caller: PracticalCaller): Promise<PracticalAttempt> {
+    const reviewerId = caller.userId;
     const attempt = await this.attemptRepo.findOneBy({ attemptId });
     if (!attempt) throw new NotFoundException("Attempt not found");
+    await this.assertCanReviewOrView(attempt, caller, { allowOwner: caller.isAdmin });
     const assessment = await this.assessmentRepo.findOneBy({ assessmentId: attempt.assessmentId });
 
     attempt.status = dto.status;
@@ -309,10 +350,13 @@ export class PracticalService {
     });
   }
 
-  async uploadAttachment(attemptId: string, file: Express.Multer.File | undefined, uploadedBy: string): Promise<PracticalAttemptAttachment> {
+  async uploadAttachment(attemptId: string, file: Express.Multer.File | undefined, caller: PracticalCaller): Promise<PracticalAttemptAttachment> {
+    const uploadedBy = caller.userId;
     if (!file) throw new BadRequestException("กรุณาแนบไฟล์");
     const attempt = await this.attemptRepo.findOneBy({ attemptId });
     if (!attempt) throw new NotFoundException("Attempt not found");
+    // Only the learner who owns the attempt (or an admin) may attach files to it.
+    if (!caller.isAdmin && attempt.userId !== caller.userId) throw new ForbiddenException("แนบไฟล์ให้งานของผู้อื่นไม่ได้");
     if (file.size > MAX_ATTACHMENT_SIZE) throw new BadRequestException("ไฟล์มีขนาดใหญ่เกินไป (สูงสุด 25MB)");
 
     const storageKey = `${attemptId}/${randomUUID()}-${file.originalname}`;
@@ -329,20 +373,28 @@ export class PracticalService {
     );
   }
 
-  listAttachments(attemptId: string): Promise<PracticalAttemptAttachment[]> {
+  async listAttachments(attemptId: string, caller: PracticalCaller): Promise<PracticalAttemptAttachment[]> {
+    const attempt = await this.attemptRepo.findOneBy({ attemptId });
+    if (!attempt) throw new NotFoundException("Attempt not found");
+    await this.assertCanReviewOrView(attempt, caller, { allowOwner: true });
     return this.attachmentRepo.find({ where: { attemptId }, order: { createdAt: "ASC" } });
   }
 
-  async getAttachmentDownloadStream(attachmentId: string) {
+  async getAttachmentDownloadStream(attachmentId: string, caller: PracticalCaller) {
     const file = await this.attachmentRepo.findOneBy({ attachmentId });
     if (!file) throw new NotFoundException("ไม่พบไฟล์แนบนี้");
+    const attempt = await this.attemptRepo.findOneBy({ attemptId: file.attemptId });
+    if (!attempt) throw new NotFoundException("Attempt not found");
+    await this.assertCanReviewOrView(attempt, caller, { allowOwner: true });
     const stream = await this.storage.getStream(file.storageKey);
     return { file, stream };
   }
 
-  async removeAttachment(attachmentId: string): Promise<void> {
+  async removeAttachment(attachmentId: string, caller: PracticalCaller): Promise<void> {
     const file = await this.attachmentRepo.findOneBy({ attachmentId });
     if (!file) throw new NotFoundException("ไม่พบไฟล์แนบนี้");
+    // Only the uploader or an admin may delete an attachment (a reviewing manager may not).
+    if (!caller.isAdmin && file.uploadedBy !== caller.userId) throw new ForbiddenException("ลบไฟล์แนบของผู้อื่นไม่ได้");
     await this.storage.remove(file.storageKey);
     await this.attachmentRepo.delete(attachmentId);
   }
@@ -413,8 +465,8 @@ export class PracticalService {
 // POST   /practical/assessments/:id/unpublish      — ถอนการเผยแพร่ (admin)
 // POST   /practical/assessments/:id/submit         — พนักงานส่งงาน
 // GET    /practical/attempts/mine?courseId=        — ประวัติการส่งของตัวเอง
-// GET    /practical/attempts/pending               — คิวรอตรวจ (admin เท่านั้น)
-// PATCH  /practical/attempts/:id/review            — ตรวจให้คะแนนตาม rubric + ผ่าน/ไม่ผ่าน (admin เท่านั้น)
+// GET    /practical/attempts/pending               — คิวรอตรวจ (admin = ทั้งหมด, manager = เฉพาะลูกทีมตัวเอง)
+// PATCH  /practical/attempts/:id/review            — ตรวจให้คะแนนตาม rubric + ผ่าน/ไม่ผ่าน (admin ทุกคน, manager เฉพาะลูกทีม)
 // GET    /practical/score/mine?courseId=           — Practical Score ของตัวเอง
 // POST   /practical/attempts/:id/attachments       — แนบไฟล์กับ submission
 // GET    /practical/attempts/:id/attachments        — ไฟล์แนบของ submission
@@ -470,12 +522,12 @@ export class PracticalController {
     return this.service.listAttemptsForUser(req.user?.sub, courseId);
   }
 
-  // Admin only (2026-10-20): the queue is org-wide and a review decides certificates, so a manager
-  // must not list or grade every learner's work. Managers are not team-scoped here.
+  // Admin sees the whole queue; a manager sees (and may review) only their direct reports' work
+  // (team_membership.managerId). Decided 2026-10-20 after org-wide manager access was closed.
   @Get("attempts/pending")
-  @Roles("admin")
-  pending() {
-    return this.service.listPendingAttempts();
+  @Roles("admin", "manager")
+  pending(@Req() req: any) {
+    return this.service.listPendingAttempts(practicalCaller(req));
   }
 
   @Get("score/mine")
@@ -486,31 +538,31 @@ export class PracticalController {
   @Post("attempts/:id/attachments")
   @UseInterceptors(FileInterceptor("file", { limits: { fileSize: MAX_ATTACHMENT_SIZE } }))
   uploadAttachment(@Param("id") attemptId: string, @UploadedFile() file: Express.Multer.File | undefined, @Req() req: any) {
-    return this.service.uploadAttachment(attemptId, file, req.user?.sub);
+    return this.service.uploadAttachment(attemptId, file, practicalCaller(req));
   }
 
   @Get("attempts/:id/attachments")
-  listAttachments(@Param("id") attemptId: string) {
-    return this.service.listAttachments(attemptId);
+  listAttachments(@Param("id") attemptId: string, @Req() req: any) {
+    return this.service.listAttachments(attemptId, practicalCaller(req));
   }
 
   @Get("attachments/:id/download")
-  async downloadAttachment(@Param("id") id: string, @Res() res: Response) {
-    const { file, stream } = await this.service.getAttachmentDownloadStream(id);
+  async downloadAttachment(@Param("id") id: string, @Req() req: any, @Res() res: Response) {
+    const { file, stream } = await this.service.getAttachmentDownloadStream(id, practicalCaller(req));
     res.setHeader("Content-Type", file.mimeType || "application/octet-stream");
     res.setHeader("Content-Disposition", `inline; filename="${file.fileName}"`);
     (stream as any).pipe(res);
   }
 
   @Delete("attachments/:id")
-  removeAttachment(@Param("id") id: string) {
-    return this.service.removeAttachment(id);
+  removeAttachment(@Param("id") id: string, @Req() req: any) {
+    return this.service.removeAttachment(id, practicalCaller(req));
   }
 
   @Patch("attempts/:id/review")
-  @Roles("admin")
+  @Roles("admin", "manager")
   review(@Param("id") id: string, @Body() dto: ReviewAttemptDto, @Req() req: any) {
-    return this.service.review(id, dto, req.user?.sub);
+    return this.service.review(id, dto, practicalCaller(req));
   }
 }
 
@@ -528,6 +580,7 @@ export class PracticalController {
       Certificate,
       ManagerCourseEvaluation,
       LessonProgress,
+      TeamMembership,
     ]),
     CertificatesModule,
     CoursesModule,

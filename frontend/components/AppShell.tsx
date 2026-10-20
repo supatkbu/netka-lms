@@ -59,6 +59,7 @@ export const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
         { href: "/manager", label: "แดชบอร์ดทีม", icon: LayoutGrid },
         { href: "/manager/members", label: "พนักงานในทีม", icon: Users },
         { href: "/manager/skills", label: "ทักษะของทีม", icon: Grid3x3 },
+        { href: "/manager/practical-review", label: "ตรวจงานปฏิบัติของทีม", icon: FlaskConical },
         { href: "/manager/coaching", label: "โค้ชชิ่งและฟีดแบ็ก", icon: MessageSquare },
         { href: "/manager/idp", label: "แผนพัฒนา", icon: ClipboardList },
         { href: "/manager/discussion", label: "กระดานสนทนา", icon: MessageCircle },
