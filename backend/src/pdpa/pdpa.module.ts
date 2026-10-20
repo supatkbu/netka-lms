@@ -40,12 +40,15 @@ const PII_TABLES = [
   "external_learning_records",
 ];
 
-export const CURRENT_PRIVACY_NOTICE_VERSION = "2026-08-20";
+export const CURRENT_PRIVACY_NOTICE_VERSION = "2026-10-20";
+// Versions still accepted while browsers hold a page built before the bump: the consent is stored
+// as-is, and the front-end gate keeps asking until the stored version equals the current one.
+export const ACCEPTED_PRIVACY_NOTICE_VERSIONS = [CURRENT_PRIVACY_NOTICE_VERSION, "2026-08-20"];
 
 export class SetConsentDto {
   @IsBoolean() @Equals(true) granted: true;
   @IsIn(["privacy_notice_acknowledgement"]) recordType: "privacy_notice_acknowledgement";
-  @IsNotEmpty() @IsString() @IsIn([CURRENT_PRIVACY_NOTICE_VERSION]) noticeVersion: string;
+  @IsNotEmpty() @IsString() @IsIn(ACCEPTED_PRIVACY_NOTICE_VERSIONS) noticeVersion: string;
 }
 
 class CreateRequestDto {

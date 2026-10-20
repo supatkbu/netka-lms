@@ -1,5 +1,5 @@
-export const PRIVACY_NOTICE_VERSION = "2026-08-20";
-export const PRIVACY_NOTICE_DISPLAY_DATE = "20 August 2026";
+export const PRIVACY_NOTICE_VERSION = "2026-10-20";
+export const PRIVACY_NOTICE_DISPLAY_DATE = "20 October 2026";
 
 // Governance dependency: these values must come from the authorized
 // Legal/DPO review. Explicit placeholders must not be treated as approved text.

@@ -29,6 +29,7 @@ export const TOP_NAV_V2: Record<Exclude<Role, "admin">, TopNavItem[]> = {
       label: "พัฒนาคน",
       children: [
         { label: "โค้ชชิ่งและฟีดแบ็ก", href: "/manager/coaching" },
+        { label: "ตรวจงานปฏิบัติของทีม", href: "/manager/practical-review" },
         { label: "แผนพัฒนา", href: "/manager/idp" },
         { label: "ประกาศถึงทีม", href: "/manager/announcements" },
         { label: "รายงานและส่งออก", href: "/manager/reports" },
