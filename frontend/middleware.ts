@@ -10,7 +10,7 @@ const LANDING_PAGE: Record<Role, string> = {
   admin: "/admin",
 };
 
-const EMPLOYEE_PATHS = ["/dashboard", "/catalog", "/path", "/certificates", "/course", "/learning", "/discussion", "/settings"];
+const EMPLOYEE_PATHS = ["/dashboard", "/catalog", "/certificates", "/course", "/learning", "/discussion", "/settings"];
 
 function requiredRoleFor(pathname: string): Role | null {
 

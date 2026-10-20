@@ -65,8 +65,8 @@ function getDueDateMeta(dueDate: string | null, today = new Date()): { daysLeft:
 // rate) across two menu items, forcing employees to check the same thing
 // twice. Now one page, two tabs: "ภาพรวมของฉัน" (today — what's due, what to
 // continue) and "เส้นทาง & ทักษะ" (growth — learning path, skills, career).
-// /path still exists as a redirect for old links/bookmarks (see its
-// page.tsx) rather than being deleted outright.
+// The old /path route (a redirect to this page) was removed on 2026-10-20: no hits in the
+// prod access log (9-day sample), and the ui_v2 dashboard has no tabs.
 type Tab = "overview" | "growth";
 
 export default function DashboardPage() {
@@ -76,7 +76,7 @@ export default function DashboardPage() {
   const { userId, isPreviewing, isAdmin, employees, selected, employeeListLoading, employeeListError } = useEffectiveUserId();
 
   const [tab, setTab] = useState<Tab>("overview");
-  // Supports /dashboard?tab=growth (the old /path redirect lands here)
+  // Supports /dashboard?tab=growth (v1 only)
   // without useSearchParams — that hook forces this page out of static
   // prerendering unless wrapped in <Suspense> (same workaround used
   // elsewhere in this app, e.g. admin/courses/page.tsx).

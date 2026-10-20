@@ -9,8 +9,8 @@ import { courseName } from "@/lib/course-name";
 
 // ---------- Mock Data ----------
 // Used ONLY as the fallback when no `course` prop is passed — i.e. the
-// original visual-design preview at /course-detail-demo (see that route's
-// page.tsx, which still renders <CourseDetailDemo /> with no props). The
+// original visual-design preview (the /course-detail-demo preview route was removed
+// on 2026-10-20; this component is now rendered only by /course/[id]). The
 // real course-detail route, app/(app)/course/[id]/page.tsx, always passes
 // real props for whatever courseId is in the URL, which switches this
 // component into "real data" mode below and this mock data is never touched.
@@ -127,7 +127,7 @@ const mockReviews = [
 // Passed by app/(app)/course/[id]/page.tsx for any real courseId, fetched
 // with the same api.* calls that page owns. When `course` is omitted
 // entirely, the component falls back to the mock design above unchanged
-// (see /course-detail-demo/page.tsx).
+// (the former /course-detail-demo preview page no longer exists).
 export interface CourseDetailDemoProps {
   course?: Course;
   /** Admin preview never mutates the selected employee's enrollments. */
