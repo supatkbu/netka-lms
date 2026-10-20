@@ -22,7 +22,7 @@ import { PrivacyNoticeGate } from "@/components/PrivacyNoticeGate";
 import { Role } from "@/lib/role";
 import { getAllowedViews, getAppRoles } from "@/lib/dashboard-model";
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
-import { useUiV2 } from "@/lib/ui-v2";
+import { setUiV2, useUiV2 } from "@/lib/ui-v2";
 import { TopNav } from "@/components/v2/TopNav";
 import { AccountMenu } from "@/components/v2/AccountMenu";
 import { AdminViewBar } from "@/components/v2/AdminViewBar";
@@ -356,6 +356,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="hidden lg:flex rounded-lg p-1 gap-1" style={{ background: "rgb(var(--c-surface))" }}>
                 {ROLE_TABS.filter((t) => allowedViews.includes(t.role)).map((t) => <Link key={t.role} href={t.href} className="px-3 py-1 rounded-md text-xs font-semibold" style={{ background: activeTab === t.role ? "rgb(var(--c-card))" : "transparent", color: activeTab === t.role ? "rgb(var(--c-ink))" : "rgb(var(--c-muted))", boxShadow: activeTab === t.role ? "0 1px 3px rgba(0,0,0,0.08)" : "none" }}>{t.label}</Link>)}
               </div>
+            )}
+            {!uiV2 && process.env.NEXT_PUBLIC_UI_V2 !== "off" && (
+              <button
+                type="button"
+                onClick={() => setUiV2(true)}
+                className="hidden md:inline-flex rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-ink hover:bg-gray-50"
+              >
+                ลองหน้าตาใหม่ (Beta)
+              </button>
             )}
             <ThemeToggle />
             <NotificationBell userId={session?.userId} ownerName={session?.user?.name ?? undefined} />

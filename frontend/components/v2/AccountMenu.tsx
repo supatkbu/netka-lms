@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { LogOut, UserCog } from "lucide-react";
+import { LogOut, UserCog, History } from "lucide-react";
+import { setUiV2 } from "@/lib/ui-v2";
 import type { Role } from "@/lib/role";
 
 export type ViewOption = { role: Role; href: string; label: string };
@@ -74,6 +75,9 @@ export function AccountMenu({
             <Link href="/settings/account" role="menuitem" onClick={() => setOpen(false)} className="flex min-h-[40px] items-center gap-2 rounded-[10px] px-3 text-[14px] hover:bg-v2-muted">
               <UserCog size={16} aria-hidden="true" /> โปรไฟล์และตั้งค่าบัญชี
             </Link>
+            <button type="button" role="menuitem" onClick={() => { setOpen(false); setUiV2(false); }} className="flex min-h-[40px] w-full items-center gap-2 rounded-[10px] px-3 text-[14px] hover:bg-v2-muted">
+              <History size={16} aria-hidden="true" /> กลับไปหน้าตาเดิม
+            </button>
             <button type="button" role="menuitem" onClick={onLogout} className="flex min-h-[40px] w-full items-center gap-2 rounded-[10px] px-3 text-[14px] hover:bg-v2-muted">
               <LogOut size={16} aria-hidden="true" /> ออกจากระบบ
             </button>
