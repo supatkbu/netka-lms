@@ -26,7 +26,8 @@ import { useUiV2 } from "@/lib/ui-v2";
 import { TopNav } from "@/components/v2/TopNav";
 import { AccountMenu } from "@/components/v2/AccountMenu";
 import { AdminViewBar } from "@/components/v2/AdminViewBar";
-import { ADMIN_NAV_V2, TOP_NAV_V2, withAdminBadges } from "@/components/v2/nav-v2";
+import { ADMIN_NAV_V2, ADMIN_PALETTE_MENU, TOP_NAV_V2, withAdminBadges } from "@/components/v2/nav-v2";
+import { CommandPalette } from "@/components/v2/CommandPalette";
 import { api, type AdminOverview } from "@/lib/api";
 
 const ROLE_TABS: { role: Role; href: string; label: string }[] = [
@@ -321,7 +322,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="flex items-center justify-between px-3 md:px-6 py-4 border-b border-line bg-card gap-3">
           <div className="flex items-center gap-3 flex-1 min-w-0">
             <button onClick={() => setSidebarOpen(true)} aria-label="เปิดเมนู" className="md:hidden text-ink shrink-0"><Menu size={20} /></button>
-            {showSearch ? (
+            {uiV2 && activeTab === "admin" ? (
+              <CommandPalette menu={ADMIN_PALETTE_MENU} />
+            ) : showSearch ? (
               <form onSubmit={search} className="hidden sm:flex items-center gap-2 rounded-lg px-3 py-1.5 max-w-full" style={{ background: "rgb(var(--c-surface))", width: 340 }}>
                 <Search size={16} className="text-muted" />
                 <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={searchPlaceholder} className="bg-transparent outline-none w-full min-w-0 text-[13.5px]" />

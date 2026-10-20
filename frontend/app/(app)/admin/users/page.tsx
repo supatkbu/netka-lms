@@ -66,6 +66,12 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
   const [rows, setRows] = useState<DirectoryRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  // ?q= comes from the admin command palette (Ctrl+K). Read once on mount, without
+  // useSearchParams, which would force this page out of static prerendering.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("q");
+    if (q) setSearch(q);
+  }, []);
   const [deletionActionUserId, setDeletionActionUserId] = useState<string | null>(null);
   const [deletionResult, setDeletionResult] = useState<string | null>(null);
 

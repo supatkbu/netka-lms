@@ -152,3 +152,8 @@ export function withAdminBadges(groups: NavGroup[], overview: AdminOverview | nu
   const add = (l: NavLeaf): NavLeaf => (byHref[l.href] ? { ...l, badge: byHref[l.href] } : l);
   return groups.map((g) => ({ ...g, items: g.items.map((n) => (isSub(n) ? { ...n, items: n.items.map(add) } : add(n))) }));
 }
+
+/** Every admin page, for the Ctrl+K palette (module constant so the palette's memo stays stable). */
+export const ADMIN_PALETTE_MENU: { label: string; href: string; group?: string }[] = ADMIN_NAV_V2.flatMap((g) =>
+  g.items.filter((n): n is NavLeaf => !isSub(n)).map((l) => ({ label: l.label, href: l.href, group: g.group })),
+);
