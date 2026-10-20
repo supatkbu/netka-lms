@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import { api } from "@/lib/api";
-import { PRIVACY_NOTICE_VERSION } from "@/lib/privacyNotice";
+import { PRIVACY_NOTICE_CONTROLLER_NAME, PRIVACY_NOTICE_VERSION } from "@/lib/privacyNotice";
 
 export { PRIVACY_NOTICE_VERSION } from "@/lib/privacyNotice";
 
@@ -100,6 +100,7 @@ export function PrivacyNoticeGate() {
         ) : (
           <>
             <p className="text-sm leading-6 text-muted">Netka Academy ใช้ข้อมูลบัญชีองค์กร ประวัติการเรียน ผลการทดสอบ และกิจกรรมที่จำเป็น เพื่อจัดการการอบรม ออกใบประกาศ และรายงานผลตามหน้าที่ขององค์กร</p>
+            <p className="mt-3 text-sm leading-6 text-muted">ผู้ควบคุมข้อมูลส่วนบุคคล: {PRIVACY_NOTICE_CONTROLLER_NAME}</p>
             <p className="mt-3 text-sm leading-6 text-muted">การกดปุ่มด้านล่างเป็นการยืนยันว่าได้อ่านประกาศฉบับ {PRIVACY_NOTICE_VERSION} แล้ว ไม่ใช่การให้ความยินยอมแบบเหมารวมสำหรับการประมวลผลทุกประเภท</p>
             <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="mt-3 inline-block text-sm font-semibold text-teal underline">อ่านประกาศฉบับเต็ม</Link>
             {error && <p className="mt-3 text-sm text-red" role="alert">{error}</p>}
