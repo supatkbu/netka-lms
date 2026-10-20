@@ -1,5 +1,6 @@
 "use client";
 
+import { SectionTabs, PROGRAM_TABS } from "@/components/v2/SectionTabs";
 import { useEffect, useState } from "react";
 import { Plus, Route } from "lucide-react";
 import { api, CourseLevel, LearningTrack, Program } from "@/lib/api";
@@ -58,6 +59,7 @@ export default function AdminLearningTracksPage() {
 
   return (
     <div className="p-8 max-w-3xl mx-auto">
+      <SectionTabs tabs={PROGRAM_TABS} />
       <div className="flex items-center gap-2 mb-1">
         <Route size={20} className="text-teal" />
         <div className="text-xl font-bold text-ink">จัดการ Learning Track</div>

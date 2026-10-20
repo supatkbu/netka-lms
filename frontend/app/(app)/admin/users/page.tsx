@@ -1,5 +1,6 @@
 "use client";
 
+import { useUiV2 } from "@/lib/ui-v2";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Building2, GraduationCap, ListChecks, Search, Trash2, UserPlus } from "lucide-react";
@@ -295,6 +296,17 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
 // course-creation wizard; they're HR/people-management tools an admin uses
 // for an existing employee, not a step of publishing a course. See
 // jaunty-sauteeing-crescent.md plan item 1.
+// Bulk CSV import used to be its own sidebar entry; under ui_v2 it is a button here.
+function BulkImportLink() {
+  const uiV2 = useUiV2();
+  if (!uiV2) return null;
+  return (
+    <Link href="/admin/users/bulk-import" className="mb-4 inline-flex min-h-[40px] items-center gap-2 rounded-[10px] bg-v2-muted px-4 text-[14px] font-medium hover:bg-v2-border">
+      นำเข้าผู้ใช้ (CSV)
+    </Link>
+  );
+}
+
 export default function AdminUsersPage() {
   const [tab, setTab] = useState<TabKey>("create");
   const [courses, setCourses] = useState<Course[]>([]);
@@ -306,9 +318,10 @@ export default function AdminUsersPage() {
   return (
     <div className="p-8 max-w-5xl mx-auto">
       <h1 className="font-bold text-2xl text-ink mb-1">จัดการผู้ใช้/องค์กร</h1>
-      <p className="text-[13px] text-muted mb-6">
+      <p className="text-[13px] text-muted mb-4">
         สร้างผู้ใช้ใหม่ และเครื่องมือ HR สำหรับพนักงานที่มีอยู่แล้วในระบบ — แยกจากการสร้างรายวิชาใหม่
       </p>
+      <BulkImportLink />
 
       <PendingSsoUsersPanel onResolved={() => setDirectoryRefreshKey((k) => k + 1)} />
 

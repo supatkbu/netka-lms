@@ -1,5 +1,6 @@
 "use client";
 
+import { SectionTabs, COMMUNITY_TABS } from "@/components/v2/SectionTabs";
 import { FormEvent, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { Ban, FolderPlus, Flag, ScrollText, Sliders } from "lucide-react";
@@ -223,6 +224,7 @@ export default function AdminDiscussionModerationPage() {
 
   return (
     <div className="p-8 max-w-6xl mx-auto">
+      <SectionTabs tabs={COMMUNITY_TABS} />
       <h1 className="font-bold text-2xl text-ink mb-1">จัดการกระดานสนทนา</h1>
       <p className="text-[13px] text-muted mb-6">หมวดหมู่ กระทู้ที่ถูกรายงาน การระงับสิทธิ์ และ Audit Log</p>
 

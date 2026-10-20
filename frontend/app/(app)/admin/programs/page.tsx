@@ -1,5 +1,6 @@
 "use client";
 
+import { SectionTabs, PROGRAM_TABS } from "@/components/v2/SectionTabs";
 import { useEffect, useState } from "react";
 import { Layers, Plus } from "lucide-react";
 import { api, Program } from "@/lib/api";
@@ -40,6 +41,7 @@ export default function AdminProgramsPage() {
 
   return (
     <div className="p-8 max-w-3xl mx-auto">
+      <SectionTabs tabs={PROGRAM_TABS} />
       <div className="flex items-center gap-2 mb-1">
         <Layers size={20} className="text-teal" />
         <div className="text-xl font-bold text-ink">จัดการ Program</div>

@@ -1,7 +1,7 @@
 import {
   LayoutGrid, ListChecks, Users, Layers, FileQuestion, CalendarClock, UserCog, ClipboardList,
   FlaskConical, GraduationCap, RefreshCw, Sliders, Target, Sparkles, ShieldCheck, Eye,
-  MessageCircle, ShieldAlert, Settings, FileBarChart, UserPlus, Route as RouteIcon, Activity,
+  MessageCircle, ShieldAlert, Settings, FileBarChart,
 } from "lucide-react";
 import type { NavGroup, NavLeaf, NavSub } from "@/components/ui/SidebarNav";
 import type { AdminOverview } from "@/lib/api";
@@ -84,8 +84,7 @@ export const ADMIN_NAV_V2: NavGroup[] = [
     group: "หลักสูตร",
     items: [
       { href: "/admin/courses", label: "รายวิชา", icon: ListChecks },
-      { href: "/admin/programs", label: "Program", icon: Layers },
-      { href: "/admin/learning-tracks", label: "Learning Track", icon: RouteIcon },
+      { href: "/admin/programs", label: "Program และ Track", icon: Layers },
       { href: "/admin/question-bank", label: "คลังคำถาม", icon: FileQuestion },
       { href: "/admin/training-sessions", label: "รอบอบรม (Onsite/Blended)", icon: CalendarClock },
     ],
@@ -112,7 +111,6 @@ export const ADMIN_NAV_V2: NavGroup[] = [
     group: "คนและสิทธิ์",
     items: [
       { href: "/admin/users", label: "ผู้ใช้และองค์กร", icon: Users },
-      { href: "/admin/users/bulk-import", label: "นำเข้าผู้ใช้ (CSV)", icon: UserPlus },
       { href: "/admin/permissions", label: "สิทธิ์และบทบาท", icon: ShieldCheck },
       { href: "/admin/pdpa-requests", label: "คำขอ PDPA", icon: ShieldCheck },
       { href: "/admin/impersonation-log", label: "บันทึกการดูแทนผู้ใช้", icon: Eye },
@@ -123,7 +121,6 @@ export const ADMIN_NAV_V2: NavGroup[] = [
     items: [
       { href: "/admin/discussion", label: "กระทู้และหมวดหมู่", icon: MessageCircle },
       { href: "/admin/discussion-moderation", label: "การรายงานและระงับสิทธิ์", icon: ShieldAlert },
-      { href: "/admin/discussion-insights", label: "ข้อมูลเชิงลึกกระทู้", icon: Activity },
     ],
   },
   {
@@ -153,6 +150,12 @@ export function withAdminBadges(groups: NavGroup[], overview: AdminOverview | nu
 }
 
 /** Every admin page, for the Ctrl+K palette (module constant so the palette's memo stays stable). */
-export const ADMIN_PALETTE_MENU: { label: string; href: string; group?: string }[] = ADMIN_NAV_V2.flatMap((g) =>
-  g.items.filter((n): n is NavLeaf => !isSub(n)).map((l) => ({ label: l.label, href: l.href, group: g.group })),
-);
+export const ADMIN_PALETTE_MENU: { label: string; href: string; group?: string }[] = [
+  ...ADMIN_NAV_V2.flatMap((g) =>
+    g.items.filter((n): n is NavLeaf => !isSub(n)).map((l) => ({ label: l.label, href: l.href, group: g.group })),
+  ),
+  // Pages folded into another page (tabs / a button) are still found by search.
+  { label: "Learning Track", href: "/admin/learning-tracks", group: "หลักสูตร" },
+  { label: "นำเข้าผู้ใช้ (CSV)", href: "/admin/users/bulk-import", group: "คนและสิทธิ์" },
+  { label: "ข้อมูลเชิงลึกกระทู้", href: "/admin/discussion-insights", group: "ชุมชน" },
+];
