@@ -113,7 +113,7 @@ export function SidebarNav({ groups, activeHref }: { groups: NavGroup[]; activeH
           <button
             type="button"
             onClick={() => setAll(!anyOpen)}
-            className="text-[10.5px] font-semibold text-gray-400 hover:text-ink"
+            className="text-[10.5px] font-semibold text-muted hover:text-ink"
           >
             {anyOpen ? "ยุบเมนูทั้งหมด" : "ขยายเมนูทั้งหมด"}
           </button>
@@ -137,7 +137,7 @@ export function SidebarNav({ groups, activeHref }: { groups: NavGroup[]; activeH
               onClick={() => toggle(groupKey)}
               aria-expanded={groupOpen}
               aria-controls={panelId}
-              className="w-full flex items-center justify-between px-2.5 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wide text-gray-400 hover:text-ink"
+              className="w-full flex items-center justify-between px-2.5 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wide text-muted hover:text-ink"
             >
               <span className="flex items-center gap-1.5">
                 {g.group}
@@ -172,7 +172,7 @@ export function SidebarNav({ groups, activeHref }: { groups: NavGroup[]; activeH
                       >
                         <SubIcon size={18} strokeWidth={2} />
                         <span className="text-sm font-medium flex-1 text-left">{n.label}</span>
-                        <span className="text-[10.5px] text-gray-400">{n.items.length}</span>
+                        <span className="text-[10.5px] text-muted">{n.items.length}</span>
                         {subOpen ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
                       </button>
                       {subOpen && (

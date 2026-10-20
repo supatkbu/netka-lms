@@ -2,6 +2,8 @@
    Scoped to html.ui-v2 so the current theme is untouched when the flag is off.
    Channels are "r g b" so Tailwind can apply alpha, same as theme-tokens.css. */
 html.ui-v2 {
+  /* legacy text-muted (sidebar footer etc.) was 4.4:1 on white; match the v2 secondary text colour */
+  --c-muted: 91 96 112;
   --v2-bg: 244 243 239;
   --v2-surface: 255 255 255;
   --v2-surface-muted: 244 243 239;
@@ -21,6 +23,7 @@ html.ui-v2 {
   --v2-on-band: 242 241 236;
 }
 html.ui-v2.dark {
+  --c-muted: 153 161 175;
   --v2-band: 31 35 43;
   --v2-bg: 18 20 24;
   --v2-surface: 28 31 38;

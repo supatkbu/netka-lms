@@ -31,7 +31,7 @@ export function NavItem({
       {badge != null && (
         <span
           className={`text-[10.5px] font-bold px-[7px] py-[1px] rounded-full ${
-            badgeUrgent ? "bg-redbg text-red" : active ? "bg-primary/10 text-ink" : "bg-amberbg text-amber"
+            badgeUrgent ? "bg-redbg text-red" : active ? "bg-primary/10 text-ink" : "bg-amberbg text-amberfg"
           }`}
           aria-label={`${badge} รายการ`}
         >

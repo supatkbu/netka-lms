@@ -1,5 +1,6 @@
 "use client";
 
+import { useUiV2 } from "@/lib/ui-v2";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, AlertTriangle, Download, TrendingUp, User } from "lucide-react";
@@ -37,6 +38,7 @@ function downloadCsv(filename: string, rows: (string | number)[][]) {
 // productReadiness) — a dedicated, larger view of the same real numbers,
 // not a second data source.
 export default function ManagerReportsPage() {
+  const uiV2 = useUiV2();
   const { managerId, isPreviewing, managers: managerOptions, selected: selectedManager, setSelected: setSelectedManager } = useEffectiveManagerId();
   const [summary, setSummary] = useState<TeamDashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -190,7 +192,9 @@ export default function ManagerReportsPage() {
         </div>
 
         {/* แนวโน้มอัตราเรียนจบ 6 เดือน — same monthlyCompletion data /manager
-            already computes, no new backend query. */}
+            already computes, no new backend query. Under ui_v2 the team dashboard owns this
+            chart, so this page keeps only the individual report and the export. */}
+        {!uiV2 && (
         <div className="rounded-2xl border border-gray-200 bg-white p-5">
           <div className="flex items-center gap-2 mb-3">
             <TrendingUp size={16} className="text-teal" />
@@ -210,6 +214,7 @@ export default function ManagerReportsPage() {
             </ResponsiveContainer>
           )}
         </div>
+        )}
       </div>
 
       <div className="rounded-2xl border border-gray-200 bg-white p-5 mb-6">
