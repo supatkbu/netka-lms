@@ -2,7 +2,7 @@
 
 const TONES = {
   neutral: "bg-line text-muted",
-  amber: "bg-amberbg text-amber",
+  amber: "bg-amberbg text-amberfg",
   teal: "bg-tealbg text-teal",
   red: "bg-redbg text-red",
   sky: "bg-sky-100 text-sky-700",
