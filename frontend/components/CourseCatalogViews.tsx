@@ -188,7 +188,7 @@ export function CourseTable({ items }: { items: CatalogItemProps[] }) {
                 {dueDate && <div className="text-[11px] text-amber-700">⏰ {getOverviewDueLabel(dueDate)}</div>}
               </td>
               <td className="px-3 py-2 whitespace-nowrap">{LEVEL_LABEL[course.level]}</td>
-              <td className="px-3 py-2 max-w-[8rem] [overflow-wrap:anywhere]">{course.tag ?? "-"}</td>
+              <td className="px-3 py-2 min-w-[9.5rem]">{course.tag ?? "-"}</td>
               <td className="px-3 py-2 text-right whitespace-nowrap">{totalDurationLabel(course.lessonMinutes ?? 0, course.hours, course.durationUnit)}</td>
               <td className="px-3 py-2 whitespace-nowrap">{locked ? "ล็อก" : statusLabel}</td>
               <td className="px-3 py-2">{locked ? <span className="text-muted">-</span> : <ProgressBar progress={progress} />}</td>
