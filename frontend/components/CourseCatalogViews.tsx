@@ -157,9 +157,9 @@ export function CourseTable({ items }: { items: CatalogItemProps[] }) {
         <thead className="bg-gray-50 text-left text-muted">
           <tr>
             <th className="px-3 py-2 font-semibold">รหัส</th>
-            <th className="px-3 py-2 font-semibold min-w-[16rem]">รายวิชา</th>
+            <th className="px-3 py-2 font-semibold min-w-[14rem]">รายวิชา</th>
             <th className="px-3 py-2 font-semibold">ระดับ</th>
-            <th className="px-3 py-2 font-semibold hidden 2xl:table-cell">หมวด</th>
+            <th className="px-3 py-2 font-semibold hidden min-[1100px]:table-cell xl:hidden">หมวด</th>
             <th className="px-3 py-2 font-semibold text-right">ชั่วโมง</th>
             <th className="px-3 py-2 font-semibold">สถานะ</th>
             <th className="px-3 py-2 font-semibold w-28">ความคืบหน้า</th>
@@ -169,7 +169,7 @@ export function CourseTable({ items }: { items: CatalogItemProps[] }) {
           {items.map(({ course, href, locked, recommended, progress, statusLabel, dueDate }) => (
             <tr key={course.courseId} className={`border-t border-gray-100 ${locked ? "opacity-60" : "hover:bg-gray-50"}`}>
               <td className="px-3 py-2 font-bold text-teal whitespace-nowrap">{course.code}</td>
-              <td className="px-3 py-2 min-w-[16rem]">
+              <td className="px-3 py-2 min-w-[14rem]">
                 {locked ? (
                   <span className="flex items-center gap-1.5 text-ink" title={`${courseNameParts(course).full} — ${lockText(course)}`}>
                     <Lock size={12} className="text-muted shrink-0" /> {courseNameParts(course).main}
@@ -188,7 +188,7 @@ export function CourseTable({ items }: { items: CatalogItemProps[] }) {
                 {dueDate && <div className="text-[11px] text-amber-700">⏰ {getOverviewDueLabel(dueDate)}</div>}
               </td>
               <td className="px-3 py-2 whitespace-nowrap">{LEVEL_LABEL[course.level]}</td>
-              <td className="px-3 py-2 min-w-[9.5rem] hidden 2xl:table-cell">{course.tag ?? "-"}</td>
+              <td className="px-3 py-2 min-w-[9.5rem] hidden min-[1100px]:table-cell xl:hidden">{course.tag ?? "-"}</td>
               <td className="px-3 py-2 text-right whitespace-nowrap">{totalDurationLabel(course.lessonMinutes ?? 0, course.hours, course.durationUnit)}</td>
               <td className="px-3 py-2 whitespace-nowrap">{locked ? "ล็อก" : statusLabel}</td>
               <td className="px-3 py-2">{locked ? <span className="text-muted">-</span> : <ProgressBar progress={progress} />}</td>
