@@ -13,6 +13,7 @@ describe("AdminOverviewService", () => {
     const membership = repo([{ userId: "emp1" }]);
     const programs = repo([{ programId: "pmp", name: "PMP" }, { programId: "csa", name: "CSA" }]);
     const tracks = repo([{ trackId: "t1", name: "Consultant", objectives: "NDPP101" }]);
+    const pdpa = repo([], 2);
     const topics = repo([{ status: "open", replyCount: 0, createdAt: new Date("2026-10-17T00:00:00Z") }]);
     const courses = { listAll: jest.fn().mockResolvedValue([
       { code: "PMP101", tag: "PMP", status: "published" },
@@ -30,7 +31,7 @@ describe("AdminOverviewService", () => {
       listUsersWithRole: jest.fn().mockImplementation(async (r: string) => (r === "admin" ? [{ id: "adm" }] : [])),
     };
     const svc = new AdminOverviewService(
-      enrollments as any, requests as any, membership as any, practical as any, programs as any, tracks as any, topics as any,
+      enrollments as any, requests as any, membership as any, practical as any, programs as any, tracks as any, topics as any, pdpa as any,
       courses as any, keycloak as any,
     );
 
@@ -38,7 +39,7 @@ describe("AdminOverviewService", () => {
 
     expect(o.queue).toEqual({
       overduePeople: 1, topicsOverSla: 1, usersWithoutCourses: 2, // emp3 and smoke (admin and the disabled account are not learners)
-      draftCourses: 1, pendingEnrollmentRequests: 3, practicalToReview: 2,
+      draftCourses: 1, pendingEnrollmentRequests: 3, practicalToReview: 2, pendingPdpaRequests: 2,
     });
     expect(o.health.duplicateUsers.map((d) => d.userIds)).toEqual([["emp1", "emp3"]]);
     expect(o.health.unflaggedTestAccounts.map((t) => t.userId)).toEqual(["smoke"]);
@@ -47,7 +48,7 @@ describe("AdminOverviewService", () => {
     expect(o.health.employeesWithoutManager.map((e) => e.userId).sort()).toEqual(["emp2", "emp3", "smoke"]);
     expect(o.pipeline).toMatchObject({ draft: 1, published: 1 });
     // read-only: nothing but find/count is ever called
-    for (const r of [enrollments, requests, practical, membership, programs, tracks, topics]) {
+    for (const r of [enrollments, requests, practical, membership, programs, tracks, topics, pdpa]) {
       expect(Object.keys(r).sort()).toEqual(["count", "find"]);
     }
   });

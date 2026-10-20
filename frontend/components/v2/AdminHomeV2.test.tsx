@@ -7,7 +7,7 @@ import { AdminHomeV2 } from "./AdminHomeV2";
 
 const overview = (o: Partial<AdminOverview> = {}): AdminOverview => ({
   generatedAt: "2026-10-19T04:00:00Z",
-  queue: { overduePeople: 3, topicsOverSla: 0, usersWithoutCourses: 4, draftCourses: 1, pendingEnrollmentRequests: 2, practicalToReview: 0 },
+  queue: { overduePeople: 3, topicsOverSla: 0, usersWithoutCourses: 4, draftCourses: 1, pendingEnrollmentRequests: 2, practicalToReview: 0, pendingPdpaRequests: 1 },
   health: {
     duplicateUsers: [{ name: "Khatawut Thongyoy", count: 2, userIds: ["1", "2"] }],
     unflaggedTestAccounts: [{ userId: "9", name: "SSO SmokeTest" }],
@@ -22,7 +22,7 @@ const overview = (o: Partial<AdminOverview> = {}): AdminOverview => ({
 describe("admin overview view-model", () => {
   it("lists every queue item and keeps the zero ones", () => {
     const q = buildQueue(overview());
-    expect(q.map((r) => r.key)).toEqual(["overdue", "sla", "requests", "practical", "nocourse", "draft"]);
+    expect(q.map((r) => r.key)).toEqual(["overdue", "pdpa", "sla", "requests", "practical", "nocourse", "draft"]);
     expect(q.find((r) => r.key === "draft")!.href).toBe("/admin/courses?status=draft");
   });
 
@@ -52,12 +52,12 @@ describe("AdminHomeV2", () => {
 
   it("says so when there is nothing to do or fix", () => {
     const clean = overview({
-      queue: { overduePeople: 0, topicsOverSla: 0, usersWithoutCourses: 0, draftCourses: 0, pendingEnrollmentRequests: 0, practicalToReview: 0 },
+      queue: { overduePeople: 0, topicsOverSla: 0, usersWithoutCourses: 0, draftCourses: 0, pendingEnrollmentRequests: 0, practicalToReview: 0, pendingPdpaRequests: 0 },
       health: { duplicateUsers: [], unflaggedTestAccounts: [], programsWithoutCourses: [], tracksWithMissingCodes: [], employeesWithoutManager: [] },
     });
     render(<AdminHomeV2 overview={clean} />);
     expect(screen.getByText("ไม่พบปัญหาข้อมูล")).toBeTruthy();
-    expect(screen.getAllByText("ไม่มีงานค้าง")).toHaveLength(6);
+    expect(screen.getAllByText("ไม่มีงานค้าง")).toHaveLength(7);
   });
 
   it("has no detectable accessibility violations", async () => {

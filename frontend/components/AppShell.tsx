@@ -37,10 +37,6 @@ const ROLE_TABS: { role: Role; href: string; label: string }[] = [
   { role: "admin", href: "/admin", label: "แอดมิน" },
 ];
 
-// The PDPA request queue page (/admin/pdpa-requests) is not part of the
-// running frontend image, so its menu entry stays hidden (it would 404) until
-// the page is restored and NEXT_PUBLIC_FEATURE_PDPA_QUEUE=true is set at build.
-const PDPA_QUEUE_ENABLED = process.env.NEXT_PUBLIC_FEATURE_PDPA_QUEUE === "true";
 
 // Admin's items are grouped into collapsible sections (see SidebarNav); the
 // other 3 roles stay a single ungrouped list (fewer than 10 items each).
@@ -117,9 +113,7 @@ export const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
         { href: "/admin/users/bulk-import", label: "นำเข้าพนักงานเป็นชุด", icon: UserPlus },
         { href: "/admin/permissions", label: "จัดการสิทธิ์รายบุคคล", icon: ShieldCheck },
         { href: "/admin/impersonation-log", label: "ประวัติการดูข้อมูลแทนผู้ใช้", icon: Eye },
-        ...(PDPA_QUEUE_ENABLED
-          ? [{ href: "/admin/pdpa-requests", label: "คิวคำขอ PDPA", icon: ShieldCheck }]
-          : []),
+        { href: "/admin/pdpa-requests", label: "คิวคำขอ PDPA", icon: ShieldCheck },
       ],
     },
     {

@@ -69,8 +69,6 @@ export function findActiveTopNav(items: TopNavItem[], pathname: string | null | 
     .sort((a, b) => b.href.length - a.href.length)[0]?.href;
 }
 
-const PDPA_QUEUE_ENABLED = process.env.NEXT_PUBLIC_FEATURE_PDPA_QUEUE === "true";
-
 // Admin keeps a sidebar, regrouped into 7 sections (spec §6). Routes not yet
 // folded into tabs/buttons of another page stay listed (marked in the label's
 // position, not hidden) so nothing becomes unreachable.
@@ -116,7 +114,7 @@ export const ADMIN_NAV_V2: NavGroup[] = [
       { href: "/admin/users", label: "ผู้ใช้และองค์กร", icon: Users },
       { href: "/admin/users/bulk-import", label: "นำเข้าผู้ใช้ (CSV)", icon: UserPlus },
       { href: "/admin/permissions", label: "สิทธิ์และบทบาท", icon: ShieldCheck },
-      ...(PDPA_QUEUE_ENABLED ? [{ href: "/admin/pdpa-requests", label: "คำขอ PDPA", icon: ShieldCheck }] : []),
+      { href: "/admin/pdpa-requests", label: "คำขอ PDPA", icon: ShieldCheck },
       { href: "/admin/impersonation-log", label: "บันทึกการดูแทนผู้ใช้", icon: Eye },
     ],
   },
@@ -143,6 +141,7 @@ export function withAdminBadges(groups: NavGroup[], overview: AdminOverview | nu
   const q = overview.queue;
   const byHref: Record<string, { count: number; urgent?: boolean }> = {
     "/admin/learning-results": { count: q.overduePeople, urgent: true },
+    "/admin/pdpa-requests": { count: q.pendingPdpaRequests, urgent: true },
     "/admin/discussion": { count: q.topicsOverSla, urgent: true },
     "/admin/enrollment-requests": { count: q.pendingEnrollmentRequests },
     "/admin/practical-review": { count: q.practicalToReview },

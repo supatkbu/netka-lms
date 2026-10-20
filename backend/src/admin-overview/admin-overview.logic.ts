@@ -122,6 +122,7 @@ export interface AdminOverview {
     draftCourses: number;
     pendingEnrollmentRequests: number;
     practicalToReview: number;
+    pendingPdpaRequests: number;
   };
   health: {
     duplicateUsers: DuplicateUserGroup[];

@@ -1,6 +1,6 @@
 import { Controller, Get, Injectable, Module } from "@nestjs/common";
 import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
+import { In, Repository } from "typeorm";
 import { Roles } from "../auth/roles.guard";
 import { Enrollment } from "../enrollments/enrollment.entity";
 import { EnrollmentRequest } from "../team/enrollment-request.entity";
@@ -9,6 +9,7 @@ import { PracticalAttempt } from "../practical/practical-attempt.entity";
 import { Program } from "../programs/program.entity";
 import { LearningTrack } from "../programs/learning-track.entity";
 import { DiscussionTopic } from "../discussion/discussion-topic.entity";
+import { DataSubjectRequest } from "../pdpa/data-subject-request.entity";
 import { CoursesModule, CoursesService } from "../courses/courses.module";
 import { KeycloakAdminModule } from "../common/keycloak/keycloak-admin.module";
 import { KeycloakAdminClient, displayName } from "../common/keycloak/keycloak-admin.client";
@@ -31,12 +32,13 @@ export class AdminOverviewService {
     @InjectRepository(Program) private programRepo: Repository<Program>,
     @InjectRepository(LearningTrack) private trackRepo: Repository<LearningTrack>,
     @InjectRepository(DiscussionTopic) private topicRepo: Repository<DiscussionTopic>,
+    @InjectRepository(DataSubjectRequest) private pdpaRepo: Repository<DataSubjectRequest>,
     private courses: CoursesService,
     private keycloak: KeycloakAdminClient,
   ) {}
 
   async getOverview(now = new Date()): Promise<AdminOverview> {
-    const [courses, kcUsers, admins, executives, enrollments, memberships, programs, tracks, topics, pendingRequests, practicalToReview] =
+    const [courses, kcUsers, admins, executives, enrollments, memberships, programs, tracks, topics, pendingRequests, practicalToReview, pendingPdpa] =
       await Promise.all([
         this.courses.listAll(),
         this.keycloak.listAllUsers(),
@@ -49,6 +51,7 @@ export class AdminOverviewService {
         this.topicRepo.find({ select: { status: true, replyCount: true, createdAt: true } }),
         this.requestRepo.count({ where: { status: "pending" } }),
         this.practicalRepo.count({ where: { status: "submitted" } }),
+        this.pdpaRepo.count({ where: { status: In(["pending", "in_progress"]) } }),
       ]);
 
     const enabled: OverviewUser[] = kcUsers
@@ -70,6 +73,7 @@ export class AdminOverviewService {
         draftCourses: courses.filter((c: any) => c.status === "draft").length,
         pendingEnrollmentRequests: pendingRequests,
         practicalToReview,
+        pendingPdpaRequests: pendingPdpa,
       },
       health: {
         duplicateUsers: findDuplicateUsers(enabled),
@@ -96,7 +100,7 @@ export class AdminOverviewController {
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Enrollment, EnrollmentRequest, TeamMembership, PracticalAttempt, Program, LearningTrack, DiscussionTopic]),
+    TypeOrmModule.forFeature([Enrollment, EnrollmentRequest, TeamMembership, PracticalAttempt, Program, LearningTrack, DiscussionTopic, DataSubjectRequest]),
     CoursesModule,
     KeycloakAdminModule,
   ],

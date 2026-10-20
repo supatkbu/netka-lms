@@ -9,6 +9,7 @@ export function buildQueue(o: AdminOverview): QueueRow[] {
   const q = o.queue;
   return [
     { key: "overdue", count: q.overduePeople, title: "ผู้เรียนเกินกำหนด", detail: "คนที่มีรายวิชาบังคับเลยกำหนดส่ง (นับเป็นคน)", href: "/admin/learning-results", action: "ดูผลการเรียน", urgent: true },
+    { key: "pdpa", count: q.pendingPdpaRequests, title: "คำขอ PDPA รอดำเนินการ", detail: "คำขอเข้าถึง/ลบ/แก้ไขข้อมูลส่วนบุคคลที่ยังไม่ปิด (มีกำหนดเวลาตอบตามกฎหมาย)", href: "/admin/pdpa-requests", action: "ไปจัดการคำขอ", urgent: true },
     { key: "sla", count: q.topicsOverSla, title: "กระทู้เกิน SLA", detail: "ยังไม่มีคำตอบเกิน 16 ชั่วโมง", href: "/admin/discussion", action: "ดูกระทู้", urgent: true },
     { key: "requests", count: q.pendingEnrollmentRequests, title: "คำขอลงทะเบียนรออนุมัติ", detail: "พนักงานขอเรียนรายวิชาที่ต้องอนุมัติ", href: "/admin/enrollment-requests", action: "ไปอนุมัติ", urgent: false },
     { key: "practical", count: q.practicalToReview, title: "งานปฏิบัติรอตรวจ", detail: "ส่งงาน Lab/Assignment แล้ว ยังไม่ได้ตรวจ", href: "/admin/practical-review", action: "ไปตรวจงาน", urgent: false },

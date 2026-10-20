@@ -6,7 +6,7 @@ import { ADMIN_NAV_V2, withAdminBadges } from "./nav-v2";
 
 const overview = (queue: Partial<AdminOverview["queue"]> = {}): AdminOverview => ({
   generatedAt: "2026-10-19T04:00:00Z",
-  queue: { overduePeople: 3, topicsOverSla: 0, usersWithoutCourses: 4, draftCourses: 8, pendingEnrollmentRequests: 0, practicalToReview: 5, ...queue },
+  queue: { overduePeople: 3, topicsOverSla: 0, usersWithoutCourses: 4, draftCourses: 8, pendingEnrollmentRequests: 0, practicalToReview: 5, pendingPdpaRequests: 1, ...queue },
   health: { duplicateUsers: [], unflaggedTestAccounts: [], programsWithoutCourses: [], tracksWithMissingCodes: [], employeesWithoutManager: [] },
   pipeline: { draft: 8, review: 0, needs_revision: 0, ready: 0, published: 14 },
 });
@@ -19,6 +19,7 @@ describe("withAdminBadges", () => {
   it("puts each count on the page that handles it, urgent for overdue and SLA", () => {
     const leaves = Object.fromEntries(flattenNav(withAdminBadges(ADMIN_NAV_V2, overview())).map((l) => [l.href, l.badge]));
     expect(leaves["/admin/learning-results"]).toEqual({ count: 3, urgent: true });
+    expect(leaves["/admin/pdpa-requests"]).toEqual({ count: 1, urgent: true });
     expect(leaves["/admin/courses"]).toEqual({ count: 8 });
     expect(leaves["/admin/practical-review"]).toEqual({ count: 5 });
     expect(leaves["/admin/assign-course"]).toEqual({ count: 4 });
