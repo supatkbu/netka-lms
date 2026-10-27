@@ -1,8 +1,9 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, Req } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req } from "@nestjs/common";
 import { IsBoolean, IsIn, IsNotEmpty, IsOptional, IsString } from "class-validator";
 import { DiscussionTopicService } from "./discussion-topic.service";
 import { DiscussionModerationService } from "./discussion-moderation.service";
 import { Permission } from "../permissions/permission.guard";
+import { Roles } from "../auth/roles.guard";
 
 const URGENCIES = ["low", "normal", "high"];
 const VISIBILITIES = ["public_company", "department", "team", "course", "product_group", "private_support", "management", "admin_only"];
@@ -108,6 +109,12 @@ export class DiscussionTopicController {
   @Post(":id/hide")
   hide(@Param("id") id: string, @Body() dto: HideTopicDto, @Req() req: any) {
     return this.moderation.hideTopic(id, dto.reason, req.user?.sub, dto.actedByDisplayName, req.user?.roles);
+  }
+
+  @Delete(":id")
+  @Roles("admin")
+  remove(@Param("id") id: string, @Body() dto: HideTopicDto, @Req() req: any) {
+    return this.moderation.deleteTopic(id, dto.reason, req.user?.sub, dto.actedByDisplayName, req.user?.roles);
   }
 
   @Post(":id/restore")

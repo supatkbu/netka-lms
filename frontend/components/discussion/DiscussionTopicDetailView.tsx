@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import {
-  AlertTriangle, Award, CheckCircle2, EyeOff, Flag, Lock, MessageSquare, Paperclip, Pin, PinOff, Rss, ShieldCheck, ThumbsUp, X,
+  AlertTriangle, Award, CheckCircle2, EyeOff, Flag, Lock, MessageSquare, Paperclip, Pin, PinOff, Rss, ShieldCheck, ThumbsUp, Trash2, X,
 } from "lucide-react";
 import {
   api,
@@ -238,6 +238,17 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
   const restoreTopic = () =>
     runAction(() => api.discussion.moderation.restoreTopic(topicId, "กู้คืนกระทู้", session?.user?.name ?? undefined));
 
+  const deleteTopic = async () => {
+    if (!window.confirm("ลบกระทู้นี้ถาวร? ตอบกลับ ไฟล์แนบ และรายงานทั้งหมดของกระทู้จะถูกลบและกู้คืนไม่ได้")) return;
+    setActionError(null);
+    try {
+      await api.discussion.moderation.deleteTopic(topicId, "ลบโดยแอดมิน", session?.user?.name ?? undefined);
+      router.push(basePath);
+    } catch (err: any) {
+      setActionError(err.message);
+    }
+  };
+
   const publishTopic = () => runAction(() => api.discussion.topics.publish(topicId));
 
   if (!userId || loading) return <div className="p-8 text-sm text-muted">กำลังโหลด...</div>;
@@ -409,6 +420,11 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
           {canModerateHint && !isClosed && (
             <button onClick={closeTopic} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold border border-gray-200 text-gray-600">
               <Lock size={13} /> ปิดกระทู้ (ผู้ดูแล)
+            </button>
+          )}
+          {canReopen && (
+            <button onClick={deleteTopic} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold border border-red/40 text-red" title="เฉพาะแอดมิน — ลบถาวร">
+              <Trash2 size={13} /> ลบกระทู้
             </button>
           )}
           {canReopen && isClosed && (

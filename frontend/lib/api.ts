@@ -3312,6 +3312,8 @@ export const api = {
       // Workflow 33 ขั้นตอน "ซ่อนหรือลบ" — the topic-level counterpart to hideReply/restoreReply above
       hideTopic: (id: string, reason: string, actedByDisplayName?: string) =>
         request<void>(`/discussion/topics/${id}/hide`, { method: "POST", body: JSON.stringify({ reason, actedByDisplayName }) }),
+      deleteTopic: (id: string, reason: string, actedByDisplayName?: string) =>
+        request<void>(`/discussion/topics/${id}`, { method: "DELETE", body: JSON.stringify({ reason, actedByDisplayName }) }),
       restoreTopic: (id: string, reason: string, actedByDisplayName?: string) =>
         request<void>(`/discussion/topics/${id}/restore`, { method: "POST", body: JSON.stringify({ reason, actedByDisplayName }) }),
       suspendUser: (userId: string, reason: string, suspendedByDisplayName?: string, days?: number) =>

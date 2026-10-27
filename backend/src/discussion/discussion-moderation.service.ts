@@ -165,6 +165,32 @@ export class DiscussionModerationService {
     await this.escalate(topic.authorId, actedBy, actedByDisplayName);
   }
 
+  // ลบกระทู้ถาวร (admin เท่านั้น) — hard delete the topic and every row that
+  // hangs off it in one transaction. Moderation logs are deliberately kept
+  // (append-only audit trail); the delete itself is logged as "redact".
+  async deleteTopic(topicId: string, reason: string, actedBy: string, actedByDisplayName: string | undefined, roles: string[]): Promise<void> {
+    if (!roles?.includes("admin")) throw new ForbiddenException("เฉพาะแอดมินเท่านั้นที่ลบกระทู้ได้");
+    const topic = await this.topicRepo.findOne({ where: { topicId } });
+    if (!topic) throw new NotFoundException("ไม่พบกระทู้");
+    await this.topicRepo.manager.transaction(async (m) => {
+      const replyIds = `SELECT "replyId"::text FROM discussion_replies WHERE "topicId" = $1`;
+      await m.query(`DELETE FROM discussion_reply_votes WHERE "replyId" IN (${replyIds})`, [topicId]);
+      await m.query(`DELETE FROM discussion_attachments WHERE "topicId" = $1 OR "replyId" IN (${replyIds})`, [topicId]);
+      await m.query(`DELETE FROM discussion_edit_histories WHERE "topicId" = $1 OR "replyId" IN (${replyIds})`, [topicId]);
+      await m.query(`DELETE FROM discussion_reports WHERE "topicId" = $1 OR "replyId" IN (${replyIds})`, [topicId]);
+      await m.query(`DELETE FROM discussion_follows WHERE "topicId" = $1`, [topicId]);
+      await m.query(`DELETE FROM discussion_replies WHERE "topicId" = $1`, [topicId]);
+      await m.query(`DELETE FROM discussion_topics WHERE "topicId" = $1`, [topicId]);
+      await m.getRepository(DiscussionModerationLog).save(
+        m.getRepository(DiscussionModerationLog).create({
+          targetType: "topic", topicId, targetUserId: topic.authorId, action: "redact",
+          reason: `ลบกระทู้ถาวรโดยแอดมิน: ${reason} (หัวข้อ: ${String((topic as any).title ?? "").slice(0, 200)})`,
+          actedBy, actedByDisplayName,
+        })
+      );
+    });
+  }
+
   async restoreTopic(topicId: string, reason: string, actedBy: string, actedByDisplayName: string | undefined, roles: string[]): Promise<void> {
     const topic = await this.assertCanModerateTopicById(topicId, actedBy, roles);
     await this.topicRepo.update(topicId, { isHidden: false, hiddenReason: undefined, hiddenBy: undefined, hiddenAt: undefined });
