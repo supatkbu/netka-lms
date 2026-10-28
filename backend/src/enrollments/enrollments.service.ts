@@ -255,6 +255,11 @@ export class EnrollmentsService {
    * isPrerequisiteSatisfied) rather than bypassing it.
    */
   private async syncMandatoryEnrollments(userId: string): Promise<void> {
+    // Policy change 2026-10-20: employees are no longer force-enrolled on
+    // login. Mandatory courses now arrive only via the employee's own
+    // enrollment request or an admin assignment. Opt back in with
+    // MANDATORY_AUTO_ENROLL=true.
+    if (process.env.MANDATORY_AUTO_ENROLL !== "true") return;
     const userDept = await this.departments.getUserDepartment(userId);
     if (!userDept) return;
 

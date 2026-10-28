@@ -107,6 +107,22 @@ describe("EnrollmentsService", () => {
     expect(practicalAttemptRepo.delete).toHaveBeenCalledWith({ userId: "user-1", courseId: "course-1" });
   });
 
+  it("does not auto-enroll mandatory courses unless MANDATORY_AUTO_ENROLL=true", async () => {
+    const { service, repo, departments } = makeService();
+    departments.getUserDepartment.mockResolvedValue({ department: "Finance" });
+    departments.getRuleCourseTargets.mockResolvedValue([{ courseId: "course-1", deadlineDays: 7 }]);
+    repo.find.mockResolvedValue([]);
+
+    await service.findAllForUser("user-1");
+
+    expect(repo.create).not.toHaveBeenCalled();
+    expect(departments.getUserDepartment).not.toHaveBeenCalled();
+  });
+
+  describe("with MANDATORY_AUTO_ENROLL=true", () => {
+    beforeEach(() => { process.env.MANDATORY_AUTO_ENROLL = "true"; });
+    afterEach(() => { delete process.env.MANDATORY_AUTO_ENROLL; });
+
   it("persists department-policy auto-enrollments as mandatory", async () => {
     const { service, repo, departments } = makeService();
     departments.getUserDepartment.mockResolvedValue({ department: "Finance" });
@@ -139,6 +155,7 @@ describe("EnrollmentsService", () => {
     await expect(service.findAllForUser("user-1")).resolves.toBeDefined();
     expect(repo.create).not.toHaveBeenCalled();
     expect(repo.save).not.toHaveBeenCalledWith(expect.objectContaining({ courseId: "course-1" }));
+  });
   });
 
   // Prerequisite gate (isPrerequisiteSatisfied / checkPrerequisite) — the

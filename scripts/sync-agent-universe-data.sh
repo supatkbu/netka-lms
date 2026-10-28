@@ -19,6 +19,16 @@
 # no one having asked for any of that. Caught 2026-09-18 by a peer
 # session noticing the extra files; cleaned up and this script narrowed
 # to a real allowlist so it can't recur.
+#
+# 2026-10-09: rewritten after the dashboard sat on 2-day-old data ("agents
+# stuck"). Every remote call now has a hard timeout + ssh keepalive, so a
+# dead link fails fast instead of hanging the scheduled run. The upload is
+# one tar stream into a staging dir, swapped into place only after it fully
+# arrived -- the old wipe-then-scp-per-file left the dashboard empty or
+# half-filled whenever a copy died midway. The swap keeps the destination
+# directory itself (it is a bind-mount source; replacing the dir would leave
+# the container on the deleted inode). Each success writes
+# _sync-meta.json (syncedAt) next to the data so staleness is visible.
 set -uo pipefail
 
 HOST=10.1.1.183
@@ -26,33 +36,42 @@ DEST_CLAUDE=/home/netka/agent-universe-data/lms-claude
 DEST_CODEX=/home/netka/agent-universe-data/lms-codex
 SRC_CLAUDE="D:/LMS/.claude"
 SRC_CODEX="D:/LMS/.codex"
+REMOTE_TIMEOUT=180
 
-SSH="ssh -o BatchMode=yes -o ConnectTimeout=8 netka@$HOST"
-SCP="scp -o BatchMode=yes -o ConnectTimeout=8 -q"
+SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3"
 
 log() { echo "[$(date '+%F %T')] $*"; }
+
+# push <src_dir> <dest_dir> <item>...  -- tar the items, stream, swap in.
+push() {
+  local src="$1" dest="$2"; shift 2
+  local stage="$dest.incoming"
+  local meta
+  meta="{\"syncedAt\":\"$(date -u +%FT%TZ)\",\"source\":\"$(hostname)\"}"
+  # The remote side only swaps if tar extraction succeeded (set -e), so a
+  # broken stream leaves the previous data untouched.
+  tar -C "$src" -cf - "$@" | timeout "$REMOTE_TIMEOUT" ssh $SSH_OPTS "netka@$HOST" "set -e
+    sudo rm -rf '$stage'; sudo mkdir -p '$stage'
+    sudo tar --no-same-owner -xf - -C '$stage'
+    echo '$meta' | sudo tee '$stage/_sync-meta.json' >/dev/null
+    sudo mkdir -p '$dest'
+    sudo find '$dest' -mindepth 1 -delete
+    sudo mv '$stage'/* '$dest'/
+    sudo rm -rf '$stage'
+    sudo chown -R 1001:1001 '$dest'"
+}
 
 if [ ! -d "$SRC_CLAUDE" ]; then
   log "!!! SYNC SKIPPED: $SRC_CLAUDE not found"
   exit 1
 fi
 
-# Clear the destination with sudo (uid 1001, owned by the container's
-# runtime user from the previous sync's chown) -- doing this as plain
-# netka silently failed to delete anything on a second run and was
-# masked by `set -uo pipefail` not covering this line's own exit code.
-$SSH "sudo mkdir -p $DEST_CLAUDE && sudo find $DEST_CLAUDE -mindepth 1 -delete && sudo chown netka:netka $DEST_CLAUDE" || { log "!!! SYNC FAILED: could not clear destination"; exit 1; }
-
-$SCP "$SRC_CLAUDE/agent-log.json" "netka@$HOST:$DEST_CLAUDE/agent-log.json"
-$SCP "$SRC_CLAUDE/agent-status.json" "netka@$HOST:$DEST_CLAUDE/agent-status.json"
-$SCP -r "$SRC_CLAUDE/agent-tasks" "netka@$HOST:$DEST_CLAUDE/"
-$SCP -r "$SRC_CLAUDE/agents" "netka@$HOST:$DEST_CLAUDE/"
-$SSH "sudo chown -R 1001:1001 $DEST_CLAUDE"
+push "$SRC_CLAUDE" "$DEST_CLAUDE" agent-log.json agent-status.json agent-tasks agents \
+  || { log "!!! SYNC FAILED: .claude push (exit $?) -- dashboard keeps previous data"; exit 1; }
 
 if [ -d "$SRC_CODEX/agents" ]; then
-  $SSH "sudo mkdir -p $DEST_CODEX && sudo find $DEST_CODEX -mindepth 1 -delete && sudo chown netka:netka $DEST_CODEX"
-  $SCP -r "$SRC_CODEX/agents" "netka@$HOST:$DEST_CODEX/"
-  $SSH "sudo chown -R 1001:1001 $DEST_CODEX"
+  push "$SRC_CODEX" "$DEST_CODEX" agents \
+    || { log "!!! SYNC FAILED: .codex push (exit $?)"; exit 1; }
 fi
 
 log "Sync completed -> $HOST (agent-log.json, agent-status.json, agent-tasks/, agents/ only)"

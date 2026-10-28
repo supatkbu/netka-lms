@@ -1,5 +1,16 @@
 # Restore runbook — Netka Academy LMS backups
 
+> **Update 2026-10-08: production (Swarm) backups restore-tested.** After the
+> VMware storage incident of 2026-10-07/08, set `2026-10-08` (2.0G, taken by
+> `backup-daily.sh` on nks-lms-proxy) was restored on nks-lms-staging with
+> `scripts/backup-hardening-20261008/restore-test.sh` into `--network none`
+> throwaway containers: sha256 all OK; keycloak 94 tables / 21 users;
+> reporting 95 tables (pii_access_logs=14011, question_bank_items=3386,
+> lessons=413); moodle 495 tables / 35 users / 26 courses; 0 SQL errors once
+> the dump owner roles exist; all 3 tar.gz pass `gzip -t`. A verified copy of
+> the same set is on the NAS at `\\10.1.1.71\File Share\Netka2\LMS-System-Backups\2026-10-08`.
+> The local Docker-Desktop sections below describe the retired pre-Swarm setup.
+
 Last verified working end-to-end: **2026-08-17**, restoring `reporting.sql`
 from that day's `D:\LMS\backups\2026-08-17\` backup into an isolated
 throwaway container. This is the first time a restore had ever actually

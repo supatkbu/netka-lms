@@ -221,13 +221,70 @@ export class SkillGapService {
   }
 
   /**
-   * No evidence source currently carries an AG25 certification marker or
-   * approved aggregation-policy reference. Course completion and mapping
-   * weights alone are not proof of current employee skill, so this path
-   * fails closed until that dependency exists.
+   * Real per-skill proficiency from this user's own course completions —
+   * weighted by CourseSkillWeight (Workflow 20) when an admin has
+   * configured it for that skill, falling back to a flat passed/required
+   * ratio over CourseMeta.skillTags otherwise (courseBySkill()'s existing
+   * fallback). A skill with no explicit position/skill SkillTargetLevel
+   * configured is omitted entirely (SkillTargetLevelService's own
+   * contract: no fabricated target), and a skill with neither a
+   * configured weight nor any tagged course at all is also omitted rather
+   * than reported as a fabricated 0.
+   *
+   * This was `return []` until 2026-09-18 (course completion "alone" was
+   * judged not proof enough of current skill) — re-enabled by explicit
+   * user request now that there's real completion data to reflect,
+   * scoped deliberately to course-completion only. aggregateQuizRatio/
+   * aggregatePracticalRatio above and SkillEvaluationService (manager-
+   * certified evidence) are real, already-computed signals in this same
+   * module that are NOT blended in yet — a deliberately deferred next
+   * step for when there are enough employees/attempts to weigh them
+   * against, not an oversight. Don't blend them in without checking with
+   * the user first; this function's whole point is not guessing.
    */
-  async recomputeForUser(_userId: string): Promise<SkillGapEntity[]> {
-    return [];
+  async recomputeForUser(userId: string): Promise<SkillGapEntity[]> {
+    const position = await this.resolvePosition(userId);
+    if (!position) return [];
+    const targets = await this.targetLevels.targetsForPosition(position);
+    if (targets.size === 0) return [];
+
+    const [enrollments, allSkills, categoryLookupMap, flatBySkill, weightedBySkill] = await Promise.all([
+      this.enrollments.findAllForUser(userId),
+      this.competencySkillRepo.find(),
+      this.categoryLookup(),
+      this.coursesBySkill(),
+      this.skillMapping.allBySkill(),
+    ]);
+    const passedIds = new Set(enrollments.filter((e) => e.status === "passed").map((e) => e.courseId));
+    const skillIdByName = new Map(allSkills.map((s) => [s.name, s.skillId]));
+
+    const results: SkillGapEntity[] = [];
+    for (const [skillName, targetLevel] of targets) {
+      if (isKpiSemanticSkill(skillName)) continue;
+
+      const weights = weightedBySkill.get(skillName);
+      let proficiencyScore = weights ? this.weightedCourseRatio(weights, passedIds) : null;
+      if (proficiencyScore === null) {
+        const required = flatBySkill.get(skillName);
+        proficiencyScore =
+          required && required.length > 0
+            ? Math.round((required.filter((c) => passedIds.has(c.courseId)).length / required.length) * 100)
+            : null;
+      }
+      if (proficiencyScore === null) continue; // no course signal for this skill at all yet
+
+      results.push({
+        skillGapId: `computed:${userId}:${skillName}`, // computed on the fly, never persisted to skill_gaps — see findForUser
+        userId,
+        competencyId: skillIdByName.get(skillName) ?? skillName,
+        competencyName: skillName,
+        category: this.resolveCategory(skillName, categoryLookupMap),
+        proficiencyScore,
+        targetLevel,
+        gapScore: Math.max(0, targetLevel - proficiencyScore),
+      });
+    }
+    return results;
   }
 
   findForUser(userId: string): Promise<SkillGapEntity[]> {
@@ -326,13 +383,31 @@ export class SkillGapService {
   // Return an explicit unavailable state without an HR risk inference.
   async getSkillGapSummaryForTeam(managerId: string): Promise<TeamSkillGapSummary[]> {
     const members = await this.team.listTeam(managerId);
-    return members.map((member) => ({
-      userId: member.userId,
-      verificationStatus: "UNVERIFIED" as const,
-      worstGapScore: null,
-      bucket: null,
-      unavailableReason: "No AG25-certified skill evidence and approved aggregation policy are available.",
-    }));
+    return Promise.all(
+      members.map(async (member) => {
+        const gaps = await this.recomputeForUser(member.userId);
+        if (gaps.length === 0) {
+          return {
+            userId: member.userId,
+            verificationStatus: "UNVERIFIED" as const,
+            worstGapScore: null,
+            bucket: null,
+            unavailableReason: "ยังไม่มีตำแหน่งที่กำหนด Skill Target Level ไว้ หรือยังไม่มีคอร์สที่ผ่านซึ่งผูกกับทักษะใดเลย",
+          };
+        }
+        // Same >40 "worth flagging" threshold recommendCourses() above
+        // already uses for this exact field — one real number, bucketed
+        // for display, not a second scale invented just for this summary.
+        const worst = gaps.reduce((a, b) => (b.gapScore > a.gapScore ? b : a));
+        const bucket: TeamSkillGapSummary["bucket"] = worst.gapScore > 40 ? "สูง" : worst.gapScore >= 15 ? "ปานกลาง" : "ต่ำ";
+        return {
+          userId: member.userId,
+          verificationStatus: "VERIFIED" as const,
+          worstGapScore: worst.gapScore,
+          bucket,
+        };
+      })
+    );
   }
 
   // Executive Portal — real per-department Competency Framework rollup:
