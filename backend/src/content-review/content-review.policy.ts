@@ -1,3 +1,15 @@
+// Server-owned policy evidence; never accepted from a client checklist.
+export const ASSIGNED_ADMIN_REVIEW_POLICY_MARKER = "__assigned_admin_review_v1";
+
+export function hasAdminSelfReviewEvidence(review: {
+  checklist?: Record<string, boolean>; submittedAt?: Date | string; reviewedAt?: Date | string;
+}): boolean {
+  const submitted = new Date(review.submittedAt ?? "").getTime();
+  const reviewed = new Date(review.reviewedAt ?? "").getTime();
+  return review.checklist?.[ASSIGNED_ADMIN_REVIEW_POLICY_MARKER] === true &&
+    Number.isFinite(submitted) && Number.isFinite(reviewed) && reviewed >= submitted && reviewed <= Date.now();
+}
+
 export const REQUIRED_CONTENT_REVIEW_CHECKS = [
   "title_ok",
   "desc_ok",

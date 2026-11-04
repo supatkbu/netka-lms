@@ -1,6 +1,41 @@
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { CoursesService } from "./courses.module";
 import { ReleaseControlError } from "../release-control/release-control.types";
+import { REQUIRED_CONTENT_REVIEW_CHECKS } from "../content-review/content-review.policy";
+
+describe("assigned Admin self-review readiness", () => {
+  async function readiness(reviewPatch = {}, missingGate?: string) {
+    const checklist = { ...Object.fromEntries(REQUIRED_CONTENT_REVIEW_CHECKS.map((k) => [k, true])), legal_not_applicable: true, __assigned_admin_review_v1: true };
+    const service = makeService({
+      courseMetaRepo: { findOneBy: jest.fn().mockResolvedValue({ status: "ready", ownerUserId: "admin-1", version: "v1", objectives: "Learn", learningOutcome: "Install" }) },
+      chapterRepo: { find: jest.fn().mockResolvedValue([{ chapterId: "c" }]) }, lessonRepo: { find: jest.fn().mockResolvedValue([{ lessonId: "l", chapterId: "c" }]) },
+      contentFileRepo: { find: jest.fn().mockResolvedValue(missingGate === "content_files" ? [] : [{ lessonId: "l", published: true, status: "ready" }]) },
+      quizRepo: { findOneBy: jest.fn().mockResolvedValue(missingGate === "assessment" ? null : { status: "published", passScore: 70, questions: [{ questionText: "Q", choices: ["A", "B"], correctIndex: 0 }] }) },
+      practicalAssessmentRepo: { find: jest.fn().mockResolvedValue([]) },
+      skillWeightRepo: { find: jest.fn().mockResolvedValue(missingGate === "skill_mapping" ? [] : [{ skillName: "Install", weight: 100 }]) },
+      competencySkillRepo: { find: jest.fn().mockResolvedValue([{ name: "Install", competencyId: "s" }]) }, competencyRepo: { find: jest.fn().mockResolvedValue([{ competencyId: "s", status: "active" }]) },
+      courseSourceLinkRepo: { find: jest.fn().mockResolvedValue(missingGate === "source_links" ? [] : [{ sourceDocumentId: "d" }]) }, sourceDocumentRepo: { find: jest.fn().mockResolvedValue([{ sourceDocumentId: "d", status: "uploaded", isLatestVersion: true, storageKey: "source" }]) },
+      contentReviewRepo: { find: jest.fn().mockResolvedValue([{ status: "passed", reviewerId: "admin-1", reviewedBy: "admin-1", submittedBy: "admin-1", submittedAt: new Date(Date.now() - 10000), reviewedAt: new Date(), checklist, ...reviewPatch }]) }, publicationRepo: { count: jest.fn().mockResolvedValue(0) },
+    });
+    jest.spyOn(service as any, "checkReleaseDependencies").mockResolvedValue({ key: "release_dependencies", label: "Release evidence", ok: missingGate !== "release_dependencies" });
+    return service.checkPublishReadiness("1");
+  }
+  it("accepts a new assigned Admin self-review with server policy evidence", async () => {
+    expect((await readiness()).ready).toBe(true);
+  });
+  it("does not retroactively authorize unmarked legacy self-reviews", async () => {
+    const result = await readiness({ checklist: { ...Object.fromEntries(REQUIRED_CONTENT_REVIEW_CHECKS.map((k) => [k, true])), legal_not_applicable: true } });
+    expect(result.checks.find((c) => c.key === "reviewed")?.ok).toBe(false);
+  });
+  it.each([{ reviewedBy: "other-admin" }, { reviewedAt: undefined }, { reviewedAt: new Date(Date.now() + 86400000) }, { checklist: { __assigned_admin_review_v1: true } }])("fails closed on incomplete review evidence %j", async (patch) => {
+    expect((await readiness(patch)).checks.find((c) => c.key === "reviewed")?.ok).toBe(false);
+  });
+  it.each(["source_links", "content_files", "assessment", "skill_mapping", "release_dependencies"])("does not bypass %s after self approval", async (gate) => {
+    const result = await readiness({}, gate);
+    expect(result.ready).toBe(false);
+    expect(result.checks.find((c) => c.key === gate)?.ok).toBe(false);
+  });
+});
 
 describe("CoursesService.updateSkillTags", () => {
   function serviceWithRepo(repo: Record<string, jest.Mock>): CoursesService {

@@ -25,7 +25,8 @@ describe("BulkImportService.import", () => {
     } as any;
     const departments = { setUserDepartment: jest.fn().mockResolvedValue(undefined) } as any;
     const audit = { record: jest.fn().mockResolvedValue(undefined) } as any;
-    const service = new BulkImportService(orgUnitRepo, userOrgUnitRepo, jobRepo, keycloak, departments, audit);
+    const deletions = { getPending: jest.fn().mockResolvedValue(null) } as any;
+    const service = new BulkImportService(orgUnitRepo, userOrgUnitRepo, jobRepo, keycloak, departments, audit, deletions);
     return { service, orgUnitRepo, userOrgUnitRepo, jobRepo, keycloak, departments, audit };
   };
 

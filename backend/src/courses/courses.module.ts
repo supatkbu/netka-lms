@@ -36,7 +36,7 @@ import { CourseSourceLink } from "../library/course-source-link.entity";
 import { SourceDocument } from "../library/source-document.entity";
 import { ContentReview } from "../content-review/content-review.entity";
 import { assertSkillSemantic, isKpiSemanticSkill } from "../competency/skill-semantics";
-import { isReviewChecklistComplete } from "../content-review/content-review.policy";
+import { hasAdminSelfReviewEvidence, isReviewChecklistComplete } from "../content-review/content-review.policy";
 import { ReleaseControlModule } from "../release-control/release-control.module";
 import { ReleaseControlService } from "../release-control/release-control.service";
 import { FINAL_RELEASE_OWNER_AGENT, ReleaseControlError } from "../release-control/release-control.types";
@@ -632,7 +632,7 @@ export class CoursesService {
     // ในหน้า admin/courses) ทำได้ตรงๆ ผ่าน endpoint นี้ ข้ามเช็คลิสต์ไปเลย —
     // ปิดช่องโหว่นั้นด้วยการบังคับให้ไปทาง POST /courses/:id/publish แทน
     if (status === "ready") {
-      throw new BadRequestException("Ready status may only be set by an approved independent content review");
+      throw new BadRequestException("Ready status may only be set by an approved assigned content review");
     }
     if (status === "published") {
       throw new BadRequestException('เผยแพร่รายวิชาต้องผ่าน POST /courses/:id/publish (ผ่านเช็คลิสต์ความครบถ้วนก่อน) ไม่ใช่ตั้งสถานะตรงๆ');
@@ -741,7 +741,8 @@ export class CoursesService {
     const latestReview = latestReviews[0];
     const validReview = !!latestReview && latestReview.status === "passed" &&
       !!latestReview.reviewerId && latestReview.reviewedBy === latestReview.reviewerId &&
-      latestReview.submittedBy !== latestReview.reviewerId && latestReview.reviewerId !== meta?.ownerUserId &&
+      ((latestReview.submittedBy !== latestReview.reviewerId && latestReview.reviewerId !== meta?.ownerUserId) ||
+        hasAdminSelfReviewEvidence(latestReview)) &&
       isReviewChecklistComplete(latestReview.checklist);
     const releaseVersion = meta && priorPublicationCount > 0 ? this.bumpMinorVersion(meta.version) : meta?.version;
     const releaseCheck = meta && releaseVersion
@@ -750,7 +751,7 @@ export class CoursesService {
 
     const checks: PublishReadinessCheck[] = [
       { key: "objectives", label: "Course objectives and learning outcomes are complete", ok: !!meta?.objectives?.trim() && !!meta?.learningOutcome?.trim() },
-      { key: "reviewed", label: "Assigned independent reviewer approved a complete checklist", ok: meta?.status === "ready" && validReview },
+      { key: "reviewed", label: "Assigned Admin reviewer approved a complete checklist", ok: meta?.status === "ready" && validReview },
       { key: "modules_lessons", label: "Every module contains at least one lesson", ok: everyChapterHasLesson },
       { key: "content_files", label: "Every lesson has published, ready, unexpired content", ok: everyLessonHasValidContent },
       { key: "source_links", label: "Course source links resolve to current, safe source records", ok: validSourceLinks },

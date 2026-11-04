@@ -20,7 +20,7 @@ describe("EnrollmentsController identity boundary", () => {
     expect(service.create).toHaveBeenCalledWith(expect.objectContaining({
       userId: "learner-1", courseId: "course-1", type: "self",
       assignedBy: undefined, dueDate: undefined,
-    }));
+    }), false);
   });
 
   it("allows an Admin view-as request to name the explicit target user", () => {
@@ -28,7 +28,23 @@ describe("EnrollmentsController identity boundary", () => {
     controller.create({ userId: "target-employee", courseId: "course-1", type: "self" } as any, {
       user: { sub: "admin-1", roles: ["admin"] },
     });
-    expect(service.create).toHaveBeenCalledWith(expect.objectContaining({ userId: "target-employee", type: "self" }));
+    expect(service.create).toHaveBeenCalledWith(expect.objectContaining({ userId: "target-employee", type: "self" }), false);
+  });
+
+  it.each([undefined, "admin-1"])("allows lock bypass only for Admin self-enrollment with target %s", (userId) => {
+    const { controller, service } = makeController();
+    controller.create({ userId, courseId: "course-1" } as any, {
+      user: { sub: "admin-1", roles: ["admin"] },
+    });
+    expect(service.create).toHaveBeenCalledWith(expect.objectContaining({ userId: "admin-1", type: "self" }), true);
+  });
+
+  it("does not let a manager request Admin lock bypass", () => {
+    const { controller, service } = makeController();
+    controller.create({ userId: "other-user", courseId: "course-1", bypassLocks: true } as any, {
+      user: { sub: "manager-1", roles: ["manager"] },
+    });
+    expect(service.create).toHaveBeenCalledWith(expect.objectContaining({ userId: "manager-1", type: "self" }), false);
   });
 
   it("uses the authenticated learner when the list query omits userId", () => {

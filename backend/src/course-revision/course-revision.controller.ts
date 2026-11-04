@@ -46,8 +46,8 @@ export class CourseRevisionController {
   }
 
   @Post(":id/submit-review")
-  submitForReview(@Param("id") id: string, @Body() dto: SubmitReviewDto) {
-    return this.service.submitForReview(id, dto.reviewerId, dto.reviewerDisplayName);
+  submitForReview(@Param("id") id: string, @Body() dto: SubmitReviewDto, @Req() req: any) {
+    return this.service.submitForReview(id, dto.reviewerId, dto.reviewerDisplayName, req.user?.sub, req.user?.name);
   }
 
   @Post(":id/publish")

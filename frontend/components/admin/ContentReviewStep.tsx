@@ -84,6 +84,11 @@ export function ContentReviewStep({
 
   const latestReview = history[0] ?? null;
   const pendingReview = latestReview?.status === "pending" ? latestReview : null;
+  const isSelfReview = (review: ContentReview) => {
+    const actorId = review.status === "pending" ? review.reviewerId : review.reviewedBy;
+    return !!actorId && (actorId === review.submittedBy || actorId === course?.ownerUserId);
+  };
+  const selectedSelfReview = !!reviewerId.trim() && reviewerId.trim() === course?.ownerUserId;
 
   // Workflow 30 ขั้นตอน "ส่ง Review" (รอบแรก) / "ส่ง Review ใหม่" (หลังแก้ไข
   // จาก Revision Required) — ปุ่มเดียวกัน สร้างรอบใหม่เสมอ
@@ -217,7 +222,7 @@ export function ContentReviewStep({
                     <input
                       value={reviewerId}
                       onChange={(e) => setReviewerId(e.target.value)}
-                      placeholder="Manager / Admin"
+                      placeholder="Admin (Keycloak user id)"
                       className="rounded-lg border border-gray-200 px-3 py-2 text-[13px]"
                       style={{ width: 260 }}
                     />
@@ -230,6 +235,7 @@ export function ContentReviewStep({
                     {submittingReview ? "กำลังส่ง..." : history.length === 0 ? "ส่ง Review" : "ส่ง Review ใหม่"}
                   </button>
                 </div>
+                {selectedSelfReview && <div role="alert" className="text-[11px] text-amber mt-2">ตรวจงานตนเอง: Admin ต้องเป็นผู้ตรวจที่มอบหมายและตรวจหลักฐานครบทุกข้อ ระบบจะบันทึกบัญชีผู้อนุมัติจริง</div>}
                 {submitError && <div className="text-[11px] text-red mt-1.5">{submitError}</div>}
               </>
             )}
@@ -238,6 +244,7 @@ export function ContentReviewStep({
           {/* Workflow 30 ขั้นตอน "ตรวจเนื้อหา" -> "ผล Review" — ต่อรอบที่ pending เท่านั้น */}
           {pendingReview && (
             <>
+              {isSelfReview(pendingReview) && <div role="alert" className="text-[11px] text-amber">ตรวจงานตนเอง: ผู้ตรวจที่มอบหมายเป็นเจ้าของวิชาหรือผู้ส่งตรวจ ต้องตรวจหลักฐานจริงครบทุกข้อ</div>}
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <div className="text-[12.5px] font-bold text-ink">Checklist ตรวจสอบเนื้อหา (รอบที่ {pendingReview.roundNumber})</div>
@@ -344,6 +351,7 @@ export function ContentReviewStep({
                   <div key={r.reviewId} className="rounded-lg bg-surface px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap">
                     <div className="text-[12px]">
                       <span className="font-semibold text-ink">รอบที่ {r.roundNumber}</span>
+                      {isSelfReview(r) && <span className="ml-2 text-amber">ตรวจงานตนเอง (Admin self-review)</span>}
                       <span className="text-muted"> — ส่งโดย {r.submittedByDisplayName ?? r.submittedBy} เมื่อ {formatDate(r.submittedAt)}</span>
                       {r.reviewerDisplayName && <span className="text-muted"> · Reviewer: {r.reviewerDisplayName}</span>}
                       {r.reviewedAt && (
