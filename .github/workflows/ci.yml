@@ -1,3 +1,4 @@
+# Runs on every push/PR; first registered with GitHub Actions on 2026-11-05 (no runs existed before).
 name: CI
 
 on:
