@@ -24,7 +24,8 @@ New-Item -ItemType Directory -Path $backup | Out-Null
 foreach ($k in $keys) {
     $path = Join-Path $ssh $k
     Copy-Item $path (Join-Path $backup $k)
-    & ssh-keygen.exe -p -f $path -P '' -N $a | Out-Null
+    # '""' (not '') because Windows PowerShell 5.1 drops an empty-string argument to native programs
+    & ssh-keygen.exe -p -f $path -P '""' -N $a | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "ssh-keygen failed for $k (restore from $backup)" }
     & ssh-add.exe $path
 }
