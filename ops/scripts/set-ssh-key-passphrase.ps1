@@ -27,7 +27,8 @@ foreach ($k in $keys) {
     # '""' (not '') because Windows PowerShell 5.1 drops an empty-string argument to native programs
     & ssh-keygen.exe -p -f $path -P '""' -N $a | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "ssh-keygen failed for $k (restore from $backup)" }
-    & ssh-add.exe $path
+    # Full path: Git for Windows puts its own ssh-add first on PATH, and that one cannot reach the Windows ssh-agent.
+    & "$env:SystemRoot\System32\OpenSSH\ssh-add.exe" $path
 }
 Write-Host "Done. Unencrypted backups are in $backup - delete that folder once you have confirmed ssh works."
 Write-Host 'Test: ssh nks-lms-proxy hostname'
