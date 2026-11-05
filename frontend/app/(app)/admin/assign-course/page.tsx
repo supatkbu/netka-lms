@@ -50,6 +50,9 @@ export default function AdminAssignCoursePage() {
   const [assignedEnrollments, setAssignedEnrollments] = useState<Enrollment[]>([]);
   const [loadingAssigned, setLoadingAssigned] = useState(false);
   const [cancelingAssignmentId, setCancelingAssignmentId] = useState<string | null>(null);
+  const [editingEnrollmentId, setEditingEnrollmentId] = useState<string | null>(null);
+  const [editDueDate, setEditDueDate] = useState("");
+  const [savingDueDate, setSavingDueDate] = useState(false);
 
   const loadAssigned = async (adminId: string) => {
     setLoadingAssigned(true);
@@ -85,6 +88,31 @@ export default function AdminAssignCoursePage() {
       setResult(`ยกเลิกไม่สำเร็จ: ${err.message}`);
     } finally {
       setCancelingAssignmentId(null);
+    }
+  };
+
+  const handleSaveDueDate = async (enrollmentId: string) => {
+    if (!editDueDate) {
+      setResult("กรุณาเลือกวันครบกำหนด");
+      return;
+    }
+    setSavingDueDate(true);
+    try {
+      await api.enrollments.updateDueDate(enrollmentId, editDueDate);
+      setAssignedEnrollments((current) =>
+        current.map((enrollment) =>
+          enrollment.enrollmentId === enrollmentId
+            ? { ...enrollment, dueDate: editDueDate }
+            : enrollment
+        )
+      );
+      setEditingEnrollmentId(null);
+      setEditDueDate("");
+      setResult("แก้ไขวันครบกำหนดเรียบร้อยแล้ว");
+    } catch (err: any) {
+      setResult(`แก้ไขวันครบกำหนดไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setSavingDueDate(false);
     }
   };
 
@@ -310,7 +338,48 @@ export default function AdminAssignCoursePage() {
                         {en.assignmentType === "recommended" ? "แนะนำ" : "บังคับ"}
                       </Pill>
                     </td>
-                    <td className="py-2 pr-2 text-muted">{en.dueDate ? new Date(en.dueDate).toLocaleDateString("th-TH") : "-"}</td>
+                    <td className="py-2 pr-2 text-muted">
+                      {editingEnrollmentId === en.enrollmentId ? (
+                        <div className="flex min-w-[210px] items-center gap-1.5">
+                          <ThaiDateInput
+                            aria-label={`วันครบกำหนดใหม่ของ ${en.userDisplayName ?? userNameById.get(en.userId) ?? en.userId}`}
+                            value={editDueDate}
+                            onChange={(event) => setEditDueDate(event.target.value)}
+                            className="min-w-[120px] rounded border border-gray-200 px-2 py-1 text-xs"
+                            required
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSaveDueDate(en.enrollmentId)}
+                            disabled={savingDueDate || !editDueDate}
+                            className="text-[12px] font-semibold text-teal disabled:opacity-50"
+                          >
+                            บันทึก
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setEditingEnrollmentId(null); setEditDueDate(""); }}
+                            disabled={savingDueDate}
+                            className="text-[12px] text-muted disabled:opacity-50"
+                          >
+                            ยกเลิก
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <span>{en.dueDate ? new Date(`${en.dueDate.slice(0, 10)}T12:00:00+07:00`).toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok" }) : "-"}</span>
+                          {(en.status === "in-progress" || en.status === "overdue") && (
+                            <button
+                              type="button"
+                              onClick={() => { setEditingEnrollmentId(en.enrollmentId); setEditDueDate(en.dueDate?.slice(0, 10) ?? ""); }}
+                              className="text-[12px] font-semibold text-teal"
+                            >
+                              แก้ไข
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </td>
                     <td className="py-2 pr-2 text-muted">{en.createdAt ? new Date(en.createdAt).toLocaleDateString("th-TH") : "-"}</td>
                     <td className="py-2 pr-2 text-right">
                       {cancelable && en.assignmentId && (

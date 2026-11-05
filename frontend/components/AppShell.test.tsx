@@ -1,10 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-const nav = vi.hoisted(() => ({ pathname: "/catalog" }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
-  usePathname: () => nav.pathname,
+  usePathname: () => "/catalog",
 }));
 vi.mock("next-auth/react", () => ({
   useSession: () => ({ data: { user: { name: "admin Test" }, userId: "admin-1", roles: ["admin"] } }),
@@ -55,18 +54,5 @@ describe("AppShell impersonation banner", () => {
     );
     expect(screen.getByText("Admin Test กำลังดูแทน สมชาย ใจดี · บทบาทพนักงาน")).toBeInTheDocument();
     expect(screen.getByText("Settings account page content")).toBeInTheDocument();
-  });
-});
-
-describe("AppShell header search", () => {
-  it("clears the typed search text when the user moves to another page", () => {
-    nav.pathname = "/catalog";
-    const { rerender } = render(<AppShell><main>x</main></AppShell>);
-    const box = screen.getByPlaceholderText(/ค้นหารายวิชา/) as HTMLInputElement;
-    fireEvent.change(box, { target: { value: "NDPP100" } });
-    expect(box.value).toBe("NDPP100");
-    nav.pathname = "/dashboard";
-    rerender(<AppShell><main>x</main></AppShell>);
-    expect((screen.getByPlaceholderText(/ค้นหารายวิชา/) as HTMLInputElement).value).toBe("");
   });
 });

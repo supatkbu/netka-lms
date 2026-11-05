@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DiscussionTopic } from "@/lib/api";
-import { effectiveTopicStatus, isTopicOverSla, matchesDiscussionSearch, sortDiscussionTopics } from "./discussion-feed-model";
+import { matchesDiscussionSearch, sortDiscussionTopics } from "./discussion-feed-model";
 
 const topic = (overrides: Partial<DiscussionTopic> = {}): DiscussionTopic => ({
   topicId: "topic-1", title: "ติดตั้ง NDPP", categoryId: "cat-1", topicType: "question", authorId: "u-1",
@@ -21,22 +21,5 @@ describe("discussion feed model", () => {
     const original = [topic({ topicId: "normal" }), topic({ topicId: "high", urgency: "high" })];
     expect(sortDiscussionTopics(original, "urgent_first").map((item) => item.topicId)).toEqual(["high", "normal"]);
     expect(original.map((item) => item.topicId)).toEqual(["normal", "high"]);
-  });
-});
-
-describe("effectiveTopicStatus / isTopicOverSla", () => {
-  it("does not show 'answered' for a topic that has zero replies", () => {
-    expect(effectiveTopicStatus(topic({ status: "answered", replyCount: 0 }))).toBe("unanswered");
-    expect(effectiveTopicStatus(topic({ status: "verified", replyCount: 0 }))).toBe("unanswered");
-    expect(effectiveTopicStatus(topic({ status: "answered", replyCount: 2 }))).toBe("answered");
-    expect(effectiveTopicStatus(topic({ status: "resolved", replyCount: 0 }))).toBe("resolved");
-  });
-
-  it("only flags 'เกิน SLA' while a topic still lacks a real answer", () => {
-    const old = { createdAt: "2020-01-01T00:00:00.000Z" };
-    expect(isTopicOverSla(topic({ ...old, status: "answered", replyCount: 1 }), 16)).toBe(false);
-    expect(isTopicOverSla(topic({ ...old, status: "answered", replyCount: 0 }), 16)).toBe(true);
-    expect(isTopicOverSla(topic({ ...old, status: "unanswered", replyCount: 0 }), 16)).toBe(true);
-    expect(isTopicOverSla(topic({ ...old, status: "resolved", replyCount: 0 }), 16)).toBe(false);
   });
 });

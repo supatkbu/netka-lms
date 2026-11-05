@@ -222,7 +222,7 @@ export default function ProgramCurriculumPage() {
                         )}
                         {i < t.courses.length - 1 && (
                           <div className="flex justify-center py-1">
-                            <ArrowRight size={13} className="text-gray-300 rotate-90" />
+                            <ArrowRight size={13} className="text-gray-500 rotate-90" />
                           </div>
                         )}
                       </div>

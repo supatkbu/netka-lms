@@ -109,7 +109,7 @@ export function CompetencyTagStep({
         ))}
         <button
           onClick={addSkill}
-          className="text-[11.5px] font-bold px-3 py-1 rounded-full bg-line text-muted"
+          className="text-[11.5px] font-bold px-3 py-1 rounded-full bg-line text-ink"
         >
           + เพิ่มทักษะ
         </button>

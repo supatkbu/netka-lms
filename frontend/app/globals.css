@@ -186,3 +186,9 @@ body {
 .dark img[src$="netka-logo.png"] {
   filter: invert(1) hue-rotate(180deg);
 }
+
+/* Dark mode: status fills (--c-red/ok/amber) are light tints, so white text on them
+   drops to ~2:1. Switch the label to the page colour wherever a status fill carries .text-white. */
+.dark :is(.bg-red, .bg-ok, .bg-amber, [style*="background: rgb(var(--c-red))"], [style*="background: rgb(var(--c-ok))"], [style*="background: rgb(var(--c-amber))"]).text-white {
+  color: rgb(var(--c-page));
+}

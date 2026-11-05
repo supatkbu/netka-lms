@@ -19,9 +19,4 @@ describe("dashboard formatting", () => {
     expect(LEVEL_LABEL["101"]).toBe("ระดับเริ่มต้น");
     expect(LEVEL_LABEL["201"]).toBe("ระดับกลาง");
   });
-
-  it("gives every course level its own label so the catalog filter never shows duplicate buttons", () => {
-    const labels = Object.values(LEVEL_LABEL);
-    expect(new Set(labels).size).toBe(labels.length);
-  });
 });

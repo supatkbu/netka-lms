@@ -55,6 +55,7 @@ type DisplayLesson = {
   // static `preview` boolean above instead.
   lessonId?: string;
   previewFileId?: string;
+  previewFiles?: { contentFileId: string; label: string }[];
 };
 
 type DisplaySection = { title: string; count: number; time?: string; lessons: DisplayLesson[] };
@@ -142,6 +143,8 @@ export interface CourseDetailDemoProps {
   // already fetches (listFilesForCourse / practical.listForCourse), passed
   // through here rather than re-fetched.
   contentFiles?: ContentFile[];
+  /** Admin/reviewer preview may open every course file without changing learner progress. */
+  canPreviewAllContent?: boolean;
   practicalAssessments?: PracticalAssessment[];
   // Real enroll/withdraw wiring — same api.enrollments.create/withdraw calls
   // and state pattern as course/[id]/page.tsx's handleEnroll/handleWithdraw,
@@ -213,6 +216,19 @@ export interface CourseDetailDemoProps {
   onRatingValueChange?: (value: number) => void;
   onRatingCommentChange?: (value: string) => void;
   onSubmitRating?: () => void;
+}
+
+export function selectPreviewFileId(
+  contentFiles: ContentFile[],
+  lessonId: string,
+  canPreviewAllContent = false
+): string | undefined {
+  const lessonFiles = contentFiles.filter((file) => file.lessonId === lessonId);
+  if (canPreviewAllContent) {
+    return (lessonFiles.find((file) => file.contentType === "Video") ?? lessonFiles[0])
+      ?.contentFileId;
+  }
+  return lessonFiles.find((file) => file.isFreePreview)?.contentFileId;
 }
 
 function minutesLabel(totalMinutes: number): string | undefined {
@@ -303,7 +319,20 @@ function SectionAccordion({
               >
                 <div className="flex items-center gap-2.5">
                   📄 <span>{l.name}</span>
-                  {l.previewFileId ? (
+                  {l.previewFiles?.length ? (
+                    <span className="inline-flex flex-wrap gap-2">
+                      {l.previewFiles.map((file) => (
+                        <button
+                          key={file.contentFileId}
+                          onClick={() => onPreviewLesson?.(file.contentFileId)}
+                          disabled={previewLoadingFileId === file.contentFileId}
+                          className="text-teal-700 font-semibold underline text-xs cursor-pointer disabled:opacity-50"
+                        >
+                          {previewLoadingFileId === file.contentFileId ? "กำลังเปิด..." : file.label}
+                        </button>
+                      ))}
+                    </span>
+                  ) : l.previewFileId ? (
                     <button
                       onClick={() => onPreviewLesson?.(l.previewFileId!)}
                       disabled={previewLoadingFileId === l.previewFileId}
@@ -361,8 +390,15 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
         name: l.title,
         time: l.durationMinutes ? minutesLabel(l.durationMinutes) : undefined,
         lessonId: l.lessonId,
-        previewFileId: contentFilesForPreview.find((f) => f.lessonId === l.lessonId && f.isFreePreview)
-          ?.contentFileId,
+        previewFileId: selectPreviewFileId(contentFilesForPreview, l.lessonId, !!props.canPreviewAllContent),
+        previewFiles: props.canPreviewAllContent
+          ? contentFilesForPreview
+              .filter((file) => file.lessonId === l.lessonId)
+              .map((file) => ({
+                contentFileId: file.contentFileId,
+                label: file.contentType === "Video" ? "ดูวิดีโอ" : `ดูเอกสาร: ${file.title}`,
+              }))
+          : undefined,
       })),
     };
   });
@@ -396,7 +432,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
     ? [
         [String(sortedChapters.length), "บท"],
         [String(totalRealLessons), "บทเรียน"],
-        [durationLabel, "เวลาเรียนรวม"],
+        [durationLabel, "เวลาเรียนโดยประมาณ"],
         ["🏆", "มีใบประกาศนียบัตร"],
       ]
     : [
@@ -427,7 +463,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
   const includesItems = real
     ? [
         { icon: Play, text: `วิดีโอบทเรียน ${videoCount} คลิป` },
-        { icon: Clock, text: `เรียนได้ตามเวลาที่สะดวก รวม ${durationLabel}` },
+        { icon: Clock, text: `เวลาเรียนโดยประมาณ ${durationLabel} (รวมบทเรียนและกิจกรรม)` },
         { icon: ClipboardCheck, text: `งานปฏิบัติ (Lab/Assignment) ${practicalCount} ชิ้น` },
         { icon: FileText, text: `เอกสารประกอบการเรียน ${documentCount} ไฟล์` },
         { icon: CheckCircle2, text: `แบบทดสอบท้ายรายวิชา (เกณฑ์ผ่าน ${course!.passScore ?? 70}%)` },

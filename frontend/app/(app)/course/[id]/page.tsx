@@ -32,7 +32,7 @@ export default function CourseDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const { data: session } = useSession();
-  const { userId, selectedEmployee, isPreviewing } = useEffectiveUserId();
+  const { userId, selectedEmployee, isPreviewing, isAdmin } = useEffectiveUserId();
   const { confirm, confirmDialog } = useConfirm();
   const effectiveDisplayName = selectedEmployee?.userDisplayName ?? session?.user?.name ?? undefined;
 
@@ -334,6 +334,7 @@ export default function CourseDetailPage() {
       ratingSummary={ratingSummary}
       myRating={myRating}
       contentFiles={contentFiles}
+      canPreviewAllContent={isAdmin && !isPreviewing}
       practicalAssessments={practicalAssessments}
       enrollment={enrollment}
       courseProgress={courseProgress}

@@ -18,7 +18,7 @@ export default function AdminSettingsPage() {
 
   const [orgName, setOrgName] = useState("");
   const [orgLogoUrl, setOrgLogoUrl] = useState("");
-  const [primaryColor, setPrimaryColor] = useState("rgb(var(--c-ink))");
+  const [primaryColor, setPrimaryColor] = useState("#14213D");
   const [notifyInApp, setNotifyInApp] = useState(true);
   const [notifyEmail, setNotifyEmail] = useState(false);
   const [notifyLine, setNotifyLine] = useState(false);

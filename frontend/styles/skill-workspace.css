@@ -132,6 +132,11 @@
   color: var(--sw-muted);
 }
 
+/* legend sits on the page background (not a white card), so it needs a lighter muted in dark mode */
+.dark .sw-radar-legend {
+  color: rgb(var(--c-muted));
+}
+
 .sw-radar-legend-dot {
   display: inline-block;
   width: 8px;

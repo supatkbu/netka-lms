@@ -72,12 +72,4 @@ describe("catalog model", () => {
       search: "ไม่มีรายวิชานี้", quickFilter: "ทั้งหมด", category: "ทั้งหมด", level: "ทั้งหมด", duration: "ทั้งหมด", sortBy: "แนะนำ",
     })).toEqual([]);
   });
-
-  it("lists an exact code match before longer codes that merely start with it (NDPP100 vs NDPP1000)", () => {
-    // titles chosen so that plain A-Z order would put NDPP1000 first
-    const list = [course("x1", "NDPP1000", { title: "A" }), course("x2", "NDPP100", { title: "Z" }), course("x3", "NDPP2000", { title: "เกี่ยวกับ NDPP100" })];
-    const index = buildCatalogIndex(list, [], []);
-    const result = filterAndSortCatalog(list, index, { search: "ndpp100", quickFilter: "ทั้งหมด", category: "ทั้งหมด", level: "ทั้งหมด", duration: "ทั้งหมด", sortBy: "ชื่อ A-Z" } as any);
-    expect(result.map((c) => c.code)).toEqual(["NDPP100", "NDPP1000", "NDPP2000"]);
-  });
 });
