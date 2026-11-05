@@ -1,5 +1,12 @@
 # Admin approval release handoff — 2026-11-04
 
+## Latest confirmed progress (supersedes historical blockers below)
+
+- Local Git now confirms commit `59af0ed` (`feat(review): allow assigned admin self-approval with audit evidence`).
+- User's terminal successfully returned hostnames for both nks-lms-app and nks-lms-proxy. This is not proof of connectivity from the sandbox session.
+- User supplied current `docker service ls`: netka_backend is 1/1 with netka-lms-backend:health-0652a65; netka_frontend is 1/1 with netka-lms-frontend:nlg-adminpreview4-20261104. These are tag references, not captured image digests or proof of image retention/health.
+- New release is not deployed. Remote build baselines, fresh backup/isolated restore, retained rollback images and image digests still need verification before any service update.
+
 ## Authorization and status
 
 User authorized the next release steps: scoped commit, build, backup/isolated restore and production deploy. No course approval/publication is authorized by this release operation.
