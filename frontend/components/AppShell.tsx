@@ -170,6 +170,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     ? "admin"
     : "employee";
   const effectiveUser = useEffectiveUserId(activeTab === "employee");
+  const { selected: selectedPreview, setSelected: setSelectedPreview } = effectiveUser;
   useEffect(() => {
     // previewState.selected is a module-level singleton that only gets
     // cleared by the explicit "exit view-as" button (see onExit below). If
@@ -179,10 +180,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     // on /admin is an implicit exit signal: clear it here too so a later
     // trip back to an employee-tab page doesn't silently resurrect
     // impersonation for whichever employee was last selected.
-    if (activeTab === "admin" && effectiveUser.selected) {
-      effectiveUser.setSelected(null);
+    if (activeTab === "admin" && selectedPreview) {
+      setSelectedPreview(null);
     }
-  }, [activeTab, effectiveUser.selected, effectiveUser.setSelected]);
+  }, [activeTab, selectedPreview, setSelectedPreview]);
   const viewedUserName =
     activeTab === "employee"
       ? effectiveUser.previewContext?.subjectName ?? session?.user?.name ?? "-"

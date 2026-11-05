@@ -39,6 +39,8 @@ export function DepartmentSkillOverview({ departments = DEPARTMENTS as string[] 
     return () => {
       cancelled = true;
     };
+    // Re-fetch only when the picked department changes; `departments` is read as a one-off for the auto-advance.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [department]);
 
   const risky = data?.skills.filter((s) => s.atRisk) ?? [];
