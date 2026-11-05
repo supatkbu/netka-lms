@@ -1,7 +1,7 @@
 // Ported from mockup/src/App.jsx's Pill.
 
 const TONES = {
-  neutral: "bg-line text-muted",
+  neutral: "bg-line text-ink",
   amber: "bg-amberbg text-amberfg",
   teal: "bg-tealbg text-teal",
   red: "bg-redbg text-red",

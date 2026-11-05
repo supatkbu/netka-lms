@@ -276,7 +276,7 @@ export default function CertificatesPage() {
         </div>
       ) : filtered.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-gray-300 bg-white text-center text-muted text-[13px] py-16">
-          <Award size={28} className="mx-auto mb-3 text-gray-300" />
+          <Award size={28} className="mx-auto mb-3 text-gray-500" />
           {certificates.length === 0 ? (
             <>
               {subjectName ? `${subjectName} ยังไม่มีใบประกาศนียบัตร` : "ยังไม่มีใบประกาศนียบัตร"} — ผู้เรียนต้องผ่านเงื่อนไขของรายวิชาให้ครบ (แบบทดสอบท้ายบท

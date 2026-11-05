@@ -150,7 +150,7 @@
   --c-gray-100: 17 24 39;
   --c-gray-200: 55 65 81; /* dark: was 31 41 55 — card borders vanished into the background (UI test P3-02) */
   --c-gray-300: 75 85 99; /* dark: was 55 65 81 — keeps the scale ordered (hover border stays lighter than the resting border) */
-  --c-gray-400: 75 85 99;
+  --c-gray-400: 107 114 128;
   --c-gray-500: 107 114 128;
   --c-gray-600: 156 163 175;
   --c-gray-700: 209 213 219;

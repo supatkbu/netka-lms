@@ -7,7 +7,7 @@ import { CourseStatus } from "@/lib/api";
 // dashboard summary (app/(app)/admin) and the full course list
 // (app/(app)/admin/courses) so the two never drift out of sync.
 export const STATUS_META: Record<CourseStatus, { label: string; text: string; bg: string }> = {
-  draft: { label: "ร่าง", text: "rgb(var(--c-muted))", bg: "rgb(var(--c-line))" },
+  draft: { label: "ร่าง", text: "rgb(var(--c-ink))", bg: "rgb(var(--c-line))" },
   review: { label: "รอตรวจสอบ", text: "rgb(var(--c-amber))", bg: "rgb(var(--c-amberbg))" },
   ready: { label: "พร้อมเผยแพร่", text: "rgb(var(--c-ok))", bg: "rgb(var(--c-okbg))" },
   published: { label: "เผยแพร่แล้ว", text: "rgb(var(--c-ok))", bg: "rgb(var(--c-okbg))" },
