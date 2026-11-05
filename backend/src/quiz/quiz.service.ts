@@ -1,15 +1,10 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { In, MoreThan, Repository } from "typeorm";
-import { join } from "path";
-// pdfkit's type declarations use `export =` (CommonJS) — see
-// certificates.service.ts's identical comment on generatePdf() for why this
-// needs `import ... = require(...)` rather than a normal ES import under
-// this backend's tsconfig (no esModuleInterop).
-import PDFDocument = require("pdfkit");
+import { MoreThan, Repository } from "typeorm";
 import { Quiz, QuizPublishStatus, QuizQuestion } from "./quiz.entity";
 import { QuizAttempt } from "./quiz-attempt.entity";
 import { PresentedQuestion, QuizAttemptDraft } from "./quiz-attempt-draft.entity";
+import { QuizSetAssignment } from "./quiz-set-assignment.entity";
 import { EnrollmentsService } from "../enrollments/enrollments.service";
 import { CertificatesService } from "../certificates/certificates.service";
 import { ContentService } from "../content/content.service";
@@ -24,34 +19,6 @@ import { NotificationsService } from "../notifications/notifications.service";
 // Only needs a read (Workflow 29's "ตรวจ Manager Approval ถ้ากำหนด" gate),
 // not the rest of ProgressService.
 import { ManagerCourseEvaluation } from "../progress/manager-course-evaluation.entity";
-
-// "ผลการสอบ" PDF export — same embedded-Thai-font PDFKit approach as
-// CertificatesService.generatePdf (this backend's node:20-alpine image has
-// no Thai glyphs in any built-in PDF font). Local to this service rather
-// than a shared module since certificates.service.ts's own constants aren't
-// exported anywhere either — this is the second, not the first, use of this
-// pattern in the codebase.
-const PDF_INK = "#252525";
-const PDF_MUTED = "#6B7280";
-const PDF_PASS = "#0F766E";
-const PDF_FAIL = "#B83B3B";
-const PDF_FONT_DIR = join(__dirname, "..", "assets", "fonts");
-const PDF_THAI_REGULAR = join(PDF_FONT_DIR, "IBMPlexSansThai-Regular.ttf");
-const PDF_THAI_BOLD = join(PDF_FONT_DIR, "IBMPlexSansThai-Bold.ttf");
-
-// One row per course this user has ANY quiz attempt in — powers the admin
-// employee-profile "ผลการสอบ" card, the learner's own results widget, and
-// the PDF export of the same data (see QuizService.getResultsForUser).
-export interface QuizResultRow {
-  courseId: string;
-  courseTitle: string;
-  courseCode?: string;
-  score: number;
-  passScore: number;
-  passed: boolean;
-  attemptedAt: Date;
-  attemptsCount: number;
-}
 
 export interface QuizSettings {
   chapterId?: string;
@@ -88,6 +55,7 @@ export class QuizService {
     @InjectRepository(Quiz) private quizRepo: Repository<Quiz>,
     @InjectRepository(QuizAttempt) private attemptRepo: Repository<QuizAttempt>,
     @InjectRepository(QuizAttemptDraft) private draftRepo: Repository<QuizAttemptDraft>,
+    @InjectRepository(QuizSetAssignment) private setAssignmentRepo: Repository<QuizSetAssignment>,
     @InjectRepository(ManagerCourseEvaluation) private managerEvalRepo: Repository<ManagerCourseEvaluation>,
     private enrollments: EnrollmentsService,
     private certificates: CertificatesService,
@@ -204,148 +172,6 @@ export class QuizService {
     return this.quizRepo.findOneBy({ courseId });
   }
 
-  // Richer companion to getBestScoresForUser above — one row per course
-  // this user has ANY quiz attempt in, with the course title, the SAME
-  // effective pass/fail submit()/correctAttempt() would report (not just
-  // raw latest-attempt data), and when it was attempted. Kept as a new
-  // method (not a change to getBestScoresForUser's existing bare
-  // courseId->score map) since something else may already depend on that
-  // route's current shape.
-  async getResultsForUser(userId: string): Promise<QuizResultRow[]> {
-    const attempts = await this.attemptRepo.find({ where: { userId }, order: { attemptedAt: "DESC" } });
-    if (attempts.length === 0) return [];
-
-    const courseIds = Array.from(new Set(attempts.map((a) => a.courseId)));
-    const [quizzes, courseResults] = await Promise.all([
-      this.quizRepo.find({ where: { courseId: In(courseIds) } }),
-      // Best-effort — a course whose Moodle shell was since deleted/renamed
-      // still gets a row (falling back to the raw courseId as the title
-      // below) rather than dropping the learner's real attempt history.
-      Promise.all(courseIds.map((id) => this.courses.get(id).catch(() => null))),
-    ]);
-    const quizByCourseId = new Map(quizzes.map((q) => [q.courseId, q]));
-    const courseById = new Map(courseIds.map((id, i) => [id, courseResults[i]]));
-
-    return courseIds
-      .map((courseId) => {
-        // `attempts` is already DESC by attemptedAt from the query above —
-        // filtering preserves that relative order, so courseAttempts[0] is
-        // this course's most recent attempt without a second sort.
-        const courseAttempts = attempts.filter((a) => a.courseId === courseId);
-        const quiz = quizByCourseId.get(courseId);
-        const passScore = quiz?.passScore ?? 80;
-        const keepBest = quiz?.keepBestScore ?? false;
-        // Same keepBestScore semantics as submit()'s effectiveScore /
-        // correctAttempt()'s effectivePassed (see their own comments): a
-        // keepBestScore course reports the best-EVER attempt's score/pass
-        // state, so a learner who passed once and later failed a retake
-        // still shows as passed here — not just whatever their latest
-        // attempt happened to be.
-        const representative = keepBest
-          ? courseAttempts.reduce((best, a) => (a.score > best.score ? a : best), courseAttempts[0])
-          : courseAttempts[0];
-        const passed = keepBest ? courseAttempts.some((a) => a.passed) : representative.passed;
-        const course = courseById.get(courseId) as { title?: string; titleTh?: string; code?: string } | null;
-        return {
-          courseId,
-          courseTitle: course?.titleTh || course?.title || courseId,
-          courseCode: course?.code,
-          score: representative.score,
-          passScore,
-          passed,
-          attemptedAt: representative.attemptedAt,
-          attemptsCount: courseAttempts.length,
-        };
-      })
-      .sort((a, b) => b.attemptedAt.getTime() - a.attemptedAt.getTime());
-  }
-
-  // Renders the exact same rows getResultsForUser returns as a downloadable
-  // table (portrait A4) — pattern-matched from CertificatesService.
-  // generatePdf (same PDFKit + embedded Thai-font approach), but a plain
-  // tabular report rather than a certificate face: no verification code or
-  // branding lockup needed since this PDF is never itself a credential.
-  generateResultsPdf(userDisplayName: string, results: QuizResultRow[]): PDFKit.PDFDocument {
-    const doc = new PDFDocument({ size: "A4", margin: 48 });
-    doc.registerFont("Thai", PDF_THAI_REGULAR);
-    doc.registerFont("ThaiBold", PDF_THAI_BOLD);
-
-    doc.fillColor(PDF_INK).font("ThaiBold").fontSize(20).text("ผลการสอบ (Quiz Results)");
-    doc.moveDown(0.4);
-    doc.fillColor(PDF_MUTED).font("Thai").fontSize(11).text(`ผู้เรียน: ${userDisplayName}`);
-    doc.text(`สร้างเมื่อ: ${this.formatPdfDate(new Date())}`);
-    doc.moveDown(1);
-
-    const left = 48;
-    const colTitle = left;
-    const colScore = 320;
-    const colStatus = 400;
-    const colDate = 470;
-    const right = 547;
-    const rowHeight = 22;
-    let y = doc.y;
-
-    const drawHeader = () => {
-      doc.fillColor(PDF_INK).font("ThaiBold").fontSize(10);
-      doc.text("รายวิชา", colTitle, y, { width: colScore - colTitle - 10 });
-      doc.text("คะแนน", colScore, y, { width: colStatus - colScore - 10 });
-      doc.text("ผลสอบ", colStatus, y, { width: colDate - colStatus - 10 });
-      doc.text("วันที่ทำล่าสุด", colDate, y, { width: right - colDate });
-      y += rowHeight;
-      doc.moveTo(left, y - 6).lineTo(right, y - 6).lineWidth(0.5).stroke(PDF_MUTED);
-    };
-    drawHeader();
-
-    if (results.length === 0) {
-      doc.fillColor(PDF_MUTED).font("Thai").fontSize(11).text("ยังไม่มีประวัติการทำแบบทดสอบ", colTitle, y);
-    }
-
-    for (const r of results) {
-      // Fresh page + header repeat once a row would run past the bottom
-      // margin — same guard certificates/reports elsewhere in this backend
-      // use for a variable-length list on a fixed page size.
-      if (y > 760) {
-        doc.addPage();
-        y = 48;
-        drawHeader();
-      }
-      doc.fillColor(PDF_INK).font("Thai").fontSize(10.5);
-      doc.text(r.courseTitle, colTitle, y, { width: colScore - colTitle - 10 });
-      doc.text(`${r.score} / 100`, colScore, y, { width: colStatus - colScore - 10 });
-      doc
-        .fillColor(r.passed ? PDF_PASS : PDF_FAIL)
-        .font("ThaiBold")
-        .text(r.passed ? "ผ่าน" : "ไม่ผ่าน", colStatus, y, { width: colDate - colStatus - 10 });
-      doc.fillColor(PDF_INK).font("Thai").text(this.formatPdfDate(r.attemptedAt), colDate, y, { width: right - colDate });
-      y += rowHeight;
-    }
-
-    doc.end();
-    return doc;
-  }
-
-  // Looks up the real display name from Keycloak (same source submit()'s
-  // certificate flow already uses) rather than trusting a client-supplied
-  // name for the PDF header — self-or-admin access is enforced by the
-  // controller before this is ever called.
-  async generateResultsPdfForUser(userId: string): Promise<PDFKit.PDFDocument> {
-    const [results, kcUsers] = await Promise.all([
-      this.getResultsForUser(userId),
-      this.keycloakAdmin.listAllUsers().catch(() => []),
-    ]);
-    const kcUser = kcUsers.find((u) => u.id === userId);
-    return this.generateResultsPdf(kcUser ? displayName(kcUser) : userId, results);
-  }
-
-  // Manual day/month/year formatting instead of toLocaleDateString — same
-  // reasoning as CertificatesService.formatDate: the backend's node:20-alpine
-  // image ships with small-icu (en-US locale data only), so a 'th-TH' locale
-  // call would silently fall back to en-US anyway.
-  private formatPdfDate(d: Date): string {
-    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    return `${String(d.getDate()).padStart(2, "0")} ${months[d.getMonth()]} ${d.getFullYear()}`;
-  }
-
   // Admin correction tooling — lists one user's real attempt history for one
   // course so an admin can pick which attempt to correct (e.g. a grading
   // error), rather than only ever seeing the current best score.
@@ -448,15 +274,27 @@ export class QuizService {
   // the random draw whenever more than one set exists, so two consecutive
   // attempts never hand back the identical question set — still uniform
   // random among every OTHER set, not a fixed round-robin order.
+  // forcedSetIndex (an admin's QuizSetAssignment for this learner) wins over
+  // the random draw whenever it names a set that actually exists — e.g.
+  // NET501's certification retake must use the specific other form the
+  // admin picked, not merely "a different one".
+  private countQuestionSets(totalQuestions: number, questionsPerSet: number): number {
+    const SET_SIZE = questionsPerSet > 0 ? questionsPerSet : 20;
+    return totalQuestions > 0 && totalQuestions % SET_SIZE === 0 ? totalQuestions / SET_SIZE : 1;
+  }
+
   private pickQuestionSetRange(
     totalQuestions: number,
     questionsPerSet: number,
-    excludeSetIndex?: number | null
+    excludeSetIndex?: number | null,
+    forcedSetIndex?: number | null
   ): { start: number; end: number } {
     const SET_SIZE = questionsPerSet > 0 ? questionsPerSet : 20;
-    const totalSets = totalQuestions > 0 && totalQuestions % SET_SIZE === 0 ? totalQuestions / SET_SIZE : 1;
+    const totalSets = this.countQuestionSets(totalQuestions, questionsPerSet);
     let chosenSet: number;
-    if (totalSets > 1 && excludeSetIndex != null && excludeSetIndex >= 0 && excludeSetIndex < totalSets) {
+    if (totalSets > 1 && forcedSetIndex != null && forcedSetIndex >= 0 && forcedSetIndex < totalSets) {
+      chosenSet = forcedSetIndex;
+    } else if (totalSets > 1 && excludeSetIndex != null && excludeSetIndex >= 0 && excludeSetIndex < totalSets) {
       const pool = Array.from({ length: totalSets }, (_, i) => i).filter((i) => i !== excludeSetIndex);
       chosenSet = pool[Math.floor(Math.random() * pool.length)];
     } else {
@@ -521,9 +359,10 @@ export class QuizService {
   // exactly one place so the two callers can never drift out of sync.
   private buildPresentedQuestions(
     quiz: Quiz,
-    excludeSetIndex?: number | null
+    excludeSetIndex?: number | null,
+    forcedSetIndex?: number | null
   ): { questionOrder: number[]; questions: PresentedQuestion[] } {
-    const { start, end } = this.pickQuestionSetRange(quiz.questions.length, quiz.questionsPerSet, excludeSetIndex);
+    const { start, end } = this.pickQuestionSetRange(quiz.questions.length, quiz.questionsPerSet, excludeSetIndex, forcedSetIndex);
     const readyIndices = quiz.questions
       .map((_, i) => i)
       .filter((i) => i >= start && i < end && this.isQuestionReady(quiz.questions[i].status));
@@ -586,7 +425,8 @@ export class QuizService {
     const lastAttempt = userId
       ? await this.attemptRepo.findOne({ where: { userId, courseId }, order: { attemptedAt: "DESC" } })
       : null;
-    const { questionOrder, questions } = this.buildPresentedQuestions(quiz, lastAttempt?.setIndex);
+    const forced = userId ? await this.setAssignmentRepo.findOneBy({ userId, courseId }) : null;
+    const { questionOrder, questions } = this.buildPresentedQuestions(quiz, lastAttempt?.setIndex, forced?.setIndex);
 
     return {
       quizId: quiz.quizId,
@@ -659,7 +499,8 @@ export class QuizService {
       draftId = existing.draftId;
     } else {
       const lastAttempt = await this.attemptRepo.findOne({ where: { userId, courseId }, order: { attemptedAt: "DESC" } });
-      const built = this.buildPresentedQuestions(quiz, lastAttempt?.setIndex);
+      const forced = await this.setAssignmentRepo.findOneBy({ userId, courseId });
+      const built = this.buildPresentedQuestions(quiz, lastAttempt?.setIndex, forced?.setIndex);
       questionOrder = built.questionOrder;
       questions = built.questions;
       const saved = await this.draftRepo.save({ userId, courseId, questionOrder, presentedQuestions: questions, answers: {} });
@@ -686,6 +527,59 @@ export class QuizService {
       draftId,
       answers,
     };
+  }
+
+  // Admin view for pinning a question set per learner: how many sets the
+  // quiz splits into, plus every enrolled learner's pinned set (if any) and
+  // the set their latest attempt actually used.
+  async getSetAssignments(courseId: string) {
+    const quiz = await this.quizRepo.findOneBy({ courseId });
+    if (!quiz) throw new NotFoundException("รายวิชานี้ยังไม่มีแบบทดสอบ");
+    const totalSets = this.countQuestionSets(quiz.questions.length, quiz.questionsPerSet);
+    const [enrollments, assignments, attempts] = await Promise.all([
+      this.enrollments.findAllForCourse(courseId),
+      this.setAssignmentRepo.findBy({ courseId }),
+      this.attemptRepo.find({ where: { courseId }, order: { attemptedAt: "DESC" } }),
+    ]);
+    const assignedByUser = new Map(assignments.map((a) => [a.userId, a.setIndex]));
+    const learners = enrollments
+      .filter((e) => e.status !== "withdrawn")
+      .map((e) => {
+        const mine = attempts.filter((a) => a.userId === e.userId);
+        return {
+          userId: e.userId,
+          userDisplayName: e.userDisplayName,
+          enrollmentStatus: e.status,
+          assignedSetIndex: assignedByUser.get(e.userId) ?? null,
+          attemptCount: mine.length,
+          lastSetIndex: mine[0]?.setIndex ?? null,
+          lastAttemptedAt: mine[0]?.attemptedAt ?? null,
+          lastScore: mine[0]?.score ?? null,
+        };
+      });
+    return { courseId, questionsPerSet: quiz.questionsPerSet, totalSets, learners };
+  }
+
+  // setIndex null = back to the random draw. Any in-progress draft is
+  // discarded either way, since it froze its question set at start time
+  // and would otherwise keep serving the old set until submitted.
+  async setSetAssignment(courseId: string, userId: string, setIndex: number | null, assignedBy?: string) {
+    const quiz = await this.quizRepo.findOneBy({ courseId });
+    if (!quiz) throw new NotFoundException("รายวิชานี้ยังไม่มีแบบทดสอบ");
+    if (setIndex != null) {
+      const totalSets = this.countQuestionSets(quiz.questions.length, quiz.questionsPerSet);
+      if (totalSets < 2) throw new BadRequestException("แบบทดสอบนี้มีชุดเดียว เลือกชุดไม่ได้");
+      if (!Number.isInteger(setIndex) || setIndex < 0 || setIndex >= totalSets) {
+        throw new BadRequestException(`ชุดข้อสอบต้องอยู่ระหว่าง 1–${totalSets}`);
+      }
+    }
+    await this.draftRepo.delete({ userId, courseId });
+    if (setIndex == null) {
+      await this.setAssignmentRepo.delete({ userId, courseId });
+      return { userId, courseId, assignedSetIndex: null };
+    }
+    await this.setAssignmentRepo.upsert({ userId, courseId, setIndex, assignedBy }, ["userId", "courseId"]);
+    return { userId, courseId, assignedSetIndex: setIndex };
   }
 
   // Autosave for one answered question (Section: "บันทึกคำตอบชั่วคราว") — a

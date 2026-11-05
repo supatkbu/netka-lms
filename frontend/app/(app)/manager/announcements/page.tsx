@@ -50,7 +50,7 @@ export default function ManagerAnnouncementsPage() {
         <Megaphone size={20} className="text-teal" />
         <div className="text-xl font-bold text-ink">ประกาศ / ข่าวสารถึงทีม</div>
       </div>
-      <div className="text-[12.5px] text-muted mb-6">ส่งถึงลูกทีมทุกคนของคุณโดยตรง — ขึ้นแจ้งเตือน (กระดิ่ง) ให้แต่ละคนทันที</div>
+      <div className="text-[12.5px] text-muted mb-6">ส่งถึงลูกทีมที่ขึ้นตรงกับบัญชีของคุณทุกคน — ขึ้นแจ้งเตือน (กระดิ่ง) ให้แต่ละคนทันที (ถ้ายังไม่มีลูกทีมจะส่งไม่ได้)</div>
 
       <div className="rounded-xl border border-gray-200 p-4 mb-6">
         <input
@@ -75,7 +75,7 @@ export default function ManagerAnnouncementsPage() {
         <button
           onClick={handleSend}
           disabled={sending || !title.trim() || !body.trim()}
-          className="flex items-center gap-1.5 rounded-lg px-4 py-2 bg-amber text-white text-[12.5px] font-semibold disabled:opacity-50"
+          className="flex items-center gap-1.5 rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
         >
           <Send size={13} /> {sending ? "กำลังส่ง..." : "ส่งประกาศ"}
         </button>
@@ -89,7 +89,7 @@ export default function ManagerAnnouncementsPage() {
           <div className="text-[13px] font-semibold text-ink">{a.title}</div>
           <div className="text-[12.5px] text-ink mt-1 whitespace-pre-wrap">{a.body}</div>
           <div className="text-[11px] text-muted mt-2">
-            ถึงลูกทีม {a.recipientCount} คน — {a.createdAt ? new Date(a.createdAt).toLocaleString("th-TH") : ""}
+            {a.recipientCount > 0 ? `ถึงลูกทีม ${a.recipientCount} คน` : "ไม่มีผู้รับ (ส่งตอนยังไม่มีลูกทีม)"} — {a.createdAt ? new Date(a.createdAt).toLocaleString("th-TH") : ""}
           </div>
         </div>
       ))}

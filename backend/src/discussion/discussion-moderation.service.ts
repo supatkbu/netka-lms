@@ -10,6 +10,7 @@ import { TeamService } from "../team/team.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { PermissionsService } from "../permissions/permissions.service";
 import { RoleTier } from "../org-structure/role-tier.entity";
+import { isEffectivelyUnanswered, isSlaSettled } from "./topic-status";
 
 const STRIKES_BEFORE_SUSPENSION = 3;
 const DEFAULT_SUSPENSION_DAYS = 7;
@@ -162,6 +163,32 @@ export class DiscussionModerationService {
       this.logRepo.create({ targetType: "topic", topicId, targetUserId: topic.authorId, action: "hide", reason, actedBy, actedByDisplayName })
     );
     await this.escalate(topic.authorId, actedBy, actedByDisplayName);
+  }
+
+  // ลบกระทู้ถาวร (admin เท่านั้น) — hard delete the topic and every row that
+  // hangs off it in one transaction. Moderation logs are deliberately kept
+  // (append-only audit trail); the delete itself is logged as "redact".
+  async deleteTopic(topicId: string, reason: string, actedBy: string, actedByDisplayName: string | undefined, roles: string[]): Promise<void> {
+    if (!roles?.includes("admin")) throw new ForbiddenException("เฉพาะแอดมินเท่านั้นที่ลบกระทู้ได้");
+    const topic = await this.topicRepo.findOne({ where: { topicId } });
+    if (!topic) throw new NotFoundException("ไม่พบกระทู้");
+    await this.topicRepo.manager.transaction(async (m) => {
+      const replyIds = `SELECT "replyId"::text FROM discussion_replies WHERE "topicId" = $1`;
+      await m.query(`DELETE FROM discussion_reply_votes WHERE "replyId" IN (${replyIds})`, [topicId]);
+      await m.query(`DELETE FROM discussion_attachments WHERE "topicId" = $1 OR "replyId" IN (${replyIds})`, [topicId]);
+      await m.query(`DELETE FROM discussion_edit_histories WHERE "topicId" = $1 OR "replyId" IN (${replyIds})`, [topicId]);
+      await m.query(`DELETE FROM discussion_reports WHERE "topicId" = $1 OR "replyId" IN (${replyIds})`, [topicId]);
+      await m.query(`DELETE FROM discussion_follows WHERE "topicId" = $1`, [topicId]);
+      await m.query(`DELETE FROM discussion_replies WHERE "topicId" = $1`, [topicId]);
+      await m.query(`DELETE FROM discussion_topics WHERE "topicId" = $1`, [topicId]);
+      await m.getRepository(DiscussionModerationLog).save(
+        m.getRepository(DiscussionModerationLog).create({
+          targetType: "topic", topicId, targetUserId: topic.authorId, action: "redact",
+          reason: `ลบกระทู้ถาวรโดยแอดมิน: ${reason} (หัวข้อ: ${String((topic as any).title ?? "").slice(0, 200)})`,
+          actedBy, actedByDisplayName,
+        })
+      );
+    });
   }
 
   async restoreTopic(topicId: string, reason: string, actedBy: string, actedByDisplayName: string | undefined, roles: string[]): Promise<void> {
@@ -346,10 +373,10 @@ export class DiscussionModerationService {
     return {
       teamSize: members.length,
       totalQuestions: teamTopics.length,
-      unansweredCount: teamTopics.filter((t) => t.status === "unanswered").length,
+      unansweredCount: teamTopics.filter(isEffectivelyUnanswered).length,
       overSlaCount: teamTopics.filter((t) => {
         const hours = (Date.now() - new Date(t.createdAt).getTime()) / (1000 * 60 * 60);
-        return t.status !== "resolved" && t.status !== "closed" && hours > 16;
+        return !isSlaSettled(t) && hours > 16;
       }).length,
       topSkills: topN(skillCounts),
       topProducts: topN(productCounts),
@@ -384,11 +411,12 @@ export class DiscussionModerationService {
     const resolvedWithTimes = allTopics
       .filter((t) => t.status === "resolved" || t.status === "verified")
       .map((t) => (new Date(t.updatedAt).getTime() - new Date(t.createdAt).getTime()) / (1000 * 60 * 60));
-    const avgResponseHours = resolvedWithTimes.length ? Math.round((resolvedWithTimes.reduce((s, h) => s + h, 0) / resolvedWithTimes.length) * 10) / 10 : 0;
+    // null (shown as "—") when no topic has been resolved yet — 0 would read as "answered instantly".
+    const avgResponseHours = resolvedWithTimes.length ? Math.round((resolvedWithTimes.reduce((s, h) => s + h, 0) / resolvedWithTimes.length) * 10) / 10 : null;
 
     return {
       totalTopics: allTopics.length,
-      unansweredCount: allTopics.filter((t) => t.status === "unanswered").length,
+      unansweredCount: allTopics.filter(isEffectivelyUnanswered).length,
       topFrequentTopics: [...allTopics].sort((a, b) => b.viewCount - a.viewCount).slice(0, 5).map((t) => ({ topicId: t.topicId, title: t.title, viewCount: t.viewCount })),
       topSkillGaps: Array.from(skillCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([skill, count]) => ({ skill, count })),
       topProductIssues: Array.from(productCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([product, count]) => ({ product, count })),

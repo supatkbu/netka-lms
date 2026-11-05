@@ -27,9 +27,9 @@ const FORMAT_ORDER: LearningFormat[] = ["Video", "Document", "Workshop", "Quiz",
 // instead of a bare percentage with no reference point.
 const TARGET_COMPLETION = 80;
 function targetColor(rate: number): string {
-  if (rate >= TARGET_COMPLETION) return "#0F766E"; // teal — meets target
-  if (rate >= TARGET_COMPLETION * 0.6) return "#B45309"; // amber — behind but not critical
-  return "#B3261E"; // red — well below target
+  if (rate >= TARGET_COMPLETION) return "rgb(var(--c-ok))"; // teal — meets target
+  if (rate >= TARGET_COMPLETION * 0.6) return "rgb(var(--c-amber))"; // amber — behind but not critical
+  return "rgb(var(--c-red))"; // red — well below target
 }
 
 // Weighted average — a course with 40 learners should move the group's
@@ -83,8 +83,8 @@ export default function LearningOverviewPage() {
     .sort((a, b) => a.completionRate - b.completionRate)
     .slice(0, 6);
 
-  const maxLevelRate = Math.max(1, ...byLevel.map((l) => l.completionRate));
-  const maxFormatRate = Math.max(1, ...byFormat.map((f) => f.completionRate));
+  // Bar width is the real percentage (0-100); never normalised to the largest bar.
+  const barPct = (rate: number) => Math.min(100, Math.max(0, rate));
 
   return (
     <div className="p-8 max-w-6xl mx-auto">
@@ -121,8 +121,8 @@ export default function LearningOverviewPage() {
                   <div className="w-28 text-[11.5px] text-ink font-semibold shrink-0">{LEVEL_LABEL[l.level]}</div>
                   <div className="flex-1 h-6 rounded-md bg-gray-100 overflow-hidden">
                     <div
-                      className="h-full bg-teal rounded-md"
-                      style={{ width: `${Math.max(2, (l.completionRate / maxLevelRate) * 100)}%` }}
+                      className="h-full bg-ink rounded-md"
+                      style={{ width: `${barPct(l.completionRate)}%` }}
                     />
                   </div>
                   {/* ตัวเลข % แยกออกมานอกหลอดเสมอ — เดิมวางไว้ในหลอดสี ซึ่งมี
@@ -154,8 +154,8 @@ export default function LearningOverviewPage() {
                   <div className="w-28 text-[11.5px] text-ink font-semibold shrink-0">{f.format}</div>
                   <div className="flex-1 h-6 rounded-md bg-gray-100 overflow-hidden">
                     <div
-                      className="h-full bg-amber rounded-md"
-                      style={{ width: `${Math.max(2, (f.completionRate / maxFormatRate) * 100)}%` }}
+                      className="h-full bg-ink rounded-md"
+                      style={{ width: `${barPct(f.completionRate)}%` }}
                     />
                   </div>
                   <div className="w-10 text-[11px] font-bold shrink-0 text-right" style={{ color: targetColor(f.completionRate) }}>

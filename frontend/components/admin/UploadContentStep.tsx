@@ -4,15 +4,16 @@ import { useEffect, useState } from "react";
 import {
   UploadCloud, FileText, Video, Presentation, FlaskConical, Puzzle, Eye, RefreshCw, Trash2, Link as LinkIcon,
   Newspaper, Image as ImageIcon, MonitorPlay, Users, ClipboardList, HelpCircle, ExternalLink as ExtLinkIcon,
-  ChevronUp, ChevronDown, X, History, Globe, EyeOff, Captions,
+  ChevronUp, ChevronDown, X, History, Globe, EyeOff, Captions, ShieldAlert,
 } from "lucide-react";
 import {
   api, Course, Chapter, Lesson, ContentFile, ContentType, DocumentType, ContentLanguage, ContentStatus, CourseLevel,
-  LessonType, CompletionRule,
+  ContentVisibility, LessonType, CompletionRule,
 } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
 import { UploadVersionModal } from "./UploadVersionModal";
 import { FileVersionHistory } from "./FileVersionHistory";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 const CONTENT_TYPES: ContentType[] = ["Video", "Document", "Slide", "Lab", "H5P"];
 // Workflow 13 (การอัปโหลดเอกสาร) — หมวดเอกสารย่อย ใช้เมื่อ contentType เป็น
@@ -295,6 +296,11 @@ export function UploadContentStep({
   const [isFreePreview, setIsFreePreview] = useState(false);
   const [requireReadAcknowledgment, setRequireReadAcknowledgment] = useState(false);
   const [published, setPublished] = useState(true);
+  // Facilitator-only gate (2026-09-25) — see ContentFile.visibility's
+  // comment (content-file.entity.ts) for who gets to see "facilitator_only"
+  // content and why. Defaults to "learner" so every existing upload flow
+  // (nobody touching this new control) behaves exactly as before.
+  const [visibility, setVisibility] = useState<ContentVisibility>("learner");
   const [documentType, setDocumentType] = useState<DocumentType | "">("");
 
   const [uploading, setUploading] = useState(false);
@@ -370,9 +376,11 @@ export function UploadContentStep({
       form.append("isFreePreview", String(isFreePreview));
       form.append("requireReadAcknowledgment", String(requireReadAcknowledgment));
       form.append("published", String(published));
+      form.append("visibility", visibility);
 
       await api.content.upload(form);
       resetForm();
+      setVisibility("learner");
       loadFiles(lessonId);
     } catch (err: any) {
       setUploadError(err.message);
@@ -420,6 +428,19 @@ export function UploadContentStep({
     try {
       await api.content.setPublished(contentFileId, next);
       setFiles((fs) => fs.map((f) => (f.contentFileId === contentFileId ? { ...f, published: next } : f)));
+    } finally {
+      setBusyFileId(null);
+    }
+  };
+
+  // Facilitator-only gate (2026-09-25) — lets an admin flip an already-
+  // uploaded row (e.g. a Facilitator Guide uploaded before this control
+  // existed) without touching the DB by hand.
+  const handleToggleVisibility = async (contentFileId: string, next: ContentVisibility) => {
+    setBusyFileId(contentFileId);
+    try {
+      await api.content.setVisibility(contentFileId, next);
+      setFiles((fs) => fs.map((f) => (f.contentFileId === contentFileId ? { ...f, visibility: next } : f)));
     } finally {
       setBusyFileId(null);
     }
@@ -604,7 +625,7 @@ export function UploadContentStep({
             }
           }}
           className="flex flex-col items-center justify-center py-8 rounded-xl border-2 border-dashed text-center"
-          style={{ borderColor: dragOver ? "#0F766E" : "#E5E7EB", background: dragOver ? "#E6F4F2" : "transparent" }}
+          style={{ borderColor: dragOver ? "rgb(var(--c-ok))" : "rgb(var(--c-line))", background: dragOver ? "rgb(var(--c-okbg))" : "transparent" }}
         >
           <UploadCloud size={28} className="text-muted" />
           {file ? (
@@ -620,7 +641,7 @@ export function UploadContentStep({
             รองรับ: MP4, MOV, PDF, PPTX, DOCX, XLSX, PNG, JPG, ZIP, H5P — ขนาดไฟล์สูงสุดสำหรับ {contentType}: {MAX_SIZE_LABEL[contentType]}
           </div>
           <div className="flex gap-2 mt-3">
-            <label className="rounded-lg px-3 py-1.5 bg-ink text-white text-xs font-semibold cursor-pointer">
+            <label className="rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-xs font-semibold cursor-pointer">
               เลือกไฟล์จากเครื่อง
               <input
                 type="file"
@@ -816,8 +837,7 @@ export function UploadContentStep({
           </div>
           <div>
             <label className="text-[10.5px] text-muted block mb-1">วันหมดอายุเนื้อหา</label>
-            <input
-              type="date"
+            <ThaiDateInput
               value={contentExpiresAt}
               onChange={(e) => setContentExpiresAt(e.target.value)}
               className="rounded-lg border border-gray-200 px-3 py-2 text-[13px] w-full"
@@ -864,7 +884,25 @@ export function UploadContentStep({
           <button onClick={() => setPublished((v) => !v)}>
             <Pill tone={published ? "teal" : "neutral"}>สถานะเผยแพร่: {published ? "เผยแพร่แล้ว" : "ยังไม่เผยแพร่"}</Pill>
           </button>
+          {/* Facilitator-only gate (2026-09-25) — ไม่เกี่ยวกับ published:
+              ไฟล์นี้ต้องเผยแพร่เพื่อให้ผู้เรียนที่ลงทะเบียนเห็นได้ตามปกติ แต่
+              ถ้าเป็นเอกสารสำหรับวิทยากร (เช่น Facilitator Guide/เฉลย) ให้ตั้ง
+              เป็น "วิทยากรเท่านั้น" — ผู้เรียนจะไม่เห็นแม้เนื้อหาจะ published
+              (ดูเหตุผลเต็มใน content-file.entity.ts's ContentVisibility) */}
+          <button onClick={() => setVisibility((v) => (v === "learner" ? "facilitator_only" : "learner"))}>
+            <Pill tone={visibility === "facilitator_only" ? "red" : "neutral"}>
+              <span className="flex items-center gap-1">
+                {visibility === "facilitator_only" && <ShieldAlert size={11} />}
+                การมองเห็น: {visibility === "facilitator_only" ? "วิทยากร/แอดมินเท่านั้น" : "ผู้เรียนทุกคน"}
+              </span>
+            </Pill>
+          </button>
         </div>
+        {visibility === "facilitator_only" && (
+          <div className="text-[10.5px] text-red mt-2">
+            ผู้เรียนที่ลงทะเบียนจะไม่เห็นไฟล์นี้เลย ไม่ว่าจะ Publish หรือไม่ก็ตาม — ใช้สำหรับเอกสารวิทยากร/เฉลยเท่านั้น
+          </div>
+        )}
       </div>
 
       {uploadError && <div className="text-[12px] text-red">{uploadError}</div>}
@@ -898,6 +936,7 @@ export function UploadContentStep({
                     <th className="p-2">Video</th>
                     <th className="p-2">Version</th>
                     <th className="p-2">สถานะ</th>
+                    <th className="p-2">การมองเห็น</th>
                     <th className="p-2">Action</th>
                   </tr>
                 </thead>
@@ -945,7 +984,7 @@ export function UploadContentStep({
                             disabled={busy}
                             onChange={(e) => handleStatusChange(f.contentFileId, e.target.value as ContentStatus)}
                             className="rounded border border-gray-200 px-1.5 py-0.5 text-[11px] disabled:opacity-50"
-                            style={{ color: STATUS_TONE[f.status] === "red" ? "#B3261E" : undefined }}
+                            style={{ color: STATUS_TONE[f.status] === "red" ? "rgb(var(--c-red))" : undefined }}
                           >
                             {(Object.keys(STATUS_LABEL) as ContentStatus[]).map((s) => (
                               <option key={s} value={s}>
@@ -953,6 +992,23 @@ export function UploadContentStep({
                               </option>
                             ))}
                           </select>
+                        </td>
+                        <td className="p-2">
+                          <button
+                            title={f.visibility === "facilitator_only" ? "เปลี่ยนกลับเป็นมองเห็นได้ทุกคน" : "ตั้งเป็นวิทยากร/แอดมินเท่านั้น"}
+                            aria-label="Toggle facilitator-only visibility"
+                            disabled={busy}
+                            onClick={() =>
+                              handleToggleVisibility(f.contentFileId, f.visibility === "facilitator_only" ? "learner" : "facilitator_only")
+                            }
+                          >
+                            <Pill tone={f.visibility === "facilitator_only" ? "red" : "neutral"}>
+                              <span className="flex items-center gap-1">
+                                {f.visibility === "facilitator_only" && <ShieldAlert size={11} />}
+                                {f.visibility === "facilitator_only" ? "วิทยากรเท่านั้น" : "ทุกคน"}
+                              </span>
+                            </Pill>
+                          </button>
                         </td>
                         <td className="p-2">
                           <div className="flex items-center gap-2">

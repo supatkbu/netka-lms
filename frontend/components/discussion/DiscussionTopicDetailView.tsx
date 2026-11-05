@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import {
-  AlertTriangle, Award, CheckCircle2, EyeOff, Flag, Lock, MessageSquare, Paperclip, Pin, PinOff, Rss, ShieldCheck, ThumbsUp, X,
+  AlertTriangle, Award, CheckCircle2, EyeOff, Flag, Lock, MessageSquare, Paperclip, Pin, PinOff, Rss, ShieldCheck, ThumbsUp, Trash2, X,
 } from "lucide-react";
 import {
   api,
@@ -16,7 +16,9 @@ import {
   DiscussionTopic,
   DiscussionTopicStatus,
 } from "@/lib/api";
+import { effectiveTopicStatus } from "@/lib/discussion-feed-model";
 import { Pill } from "@/components/ui/Pill";
+import { canModerateInView, canReopenInView } from "@/lib/view-permissions";
 
 const STATUS_META: Record<DiscussionTopicStatus, { label: string; tone: "neutral" | "teal" | "amber" | "red" }> = {
   draft: { label: "ฉบับร่าง", tone: "neutral" },
@@ -89,7 +91,8 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
   const { data: session } = useSession();
   const userId = session?.userId;
   const roles = session?.roles ?? [];
-  const canModerateHint = roles.includes("admin") || roles.includes("manager");
+  const canModerateHint = canModerateInView(basePath, roles);
+  const canReopen = canReopenInView(basePath, roles);
 
   const [topic, setTopic] = useState<DiscussionTopic | null>(null);
   const [replies, setReplies] = useState<DiscussionReply[]>([]);
@@ -235,6 +238,17 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
   const restoreTopic = () =>
     runAction(() => api.discussion.moderation.restoreTopic(topicId, "กู้คืนกระทู้", session?.user?.name ?? undefined));
 
+  const deleteTopic = async () => {
+    if (!window.confirm("ลบกระทู้นี้ถาวร? ตอบกลับ ไฟล์แนบ และรายงานทั้งหมดของกระทู้จะถูกลบและกู้คืนไม่ได้")) return;
+    setActionError(null);
+    try {
+      await api.discussion.moderation.deleteTopic(topicId, "ลบโดยแอดมิน", session?.user?.name ?? undefined);
+      router.push(basePath);
+    } catch (err: any) {
+      setActionError(err.message);
+    }
+  };
+
   const publishTopic = () => runAction(() => api.discussion.topics.publish(topicId));
 
   if (!userId || loading) return <div className="p-8 text-sm text-muted">กำลังโหลด...</div>;
@@ -247,7 +261,7 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
   const closedIntegrityValid = topic.status !== "closed" || !!(topic.closedBy && topic.closedAt && topic.closeReason?.trim());
   const statusIntegrityValid = resolvedIntegrityValid && closedIntegrityValid;
   const displayedStatus = statusIntegrityValid
-    ? STATUS_META[topic.status]
+    ? STATUS_META[effectiveTopicStatus(topic)]
     : { label: "ข้อมูลสถานะไม่สมบูรณ์", tone: "red" as const };
   const orderedReplies = topic.acceptedReplyId
     ? [...replies].sort((a, b) => Number(b.replyId === topic.acceptedReplyId) - Number(a.replyId === topic.acceptedReplyId))
@@ -267,7 +281,7 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
       <div className="rounded-2xl border border-gray-200 bg-white p-6 mb-5">
         <div className="flex items-start justify-between gap-3 flex-wrap mb-2">
           <div className="flex items-center gap-2 flex-wrap">
-            {topic.isPinned && <Pin size={14} className="text-amber" />}
+            {topic.isPinned && <Pin size={14} className="text-muted" />}
             <h1 className="font-bold text-xl text-ink">{topic.title}</h1>
           </div>
           <Pill tone={displayedStatus.tone}>{displayedStatus.label}</Pill>
@@ -408,7 +422,12 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
               <Lock size={13} /> ปิดกระทู้ (ผู้ดูแล)
             </button>
           )}
-          {roles.includes("admin") && isClosed && (
+          {canReopen && (
+            <button onClick={deleteTopic} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold border border-red/40 text-red" title="เฉพาะแอดมิน — ลบถาวร">
+              <Trash2 size={13} /> ลบกระทู้
+            </button>
+          )}
+          {canReopen && isClosed && (
             <button onClick={() => runAction(() => api.discussion.topics.reopen(topicId))} className="rounded-lg px-3 py-1.5 text-[12px] font-semibold border border-gray-200 text-gray-600">
               เปิดกระทู้อีกครั้ง
             </button>
@@ -461,7 +480,7 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
           <div className="px-5 py-8 text-center text-[13px] text-muted">ยังไม่มีคำตอบ — เป็นคนแรกที่ช่วยตอบ</div>
         ) : (
           orderedReplies.map((r, i) => (
-            <div key={r.replyId} className={`px-5 py-4 ${i > 0 ? "border-t border-[#F0F0EC]" : ""}`}>
+            <div key={r.replyId} className={`px-5 py-4 ${i > 0 ? "border-t border-line" : ""}`}>
               <div className="flex items-center justify-between gap-3 flex-wrap mb-1.5">
                 <div className="flex items-center gap-2 flex-wrap text-[12px]">
                   <span className="font-semibold text-ink">{r.authorDisplayName ?? r.authorId}</span>
@@ -564,7 +583,7 @@ export function DiscussionTopicDetailView({ basePath, topicId }: { basePath: str
             </div>
           )}
           {replyError && !replyWarnings && <div className="text-[12px] text-red">{replyError}</div>}
-          <button type="submit" disabled={replySubmitting || !replyBody.trim()} className="self-end rounded-lg px-4 py-2 bg-ink text-white text-[12.5px] font-semibold disabled:opacity-50">
+          <button type="submit" disabled={replySubmitting || !replyBody.trim()} className="self-end rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50">
             {replySubmitting ? "กำลังส่ง..." : "ส่งคำตอบ"}
           </button>
         </form>

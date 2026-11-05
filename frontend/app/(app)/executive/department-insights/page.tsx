@@ -26,7 +26,6 @@ export default function DepartmentInsightsPage() {
   if (loading && !summary) return <div className="p-8 text-sm text-muted">กำลังโหลด...</div>;
   if (!summary) return null;
 
-  const maxCompletion = Math.max(1, ...summary.departmentPerformance.map((d) => d.completionRate));
 
   return (
     <div className="p-8 max-w-6xl mx-auto">
@@ -71,12 +70,17 @@ export default function DepartmentInsightsPage() {
               <div key={d.department} className="flex items-center gap-3">
                 <div className="w-24 text-[11.5px] text-ink font-semibold shrink-0">{d.department}</div>
                 <div className="flex-1 h-6 rounded-md bg-gray-100 overflow-hidden">
-                  <div
-                    className="h-full bg-teal rounded-md"
-                    style={{ width: `${Math.max(2, (d.completionRate / maxCompletion) * 100)}%` }}
-                  />
+                  {/* No enrollments = no data: draw no bar at all (a sliver would read as a tiny real value). */}
+                  {d.enrollmentCount > 0 && (
+                    <div
+                      className="h-full bg-ink rounded-md"
+                      style={{ width: `${Math.min(100, Math.max(0, d.completionRate))}%` }}
+                    />
+                  )}
                 </div>
-                <div className="w-10 text-[11px] font-bold text-ink shrink-0 text-right">{d.completionRate}%</div>
+                <div className="w-20 text-[11px] font-bold text-ink shrink-0 text-right">
+                  {d.enrollmentCount > 0 ? `${d.completionRate}%` : <span className="font-normal text-muted">ไม่มีข้อมูล</span>}
+                </div>
               </div>
             ))}
           </div>

@@ -244,7 +244,7 @@ export default function ManagerIdpPage() {
   const mentorOptions = useMemo(() => {
     const map = new Map<string, string>();
     for (const it of items) {
-      if (it.mentorId) map.set(it.mentorId, safeDisplayName(it.mentorDisplayName));
+      if (it.mentorId) map.set(it.mentorId, it.mentorDisplayName ?? it.mentorId);
     }
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
   }, [items]);
@@ -289,7 +289,7 @@ export default function ManagerIdpPage() {
         </div>
         <button
           onClick={() => setWizardOpen(true)}
-          className="flex items-center gap-2 rounded-lg px-4 py-2 bg-ink text-white text-[12.5px] font-semibold"
+          className="flex items-center gap-2 rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold"
         >
           <Plus size={14} /> สร้างเป้าหมายใหม่
         </button>
@@ -347,24 +347,24 @@ export default function ManagerIdpPage() {
             <tbody>
               {groups.map(([userId, rows]) => (
                 <Fragment key={userId}>
-                  <tr className="sticky bg-[#F5F6F8] z-10" style={{ top: 33 }}>
+                  <tr className="sticky bg-surface z-10" style={{ top: 33 }}>
                     <td colSpan={8} className="px-5 py-1.5 font-bold text-ink text-[12px]">
                       {safeDisplayName(rows[0].userDisplayName)}
                     </td>
                   </tr>
                   {rows.map((item) => (
-                    <tr key={item.itemId} className="border-b border-[#F0F0EC] last:border-0">
+                    <tr key={item.itemId} className="border-b border-line last:border-0">
                       <td className="px-5 py-3 font-semibold text-ink">{item.title}</td>
                       <td className="py-3 text-muted">{item.goalType ? GOAL_TYPE_LABEL[item.goalType] : "-"}</td>
                       <td className="py-3 text-muted">{item.relatedCourseTitle ?? "-"}</td>
                       <td className="py-3 text-muted">{item.mentorDisplayName ?? "-"}</td>
                       <td className="py-3 text-muted">{item.deadline ? new Date(item.deadline).toLocaleDateString("th-TH") : "-"}</td>
                       <td className="py-3">
-                        <div className="relative rounded-full h-4 overflow-hidden" style={{ width: 96, background: "#EEF0F3" }}>
-                          <div className="h-full rounded-full bg-teal" style={{ width: `${item.progressPercent}%` }} />
+                        <div className="relative rounded-full h-4 overflow-hidden" style={{ width: 96, background: "rgb(var(--c-line))" }}>
+                          <div className="h-full rounded-full bg-ink" style={{ width: `${item.progressPercent}%` }} />
                           <span
                             className="absolute inset-0 flex items-center justify-center text-[9.5px] font-bold"
-                            style={{ color: item.progressPercent >= 50 ? "#fff" : "#14213D" }}
+                            style={{ color: item.progressPercent >= 50 ? "#fff" : "rgb(var(--c-ink))" }}
                           >
                             {item.progressPercent}%
                           </span>

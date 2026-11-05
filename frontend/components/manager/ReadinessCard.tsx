@@ -50,7 +50,7 @@ export function ReadinessCard({
             <button
               onClick={onApprove}
               disabled={approving}
-              className="shrink-0 rounded-lg px-2.5 py-1 bg-ink text-white text-[10.5px] font-semibold disabled:opacity-50"
+              className="shrink-0 rounded-lg px-2.5 py-1 bg-primary text-primary-fg text-[10.5px] font-semibold disabled:opacity-50"
             >
               อนุมัติ
             </button>
@@ -60,8 +60,8 @@ export function ReadinessCard({
       <div className="text-[12px] text-muted mb-3">เป้าหมาย: {targetPosition}</div>
 
       <div className="flex items-center gap-2 mb-4">
-        <div className="flex-1 rounded-full h-2 overflow-hidden" style={{ background: "#EEF0F3" }}>
-          <div className="h-full rounded-full bg-teal" style={{ width: `${readinessPercent}%` }} />
+        <div className="flex-1 rounded-full h-2 overflow-hidden" style={{ background: "rgb(var(--c-line))" }}>
+          <div className="h-full rounded-full bg-ink" style={{ width: `${readinessPercent}%` }} />
         </div>
         <span className="text-[12.5px] font-bold text-ink shrink-0" style={{ minWidth: 34, textAlign: "right" }}>
           {readinessPercent}%

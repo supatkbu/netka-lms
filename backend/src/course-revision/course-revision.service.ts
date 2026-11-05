@@ -12,7 +12,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 // keeps this consistent with the rest of the session's convention and
 // avoids pulling in EnrollmentsService's much larger surface for one query.
 import { Enrollment } from "../enrollments/enrollment.entity";
-import { isReviewChecklistComplete } from "../content-review/content-review.policy";
+import { hasAdminSelfReviewEvidence, isReviewChecklistComplete } from "../content-review/content-review.policy";
 
 // Workflow 32 ("การแก้ไขหลักสูตรที่ Publish แล้ว") — "change-management
 // wrapper": ไม่ fork เนื้อหาเป็น draft/live คนละชุด (ตามที่ยืนยันกับผู้ใช้
@@ -64,7 +64,8 @@ export class CourseRevisionService {
 
   // Workflow 32 ขั้นตอน 5 "ส่ง Review" — reuse ContentReviewService ทั้งชุด
   // (Workflow 30) แทนการสร้างระบบ review คู่ขนาน
-  async submitForReview(revisionId: string, reviewerId: string, reviewerDisplayName?: string): Promise<CourseRevision> {
+  async submitForReview(revisionId: string, reviewerId: string, reviewerDisplayName?: string, submittedBy?: string, submittedByDisplayName?: string): Promise<CourseRevision> {
+    if (!submittedBy?.trim()) throw new BadRequestException("An authenticated submitter is required");
     const revision = await this.repo.findOneBy({ revisionId });
     if (!revision) throw new NotFoundException("ไม่พบ Revision นี้");
     this.assertRevisionMutable(revision);
@@ -75,11 +76,10 @@ export class CourseRevisionService {
       throw new BadRequestException("กรุณาเขียน Change Summary ก่อนส่ง Review");
     }
     if (!reviewerId?.trim()) throw new BadRequestException("MISSING_DEPENDENCY: reviewer assignment is required");
-    if (reviewerId === revision.createdBy) throw new BadRequestException("Reviewer must be different from the revision creator");
     const review = await this.contentReviews.submitForReview({
       courseId: revision.courseId,
-      submittedBy: revision.createdBy,
-      submittedByDisplayName: revision.createdByDisplayName,
+      submittedBy,
+      submittedByDisplayName,
       reviewerId,
       reviewerDisplayName,
     });
@@ -111,7 +111,8 @@ export class CourseRevisionService {
       throw new BadRequestException("Revision นี้ยังไม่ผ่านการอนุมัติ (ต้องเป็น Approved จาก Content Review ก่อน)");
     }
     if (review.courseId !== revision.courseId || !review.reviewerId || review.reviewedBy !== review.reviewerId ||
-        review.reviewerId === revision.createdBy || !isReviewChecklistComplete(review.checklist)) {
+        ((review.reviewerId === revision.createdBy || review.reviewerId === review.submittedBy) && !hasAdminSelfReviewEvidence(review)) ||
+        !isReviewChecklistComplete(review.checklist)) {
       throw new BadRequestException("MISSING_DEPENDENCY: revision review evidence is incomplete or conflicts with the creator");
     }
     // "กำหนด Effective Date" — วันปัจจุบัน/ย้อนหลังเท่านั้น เพราะระบบนี้ไม่มี

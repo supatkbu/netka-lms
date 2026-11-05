@@ -22,6 +22,33 @@ export type DocumentType =
 // CourseMeta's status workflow), or failed to store ("error").
 export type ContentStatus = "ready" | "need_review" | "error";
 
+// Real blocker (2026-09-25, NDPP courseId 115 "NDPP2000 Workshop"): before
+// this, `published` was the ONLY access-control axis on a ContentFile —
+// once published, EVERY enrolled learner saw it, full stop. That's wrong
+// for Facilitator Guide material (debrief notes/model answers explicitly
+// marked "ไม่ใช่คำตอบสำเร็จรูปให้แจกผู้เรียน" — not meant to be handed to
+// learners): publishing it under the old model would hand grading keys to
+// every enrolled employee. `visibility` is a second, independent gate:
+// "learner" (default) behaves exactly like every row before this column
+// existed; "facilitator_only" additionally hides the row from ordinary
+// enrolled learners regardless of `published`/`isFreePreview` — see
+// ContentController.assertContentAccess.
+//
+// Who else can see "facilitator_only" content, decided here (2026-09-25):
+// admin ONLY, not manager. This project's "manager" role means "has real
+// direct reports via TeamMembership" (see team-membership.entity.ts) — a
+// completely different population from "is running this NDPP workshop as
+// a facilitator." Granting facilitator_only visibility to every manager
+// would over-expose grading keys to managers with no connection to the
+// course; there is also no dedicated "facilitator"/"trainer" Keycloak role
+// today (see auth/roles.guard.ts's real role set). Admin-only reuses the
+// exact bypass this module already grants for `published` (same guard,
+// same precedent), rather than inventing a new role or a per-file ACL
+// this system has nowhere else to manage. Human sanity-check flagged in
+// this change's PR/report before shipping — revisit if a real "who
+// actually facilitates this workshop" identity gets modeled later.
+export type ContentVisibility = "learner" | "facilitator_only";
+
 // Video only — Document/Slide legitimately allow multiple rows per lesson
 // (e.g. Manual + Guide via documentType). See
 // migrations/add_unique_video_per_lesson.sql for why this exists (a real
@@ -172,6 +199,14 @@ export class ContentFile {
   // ทันทีที่อัปโหลดมาตลอด) ตั้ง false ได้เฉพาะไฟล์ใหม่ที่แอดมินเลือกเอง
   @Column({ default: true })
   published: boolean;
+
+  // See ContentVisibility's comment above for the full reasoning (why
+  // admin-only, why not a new "facilitator" role). Default "learner" so
+  // every row that existed before this column was added — every file ever
+  // uploaded so far — behaves identically to today: nothing already live
+  // is retroactively hidden from anyone by this migration.
+  @Column({ type: "enum", enum: ["learner", "facilitator_only"], default: "learner" })
+  visibility: ContentVisibility;
 
   @Column({ nullable: true })
   uploadedBy?: string;

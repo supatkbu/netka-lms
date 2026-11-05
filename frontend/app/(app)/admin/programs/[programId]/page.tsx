@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { ArrowRight, ChevronLeft, GitBranch, Pencil, X } from "lucide-react";
 import { api, Course, CourseLevel, LearningTrack } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
+import { courseLabel } from "@/lib/course-name";
 
 const STATUS_TONE: Record<Course["status"], "neutral" | "amber" | "teal" | "red"> = {
   draft: "neutral",
@@ -139,7 +140,7 @@ export default function ProgramCurriculumPage() {
                         {editingCourseId === c.courseId ? (
                           <div className="rounded-xl border border-teal p-3 bg-tealbg">
                             <div className="text-[12.5px] font-semibold text-ink mb-2">
-                              {c.code} — {c.title}
+                              {courseLabel(c)}
                             </div>
                             <div className="flex flex-col gap-2">
                               <label className="text-[10.5px] text-muted block">
@@ -183,7 +184,7 @@ export default function ProgramCurriculumPage() {
                                     .filter((oc) => oc.courseId !== c.courseId)
                                     .map((oc) => (
                                       <option key={oc.courseId} value={oc.courseId}>
-                                        {oc.code} — {oc.title}
+                                        {courseLabel(oc)}
                                       </option>
                                     ))}
                                 </select>
@@ -208,7 +209,7 @@ export default function ProgramCurriculumPage() {
                             <a href={`/admin/courses`} className="flex-1 min-w-0">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-[12.5px] font-semibold text-ink">
-                                  {c.code} — {c.title}
+                                  {courseLabel(c)}
                                 </span>
                                 <Pill tone={STATUS_TONE[c.status]}>{STATUS_LABEL[c.status]}</Pill>
                               </div>

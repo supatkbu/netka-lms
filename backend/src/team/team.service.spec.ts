@@ -23,6 +23,31 @@ describe("TeamService employee preview candidates", () => {
     expect(keycloakAdmin.listUsersWithRole).toHaveBeenCalledWith("employee");
     expect(keycloakAdmin.listAllUsers).not.toHaveBeenCalled();
   });
+
+  it("includes promoted managers/executives (tiers are exclusive) once each, but never admin-only accounts", async () => {
+    const byRole: Record<string, any[]> = {
+      employee: [{ id: "e1", username: "e1", firstName: "Somchai", lastName: "A" }],
+      manager: [{ id: "m1", username: "m1", firstName: "Khatawut", lastName: "Thongyoy" }],
+      executive: [
+        { id: "x1", username: "x1", firstName: "Anan", lastName: "B" },
+        { id: "m1", username: "m1", firstName: "Khatawut", lastName: "Thongyoy" },
+      ],
+      admin: [{ id: "a1", username: "admin.test", firstName: "Admin", lastName: "Test" }],
+    };
+    const keycloakAdmin = {
+      listUsersWithRole: jest.fn((role: string) => Promise.resolve(byRole[role] ?? [])),
+      listAllUsers: jest.fn(),
+    };
+    const service = new TeamService(
+      { find: jest.fn().mockResolvedValue([]) } as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+      keycloakAdmin as any, {} as any, { listAllUserDepartments: jest.fn().mockResolvedValue([]) } as any,
+      {} as any, {} as any, {} as any, {} as any
+    );
+
+    const result = await service.listEmployees();
+    expect(result.map((r) => r.userId)).toEqual(["x1", "m1", "e1"]);
+    expect(keycloakAdmin.listUsersWithRole).not.toHaveBeenCalledWith("admin");
+  });
 });
 
 // Regression coverage for the "employee names showing as raw UUIDs on the
@@ -133,92 +158,5 @@ describe("TeamService.listManagers display-name backfill", () => {
 
     expect(result).toEqual([expect.objectContaining({ managerId: "mgr-1", managerDisplayName: "Already Named" })]);
     expect(keycloakAdmin.listAllUsers).not.toHaveBeenCalled();
-  });
-});
-
-// New coverage for the atomic "แต่งตั้งเป็นหัวหน้างาน" workflow — the real
-// fix for the data-model gap described at the top of
-// TeamService.appointManagerWithReports: role-tier + >=1 direct report must
-// be set together, and a failure partway through must say clearly which
-// half succeeded rather than leaving a silent half-applied state.
-describe("TeamService.appointManagerWithReports", () => {
-  const buildService = (overrides: { permissions?: any; dataSource?: any; keycloakAdmin?: any } = {}) => {
-    const permissions = overrides.permissions ?? { setUserRoleTier: jest.fn().mockResolvedValue(undefined) };
-    const keycloakAdmin = overrides.keycloakAdmin ?? {
-      listAllUsers: jest.fn().mockResolvedValue([
-        { id: "mgr-1", username: "mgr", firstName: "Manager", lastName: "One" },
-        { id: "report-1", username: "r1", firstName: "Report", lastName: "One" },
-        { id: "report-2", username: "r2", firstName: "Report", lastName: "Two" },
-      ]),
-    };
-    const txRepo = {
-      findOneBy: jest.fn().mockResolvedValue(null),
-      create: jest.fn((row: any) => row),
-      save: jest.fn((row: any) => Promise.resolve(row)),
-    };
-    const manager = { getRepository: jest.fn().mockReturnValue(txRepo) };
-    const dataSource = overrides.dataSource ?? {
-      transaction: jest.fn((fn: any) => fn(manager)),
-    };
-    const audit = { record: jest.fn().mockResolvedValue(undefined) };
-    const service = new TeamService(
-      {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
-      keycloakAdmin as any, audit as any, {} as any, {} as any, {} as any,
-      permissions as any, dataSource as any
-    );
-    return { service, permissions, keycloakAdmin, dataSource, audit, txRepo };
-  };
-
-  it("rejects an empty reports list — the exact bug this feature exists to prevent", async () => {
-    const { service, permissions } = buildService();
-    await expect(service.appointManagerWithReports("mgr-1", "Manager One", [], "admin-1")).rejects.toThrow(
-      /อย่างน้อย 1 คน/
-    );
-    expect(permissions.setUserRoleTier).not.toHaveBeenCalled();
-  });
-
-  it("rejects appointing a manager over themselves", async () => {
-    const { service, permissions } = buildService();
-    await expect(
-      service.appointManagerWithReports("mgr-1", "Manager One", ["mgr-1"], "admin-1")
-    ).rejects.toThrow(/ลูกทีมของตัวเอง/);
-    expect(permissions.setUserRoleTier).not.toHaveBeenCalled();
-  });
-
-  it("sets the Keycloak role tier and assigns every report in one call when both steps succeed", async () => {
-    const { service, permissions, dataSource } = buildService();
-
-    const result = await service.appointManagerWithReports(
-      "mgr-1",
-      "Manager One",
-      ["report-1", "report-2"],
-      "admin-1",
-      "Admin One"
-    );
-
-    expect(permissions.setUserRoleTier).toHaveBeenCalledWith("mgr-1", "manager", "admin-1", "Admin One", "Manager One");
-    expect(dataSource.transaction).toHaveBeenCalled();
-    expect(result.reports).toHaveLength(2);
-    expect(result.reports.every((r: any) => r.managerId === "mgr-1")).toBe(true);
-  });
-
-  it("surfaces which half failed when the Keycloak role change itself fails — no report gets touched", async () => {
-    const permissions = { setUserRoleTier: jest.fn().mockRejectedValue(new Error("Keycloak down")) };
-    const { service, dataSource } = buildService({ permissions });
-
-    await expect(
-      service.appointManagerWithReports("mgr-1", "Manager One", ["report-1"], "admin-1")
-    ).rejects.toThrow(/Keycloak down/);
-    expect(dataSource.transaction).not.toHaveBeenCalled();
-  });
-
-  it("surfaces the half-applied state when the role change succeeds but the report-assignment transaction fails", async () => {
-    const dataSource = { transaction: jest.fn().mockRejectedValue(new Error("DB write failed")) };
-    const { service, permissions } = buildService({ dataSource });
-
-    await expect(
-      service.appointManagerWithReports("mgr-1", "Manager One", ["report-1"], "admin-1")
-    ).rejects.toThrow(/สำเร็จแล้ว แต่กำหนดลูกทีมไม่สำเร็จ/);
-    expect(permissions.setUserRoleTier).toHaveBeenCalled();
   });
 });

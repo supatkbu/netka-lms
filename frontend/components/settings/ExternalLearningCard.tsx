@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { GraduationCap, Paperclip, Pencil, Trash2, Upload } from "lucide-react";
 import { api, ExternalLearningRecord } from "@/lib/api";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 type FormState = {
   institution: string;
@@ -164,8 +165,7 @@ export function ExternalLearningCard({ userId }: { userId: string }) {
           <div className="grid grid-cols-2 gap-2.5 mb-2.5">
             <div>
               <label className="text-[11.5px] font-semibold text-ink block mb-1">วันที่เริ่มเรียน *</label>
-              <input
-                type="date"
+              <ThaiDateInput
                 value={form.startDate}
                 onChange={(e) => setForm((f) => ({ ...f, startDate: e.target.value }))}
                 className="w-full rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]"
@@ -173,8 +173,7 @@ export function ExternalLearningCard({ userId }: { userId: string }) {
             </div>
             <div>
               <label className="text-[11.5px] font-semibold text-ink block mb-1">วันที่เรียนจบ (ถ้ามี)</label>
-              <input
-                type="date"
+              <ThaiDateInput
                 value={form.endDate}
                 onChange={(e) => setForm((f) => ({ ...f, endDate: e.target.value }))}
                 className="w-full rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]"
@@ -204,7 +203,7 @@ export function ExternalLearningCard({ userId }: { userId: string }) {
             <button
               onClick={save}
               disabled={saving}
-              className="rounded-lg px-4 py-2 bg-amber text-white text-[12.5px] font-semibold disabled:opacity-50"
+              className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
             >
               {saving ? "กำลังบันทึก..." : editingId ? "บันทึกการแก้ไข" : "บันทึก"}
             </button>

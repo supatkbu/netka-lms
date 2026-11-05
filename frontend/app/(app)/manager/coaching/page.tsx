@@ -106,7 +106,7 @@ export default function CoachingFeedbackPage() {
         </div>
         <div className="flex flex-col gap-3 overflow-y-auto pr-1" style={{ maxHeight: 480 }}>
           {feedback.map((f) => (
-            <div key={f.feedbackId} className="rounded-lg bg-[#F5F6F8] px-4 py-3">
+            <div key={f.feedbackId} className="rounded-lg bg-surface px-4 py-3">
               <div className="flex items-center justify-between mb-1">
                 <span className="text-[12.5px] font-semibold text-ink">ถึง {safeDisplayName(f.recipientDisplayName)}</span>
                 <span className="text-[11px] text-muted">{new Date(f.createdAt).toLocaleString("th-TH")}</span>

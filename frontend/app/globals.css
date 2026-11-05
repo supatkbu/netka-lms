@@ -1,9 +1,35 @@
+@import "../styles/theme-tokens.css";
+@import "../styles/theme-v2.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --shadow-card: 0 1px 2px #0307120a, 0 2px 6px #0307120f;
+  --shadow-elevated: 0 4px 12px #03071214, 0 16px 32px #0307120f;
+}
+.dark {
+  --shadow-card: 0 1px 2px #00000059, 0 2px 6px #00000073;
+  --shadow-elevated: 0 4px 12px #00000073, 0 16px 32px #0000008c;
+}
+
 body {
-  font-family: var(--font-prompt), var(--font-plex-thai), var(--font-plex), sans-serif;
+  font-family: var(--font-noto-thai), var(--font-prompt), var(--font-plex-thai), var(--font-plex), sans-serif;
+  background: rgb(var(--c-page));
+  color: rgb(var(--c-ink));
+  /* Tailwind preflight sets 1.5; Thai (stacked vowels/tone marks) reads better at 1.6.
+     Utilities such as leading-* still override this per element. */
+  line-height: 1.6;
+}
+
+/* Keyboard focus ring for every interactive element. Declared after the
+   Tailwind layers on purpose: it must beat the `outline-none` utility that
+   a dozen components apply, which would otherwise leave keyboard users with
+   no visible focus. Mouse clicks don't trigger :focus-visible. */
+:focus-visible {
+  outline: 2px solid rgb(var(--c-ink));
+  outline-offset: 2px;
 }
 
 /* Brand refresh: scrollbar thumb in primary-dark */
@@ -15,28 +41,28 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #8a1015;
+  background: rgb(var(--c-gray-300));
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #6f0d11;
+  background: rgb(var(--c-gray-400));
 }
 
 /* Shared "card" hover treatment — lift + border tint on hover, used by
    dashboard-style white cards (rounded-2xl/rounded-xl + bg-white). */
 .card-surface {
-  border: 1px solid #eef0f3;
-  box-shadow: 0 1px 2px rgba(20, 33, 61, 0.04);
+  border: 1px solid rgb(var(--c-line));
+  box-shadow: var(--shadow-card);
   transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
 }
 .card-surface:hover {
   transform: translateY(-3px);
-  box-shadow: 0 12px 24px rgba(20, 33, 61, 0.1);
-  border-color: #f4c6c3;
+  box-shadow: var(--shadow-elevated);
+  border-color: rgb(var(--c-gray-300));
 }
 /* Stat-card top accent stripe — pairs with .card-surface */
 .stat-card {
-  border-top: 4px solid #ee291e;
+  border-top: 4px solid rgb(var(--c-gray-300));
 }
 
 /* Lesson content .md files (see MARKDOWN_MIME_TYPES in learning/[id]/page.tsx)
@@ -49,27 +75,27 @@ body {
   margin: 0 auto;
   font-size: 14px;
   line-height: 1.75;
-  color: #1f2430;
+  color: rgb(var(--c-ink));
 }
 .markdown-preview h1,
 .markdown-preview h2,
 .markdown-preview h3,
 .markdown-preview h4 {
   font-weight: 700;
-  color: #14213d;
+  color: rgb(var(--c-ink));
   line-height: 1.35;
 }
 .markdown-preview h1 {
   font-size: 26px;
   margin: 0 0 20px;
   padding-bottom: 12px;
-  border-bottom: 2px solid #eef0f3;
+  border-bottom: 2px solid rgb(var(--c-line));
 }
 .markdown-preview h2 {
   font-size: 20px;
   margin: 32px 0 14px;
   padding-bottom: 8px;
-  border-bottom: 1px solid #eef0f3;
+  border-bottom: 1px solid rgb(var(--c-line));
 }
 .markdown-preview h3 {
   font-size: 16.5px;
@@ -95,23 +121,23 @@ body {
 }
 .markdown-preview strong {
   font-weight: 700;
-  color: #14213d;
+  color: rgb(var(--c-ink));
 }
 .markdown-preview a {
-  color: #0f766e;
+  color: rgb(var(--c-ink));
   text-decoration: underline;
 }
 .markdown-preview blockquote {
   margin: 0 0 14px;
   padding: 4px 16px;
-  border-left: 3px solid #ee291e;
-  background: #f8f6f1;
-  color: #4b5563;
+  border-left: 3px solid rgb(var(--c-gray-300));
+  background: rgb(var(--c-surface));
+  color: rgb(var(--c-muted));
 }
 .markdown-preview code {
   font-family: "Cascadia Code", Consolas, monospace;
   font-size: 12.5px;
-  background: #f4f1ea;
+  background: rgb(var(--c-surface));
   padding: 2px 5px;
   border-radius: 4px;
 }
@@ -119,8 +145,8 @@ body {
   margin: 0 0 14px;
   padding: 14px 16px;
   border-radius: 10px;
-  background: #14213d;
-  color: #eef0f3;
+  background: #101828;
+  color: #f3f4f6;
   overflow-x: auto;
 }
 .markdown-preview pre code {
@@ -136,21 +162,33 @@ body {
 }
 .markdown-preview th,
 .markdown-preview td {
-  border: 1px solid #eef0f3;
+  border: 1px solid rgb(var(--c-line));
   padding: 8px 10px;
   text-align: left;
 }
 .markdown-preview th {
-  background: #f8f6f1;
+  background: rgb(var(--c-surface));
   font-weight: 700;
-  color: #14213d;
+  color: rgb(var(--c-ink));
 }
 .markdown-preview hr {
   margin: 28px 0;
   border: none;
-  border-top: 1px solid #eef0f3;
+  border-top: 1px solid rgb(var(--c-line));
 }
 .markdown-preview img {
   max-width: 100%;
   border-radius: 8px;
+}
+
+/* The brand lockup PNG has dark lettering; invert it on dark surfaces while
+   keeping the red mark red (invert + 180deg hue rotation). */
+.dark img[src$="netka-logo.png"] {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+/* Dark mode: status fills (--c-red/ok/amber) are light tints, so white text on them
+   drops to ~2:1. Switch the label to the page colour wherever a status fill carries .text-white. */
+.dark :is(.bg-red, .bg-ok, .bg-amber, [style*="background: rgb(var(--c-red))"], [style*="background: rgb(var(--c-ok))"], [style*="background: rgb(var(--c-amber))"]).text-white {
+  color: rgb(var(--c-page));
 }

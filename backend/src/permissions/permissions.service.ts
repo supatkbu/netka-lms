@@ -32,30 +32,42 @@ export class PermissionsService {
   // something (not a locally-invented user list). `online` comes from the
   // Postgres heartbeat table (see presence module), not Keycloak, since
   // Keycloak has no concept of "currently has the app open".
+  //
+  // One row per person. A Keycloak account can carry more than one tier role
+  // (e.g. admin + employee); listing per role showed such a person twice, which
+  // read as a duplicate account. `roleTier` is the highest tier held (TIERS is
+  // ordered low -> high) and `roles` keeps every tier so nothing is hidden.
   async listUsersWithRoles(): Promise<
-    { userId: string; userDisplayName: string; roleTier: RoleTier; enabled: boolean; online: boolean }[]
+    { userId: string; userDisplayName: string; roleTier: RoleTier; roles: RoleTier[]; enabled: boolean; online: boolean }[]
   > {
     const [perTier, onlineUserIds] = await Promise.all([
       Promise.all(TIERS.map((tier) => this.keycloakAdmin.listUsersWithRole(tier))),
       this.presence.listOnlineUserIds(),
     ]);
-    const result: { userId: string; userDisplayName: string; roleTier: RoleTier; enabled: boolean; online: boolean }[] = [];
+    const byUser = new Map<string, { userId: string; userDisplayName: string; roleTier: RoleTier; roles: RoleTier[]; enabled: boolean; online: boolean }>();
     perTier.forEach((users, i) => {
       for (const u of users) {
+        const existing = byUser.get(u.id);
+        if (existing) {
+          existing.roles.push(TIERS[i]);
+          existing.roleTier = TIERS[i];
+          continue;
+        }
         // Keycloak keeps role-mappings intact for a disabled user (this is
         // deliberate here, not a fallback) — a deactivated employee must
         // still show up in this list so an admin can find and reactivate
         // them; `enabled` just flags which ones can currently log in.
-        result.push({
+        byUser.set(u.id, {
           userId: u.id,
           userDisplayName: displayName(u),
           roleTier: TIERS[i],
+          roles: [TIERS[i]],
           enabled: u.enabled ?? true,
           online: onlineUserIds.has(u.id),
         });
       }
     });
-    return result;
+    return [...byUser.values()];
   }
 
   async getEffectivePermissions(userId: string, roleTier: RoleTier): Promise<EffectivePermissions> {
@@ -112,23 +124,6 @@ export class PermissionsService {
   async getUserRoleTier(userId: string): Promise<RoleTier | undefined> {
     const roles = await this.keycloakAdmin.getUserRealmRoles(userId);
     return TIERS.find((t) => roles.includes(t));
-  }
-
-  // Whatever role tier this user held right before the first time an admin
-  // ever changed it via setUserRoleTier below — read from org_audit_logs'
-  // oldest "role" row (see AuditService.getOriginalValue), not a new
-  // parallel "previous role" mechanism. This is the real originally
-  // assigned/provisioned role (set at CSV import / createEmployee / SSO
-  // claim time, none of which write an audit row themselves — see
-  // bulk-import.module.ts), because the oldest audit row's oldValue is
-  // necessarily whatever was there before any admin-driven edit ever
-  // touched this field. Returns undefined when this user's role has never
-  // been changed via this app (nothing to restore — current value already
-  // IS the original) or when the stored value somehow isn't one of the 4
-  // real tiers anymore.
-  async getOriginalRoleTier(userId: string): Promise<RoleTier | undefined> {
-    const original = await this.audit.getOriginalValue(userId, "role");
-    return TIERS.find((t) => t === original);
   }
 
   // Reassigns which of the 4 role tiers this user holds — a real Keycloak

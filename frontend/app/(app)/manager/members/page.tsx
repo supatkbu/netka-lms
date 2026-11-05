@@ -195,8 +195,8 @@ export default function TeamMembersPage() {
                   <th className="py-2">ตำแหน่ง</th>
                   <th className="py-2">รายวิชาล่าสุด</th>
                   <th className="py-2">Skill Gap</th>
-                  <th className="py-2">บังคับ</th>
-                  <th className="py-2">ความคืบหน้า</th>
+                  <th className="py-2" title="สัดส่วนรายวิชาบังคับที่ผ่านแล้ว จากรายวิชาบังคับทั้งหมดของพนักงานคนนี้ (ไม่ใช่เฉพาะรายวิชาล่าสุด)">บังคับผ่าน (ทุกวิชา)</th>
+                  <th className="py-2" title="ค่าเฉลี่ยความคืบหน้าของทุกรายวิชาที่ลงทะเบียน (ไม่ใช่เฉพาะรายวิชาล่าสุด)">ความคืบหน้าเฉลี่ย (ทุกวิชา)</th>
                   <th className="py-2">สถานะ</th>
                   <th className="py-2">กิจกรรมล่าสุด</th>
                   <th className="py-2 pr-5">การดำเนินการ</th>
@@ -206,7 +206,7 @@ export default function TeamMembersPage() {
                 {filteredRows.map((r) => (
                   <tr
                     key={r.userId}
-                    className={`border-b border-[#F0F0EC] last:border-0 cursor-pointer ${selected?.userId === r.userId ? "bg-tealbg" : ""}`}
+                    className={`border-b border-line last:border-0 cursor-pointer ${selected?.userId === r.userId ? "bg-tealbg" : ""}`}
                     onClick={() => setSelectedId(r.userId)}
                   >
                     <td className="px-5 py-3 font-semibold text-ink">{safeDisplayName(r.userDisplayName)}</td>
@@ -221,9 +221,10 @@ export default function TeamMembersPage() {
                     </td>
                     <td className="py-3 text-muted">{r.mandatoryRate}%</td>
                     <td className="py-3">
-                      <div className="rounded-full h-1.5 w-20" style={{ background: "#EEF0F3" }}>
-                        <div className="rounded-full h-1.5" style={{ width: `${r.avgProgress}%`, background: "#0F766E" }} />
+                      <div className="rounded-full h-1.5 w-20" style={{ background: "rgb(var(--c-line))" }}>
+                        <div className="rounded-full h-1.5" style={{ width: `${r.avgProgress}%`, background: "rgb(var(--c-ok))" }} />
                       </div>
+                      <div className="text-[10.5px] text-muted mt-0.5">{r.avgProgress}%</div>
                     </td>
                     <td className="py-3">
                       <Pill tone={HEALTH_META[r.health].tone}>{HEALTH_META[r.health].label}</Pill>
@@ -272,8 +273,8 @@ export default function TeamMembersPage() {
               <div className="mb-3" />
 
               <div className="text-[11px] text-muted mb-1">Overall Readiness (เฉลี่ยความคืบหน้าทุกรายวิชา)</div>
-              <div className="rounded-full h-2 mb-1" style={{ background: "#EEF0F3" }}>
-                <div className="rounded-full h-2" style={{ width: `${selected.avgProgress}%`, background: "#0F766E" }} />
+              <div className="rounded-full h-2 mb-1" style={{ background: "rgb(var(--c-line))" }}>
+                <div className="rounded-full h-2" style={{ width: `${selected.avgProgress}%`, background: "rgb(var(--c-ok))" }} />
               </div>
               <div className="text-[12px] font-bold text-ink mb-4">{selected.avgProgress}%</div>
 
@@ -282,19 +283,19 @@ export default function TeamMembersPage() {
                   status, quiz attempt pass/fail split from real QuizAttempt
                   rows via team.service.ts's attemptsPassed/attemptsFailed. */}
               <div className="grid grid-cols-3 gap-2 mb-4">
-                <div className="rounded-xl bg-[#F5F6F8] p-2.5 text-center">
+                <div className="rounded-xl bg-surface p-2.5 text-center">
                   <div className="text-[15px] font-bold text-ink">
                     {selectedItems.filter((i) => i.status === "passed").length}/{selectedItems.length}
                   </div>
                   <div className="text-[10px] text-muted mt-0.5">รายวิชาที่ผ่านแล้ว</div>
                 </div>
-                <div className="rounded-xl bg-[#F5F6F8] p-2.5 text-center">
+                <div className="rounded-xl bg-surface p-2.5 text-center">
                   <div className="text-[15px] font-bold text-ink">
                     {selectedItems.reduce((s, i) => s + i.totalAttempts, 0)}
                   </div>
                   <div className="text-[10px] text-muted mt-0.5">ทำแบบทดสอบทั้งหมด</div>
                 </div>
-                <div className="rounded-xl bg-[#F5F6F8] p-2.5 text-center">
+                <div className="rounded-xl bg-surface p-2.5 text-center">
                   <div className="text-[15px] font-bold text-ink">
                     <span className="text-teal">{selectedItems.reduce((s, i) => s + i.attemptsPassed, 0)}</span>
                     {" / "}
@@ -305,7 +306,7 @@ export default function TeamMembersPage() {
               </div>
 
               {gapByUser[selected.userId]?.verificationStatus === "UNVERIFIED" && (
-                <div className="rounded-xl border border-gray-200 bg-[#F5F6F8] p-3 mb-4 text-[11.5px] text-muted" role="status">
+                <div className="rounded-xl border border-gray-200 bg-surface p-3 mb-4 text-[11.5px] text-muted" role="status">
                   ยังไม่มีข้อมูลหลักฐานทักษะที่ผ่านการรับรอง จึงไม่แสดงคะแนน ช่องว่าง หรือระดับความเสี่ยงของพนักงานรายนี้
                 </div>
               )}
@@ -322,7 +323,7 @@ export default function TeamMembersPage() {
                   grouped.get(key)!.push(s);
                 }
                 return (
-                  <div className="rounded-xl bg-[#F5F6F8] p-3 mb-4">
+                  <div className="rounded-xl bg-surface p-3 mb-4">
                     <div className="text-[11px] font-bold text-ink mb-2">ชุดทักษะ (Competency Framework)</div>
                     <div className="flex flex-col gap-1.5 overflow-y-auto pr-1" style={{ maxHeight: 220 }}>
                       {Array.from(grouped.entries()).map(([category, items]) => (
@@ -334,10 +335,10 @@ export default function TeamMembersPage() {
                             <div key={s.competencyId} className="flex items-center justify-between gap-2">
                               <span className="text-[11px] text-ink truncate" title={`เป้าหมาย ${s.targetLevel}%`}>{s.competencyName}</span>
                               <div className="flex items-center gap-1.5 shrink-0">
-                                <div className="rounded-full h-1.5 w-14" style={{ background: "#E5E7EB" }}>
+                                <div className="rounded-full h-1.5 w-14" style={{ background: "rgb(var(--c-line))" }}>
                                   <div
                                     className="rounded-full h-1.5"
-                                    style={{ width: `${s.proficiencyScore}%`, background: s.gapScore > 40 ? "#DC2626" : "#0F766E" }}
+                                    style={{ width: `${s.proficiencyScore}%`, background: s.gapScore > 40 ? "rgb(var(--c-red))" : "rgb(var(--c-ok))" }}
                                   />
                                 </div>
                                 <span className="text-[10.5px] text-muted w-8 text-right">{s.proficiencyScore}%</span>
@@ -352,8 +353,8 @@ export default function TeamMembersPage() {
               })()}
 
               {memberSkillGaps.length > 0 && (
-                <div className="rounded-xl bg-[#F5F6F8] p-3 mb-4">
-                  <div className="text-[11px] font-bold text-ink mb-2">ประเมินทักษะลูกทีม (Workflow 21)</div>
+                <div className="rounded-xl bg-surface p-3 mb-4">
+                  <div className="text-[11px] font-bold text-ink mb-2">ประเมินทักษะลูกทีม</div>
                   <div className="flex flex-col gap-2">
                     <select
                       value={evalSkill}
@@ -406,7 +407,7 @@ export default function TeamMembersPage() {
               )}
 
               {memberSkillSummary && (memberSkillSummary.strengths.length > 0 || memberSkillSummary.gaps.length > 0) ? (
-                <div className="rounded-xl bg-[#F5F6F8] p-3 mb-4">
+                <div className="rounded-xl bg-surface p-3 mb-4">
                   <div className="text-[11px] font-bold text-ink mb-2">จุดเด่น/ยังขาด รายทักษะ (จากแบบทดสอบจริง)</div>
                   <div className="grid grid-cols-2 gap-3 overflow-y-auto pr-1" style={{ maxHeight: 220 }}>
                     <div>
@@ -436,9 +437,9 @@ export default function TeamMembersPage() {
                   </div>
                 </div>
               ) : (
-                <div className="rounded-xl bg-[#F5F6F8] p-3 mb-4 text-[11.5px] text-muted">
-                  Skill Heatmap รายทักษะ ยังไม่มีข้อมูลจริงรองรับ — พนักงานคนนี้ยังไม่เคยทำแบบทดสอบของรายวิชาที่มีการแท็ก
-                  ทักษะ/ทักษะย่อยรายข้อ (เช่น NDPP101) จึงยังไม่แสดง Heatmap หรือกราฟเรดาร์ตามภาพตัวอย่าง
+                <div className="rounded-xl bg-surface p-3 mb-4 text-[11.5px] text-muted">
+                  ยังไม่มีข้อมูลทักษะรายด้านของพนักงานคนนี้ — จะแสดงแผนผังทักษะเมื่อพนักงานทำแบบทดสอบ
+                  ของรายวิชาที่ผูกกับทักษะแล้ว
                 </div>
               )}
 

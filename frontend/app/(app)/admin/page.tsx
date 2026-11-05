@@ -7,6 +7,8 @@ import {
 import { api, Course, CourseStatus } from "@/lib/api";
 import { useAsyncData } from "@/hooks/useAsyncData";
 import { SkeletonCards, SkeletonRows } from "@/components/ui/Skeleton";
+import { useUiV2 } from "@/lib/ui-v2";
+import { AdminHomeV2 } from "@/components/v2/AdminHomeV2";
 
 const STATUS_LABEL: Record<CourseStatus, string> = {
   draft: "ร่าง",
@@ -17,7 +19,7 @@ const STATUS_LABEL: Record<CourseStatus, string> = {
 };
 
 function StatCard({ icon: Icon, label, value, tone }: { icon: any; label: string; value: number | string; tone?: "amber" | "red" | "teal" }) {
-  const color = tone === "red" ? "#B3261E" : tone === "amber" ? "#C88A00" : tone === "teal" ? "#0F766E" : "#14213D";
+  const color = tone === "red" ? "rgb(var(--c-red))" : tone === "amber" ? "rgb(var(--c-amber))" : tone === "teal" ? "rgb(var(--c-ok))" : "rgb(var(--c-ink))";
   return (
     <div className="rounded-2xl p-4 border border-gray-200 bg-white">
       <div className="flex items-center gap-1.5 text-[11.5px] text-muted">
@@ -49,7 +51,25 @@ interface AdminOverviewData {
   activeSuspensions: number;
 }
 
+// v2: one read-only call, everything computed on the server (see backend admin-overview).
+function AdminOverviewV2Page() {
+  const { data, loading, loadError } = useAsyncData(() => api.admin.overview(), []);
+  if (loading) return (
+    <div className="mx-auto max-w-[1360px] px-4 py-6 md:px-6">
+      <SkeletonCards count={3} className="mb-6" />
+      <SkeletonRows count={5} />
+    </div>
+  );
+  if (loadError || !data) return <div role="alert" className="p-8 text-sm text-red">โหลดข้อมูลไม่สำเร็จ: {loadError ?? "ไม่พบข้อมูล"}</div>;
+  return <AdminHomeV2 overview={data} />;
+}
+
 export default function AdminOverviewPage() {
+  const uiV2 = useUiV2();
+  return uiV2 ? <AdminOverviewV2Page /> : <AdminOverviewV1Page />;
+}
+
+function AdminOverviewV1Page() {
   const { data, loading, loadError } = useAsyncData<AdminOverviewData>(async () => {
     const [c, users, reports, suspensions] = await Promise.all([
       api.admin.listAllCourses(),

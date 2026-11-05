@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { Award, ArrowLeft, ClipboardCheck, Download, History, ShieldCheck, UserPlus, UserX, Users } from "lucide-react";
+import { Award, ArrowLeft, History, ShieldCheck, UserPlus, UserX, Users } from "lucide-react";
 import Link from "next/link";
-import { api, CertificateApproval, DEPARTMENTS, Department, QuizResultRow, RoleTier } from "@/lib/api";
+import { api, CertificateApproval, DEPARTMENTS, Department, RoleTier } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
 import { Combobox } from "@/components/ui/Combobox";
 
@@ -102,14 +102,6 @@ export default function AdminUserDetailPage() {
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [approvalResult, setApprovalResult] = useState<string | null>(null);
 
-  // "ผลการสอบ" — one row per course this employee has ANY quiz attempt in
-  // (see api.quizAttempts.results / backend QuizService.getResultsForUser),
-  // same section/card pattern as "ใบประกาศนียบัตรรออนุมัติ" above.
-  const [quizResults, setQuizResults] = useState<QuizResultRow[]>([]);
-  const [quizResultsError, setQuizResultsError] = useState<string | null>(null);
-  const [downloadingResultsPdf, setDownloadingResultsPdf] = useState(false);
-  const [resultsPdfError, setResultsPdfError] = useState<string | null>(null);
-
   const load = () => {
     if (!userId) return;
     setLoading(true);
@@ -125,8 +117,7 @@ export default function AdminUserDetailPage() {
       api.certificates.pendingApprovalsForUser(userId).catch(() => []),
       api.permissions.getOriginalRoleTier(userId).catch(() => ({ originalRoleTier: undefined })),
       api.admin.listAllUserDepartments().catch(() => []),
-      api.quizAttempts.results(userId).catch(() => null),
-    ]).then(([allUsers, dept, membership, role, mgrs, emps, audit, status, pending, original, allDepts, quizResultRows]) => {
+    ]).then(([allUsers, dept, membership, role, mgrs, emps, audit, status, pending, original, allDepts]) => {
       const match = allUsers.find((u) => u.userId === userId);
       setUserDisplayName(match?.userDisplayName ?? membership?.userDisplayName);
       setDepartment(dept?.department ?? "");
@@ -143,8 +134,6 @@ export default function AdminUserDetailPage() {
       setDeletionStatus(status?.deletionStatus);
       setDeletionScheduledFor(status?.deletionScheduledFor);
       setPendingApprovals(pending);
-      setQuizResults(quizResultRows ?? []);
-      setQuizResultsError(quizResultRows === null ? "ไม่สามารถโหลดผลการสอบได้ กรุณาลองใหม่" : null);
       setOriginalRoleTier(original?.originalRoleTier);
       // Powers the "แสดงเฉพาะพนักงานแผนกเดียวกัน" default filter on the
       // "แต่งตั้งเป็นหัวหน้างาน" report picker below — a sensible default,
@@ -167,24 +156,6 @@ export default function AdminUserDetailPage() {
       setApprovalResult(`อนุมัติไม่สำเร็จ: ${err.message}`);
     } finally {
       setApprovingId(null);
-    }
-  };
-
-  // Fetches the same "ผลการสอบ" rows below as a PDF and opens it — same
-  // authenticated-blob pattern as CertificatesPage.openPdf (a plain <a
-  // href> can't attach the Bearer token every backend route requires).
-  const downloadResultsPdf = async () => {
-    setResultsPdfError(null);
-    setDownloadingResultsPdf(true);
-    try {
-      const blob = await api.quizAttempts.downloadResultsPdf(userId);
-      const blobUrl = URL.createObjectURL(blob);
-      window.open(blobUrl, "_blank");
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
-    } catch (err: any) {
-      setResultsPdfError(err.message);
-    } finally {
-      setDownloadingResultsPdf(false);
     }
   };
 
@@ -426,7 +397,7 @@ export default function AdminUserDetailPage() {
             <button
               onClick={saveDepartment}
               disabled={deptSaving || !department}
-              className="rounded-lg px-4 py-2 bg-ink text-white text-[13px] font-semibold disabled:opacity-50"
+              className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[13px] font-semibold disabled:opacity-50"
             >
               {deptSaving ? "กำลังบันทึก..." : "บันทึก"}
             </button>
@@ -479,7 +450,7 @@ export default function AdminUserDetailPage() {
             <button
               onClick={saveTeam}
               disabled={teamSaving || !managerId.trim()}
-              className="rounded-lg px-4 py-2 bg-ink text-white text-[13px] font-semibold disabled:opacity-50"
+              className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[13px] font-semibold disabled:opacity-50"
             >
               {teamSaving ? "กำลังบันทึก..." : "บันทึก"}
             </button>
@@ -708,7 +679,7 @@ export default function AdminUserDetailPage() {
             <button
               onClick={cancelDeletion}
               disabled={statusSaving || deletionStatus === "processing"}
-              className="rounded-lg px-4 py-2 bg-amber text-white text-[13px] font-semibold disabled:opacity-50"
+              className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[13px] font-semibold disabled:opacity-50"
             >
               {deletionStatus === "processing"
                 ? "กำลังดำเนินการลบ"
@@ -773,7 +744,7 @@ export default function AdminUserDetailPage() {
               {pendingApprovals.map((a) => (
                 <div
                   key={a.approvalId}
-                  className="rounded-lg bg-[#F5F6F8] px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap"
+                  className="rounded-lg bg-surface px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap"
                 >
                   <div className="text-[12.5px] text-ink">
                     <strong>{a.courseTitle}</strong>
@@ -793,54 +764,6 @@ export default function AdminUserDetailPage() {
             </div>
           )}
           {approvalResult && <p className="text-xs text-muted mt-3">{approvalResult}</p>}
-        </div>
-
-        <div className="rounded-2xl border border-gray-200 bg-white p-6">
-          <div className="flex items-center justify-between gap-3 mb-2 flex-wrap">
-            <div className="flex items-center gap-2">
-              <ClipboardCheck size={18} className="text-teal" />
-              <span className="text-[14px] font-bold text-ink">ผลการสอบ</span>
-            </div>
-            <button
-              onClick={downloadResultsPdf}
-              disabled={downloadingResultsPdf || quizResults.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 border border-gray-200 text-[12px] font-semibold text-ink disabled:opacity-50"
-            >
-              <Download size={13} />
-              {downloadingResultsPdf ? "กำลังสร้าง PDF..." : "Export PDF"}
-            </button>
-          </div>
-          <p className="text-[12px] text-muted mb-4">
-            คะแนนและผลสอบ (ผ่าน/ไม่ผ่าน) ของพนักงานคนนี้ ทุกรายวิชาที่มีการทำแบบทดสอบ
-          </p>
-          {resultsPdfError && <p className="text-[12px] text-red mb-3">ดาวน์โหลด PDF ไม่สำเร็จ: {resultsPdfError}</p>}
-          {quizResultsError ? (
-            <div className="text-[12px] text-red">{quizResultsError}</div>
-          ) : quizResults.length === 0 ? (
-            <div className="text-[12px] text-muted">พนักงานคนนี้ยังไม่มีประวัติการทำแบบทดสอบ</div>
-          ) : (
-            <div className="flex flex-col gap-2">
-              {quizResults.map((r) => (
-                <div
-                  key={r.courseId}
-                  className="rounded-lg bg-[#F5F6F8] px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap"
-                >
-                  <div className="text-[12.5px] text-ink">
-                    <strong>{r.courseCode ? `${r.courseCode} — ${r.courseTitle}` : r.courseTitle}</strong>
-                    <div className="text-[11px] text-muted mt-0.5">
-                      ทำล่าสุดเมื่อ {new Date(r.attemptedAt).toLocaleString("th-TH")} · ทำไปแล้ว {r.attemptsCount} ครั้ง
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-[12.5px] font-semibold text-ink">
-                      {r.score} / 100
-                    </span>
-                    <Pill tone={r.passed ? "teal" : "red"}>{r.passed ? "ผ่าน" : "ไม่ผ่าน"}</Pill>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
 
         <div className="rounded-2xl border border-gray-200 bg-white p-6">
@@ -865,7 +788,7 @@ export default function AdminUserDetailPage() {
           ) : (
             <div className="flex flex-col gap-2 overflow-y-auto" style={{ maxHeight: 280 }}>
               {auditLog.map((a) => (
-                <div key={a.logId} className="rounded-lg bg-[#F5F6F8] px-3 py-2 text-[12px]">
+                <div key={a.logId} className="rounded-lg bg-surface px-3 py-2 text-[12px]">
                   <div className="text-ink">
                     <strong>{FIELD_LABEL[a.field] ?? a.field}</strong>: {a.oldValue ?? "(ว่าง)"} → {a.newValue ?? "(ว่าง)"}
                   </div>

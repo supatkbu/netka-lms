@@ -6,6 +6,7 @@ import { CalendarClock, Users2, MapPin, Plus, X, CheckCircle2, XCircle, Ban, Pen
 import { api, Course, Chapter, Lesson, TrainingSessionWithCounts, TrainingSessionBooking } from "@/lib/api";
 import { Combobox } from "@/components/ui/Combobox";
 import { Pill } from "@/components/ui/Pill";
+import { courseLabel } from "@/lib/course-name";
 
 // Onsite Training Sessions (ONSITE_TRAINING_SESSION_DESIGN.md §7.1) — admin
 // picks a course, then one of its Workshop Lessons (the only Lesson type
@@ -320,7 +321,7 @@ export default function AdminTrainingSessionsPage() {
   return (
     <div className="p-8 max-w-4xl mx-auto">
       <h1 className="font-bold text-2xl text-ink mb-1 flex items-center gap-2">
-        <CalendarClock size={22} className="text-teal" /> จัดการรอบอบรม (Onsite/Blended)
+        <CalendarClock size={22} className="text-teal" /> จัดการรอบอบรม (Onsite)
       </h1>
       <p className="text-[13px] text-muted mb-6">
         ตั้งรอบอบรมจริง (วันที่/สถานที่/จำนวนที่นั่ง) สำหรับ Lesson ประเภท Workshop — ผู้เรียนจองที่นั่งหรือเข้าคิวรอ
@@ -332,7 +333,7 @@ export default function AdminTrainingSessionsPage() {
           <div>
             <label className="text-xs font-semibold text-ink block mb-1">รายวิชา</label>
             <Combobox
-              items={courses.map((c) => ({ key: c.courseId, label: `${c.code} — ${c.title}` }))}
+              items={courses.map((c) => ({ key: c.courseId, label: `${courseLabel(c)}` }))}
               value={selectedCourseId}
               onChange={setSelectedCourseId}
               placeholder="ค้นหารายวิชา..."
@@ -378,7 +379,7 @@ export default function AdminTrainingSessionsPage() {
           </div>
 
           {showCreateForm && (
-            <div className="rounded-xl bg-[#F5F6F8] p-4 mb-4 flex flex-col gap-3">
+            <div className="rounded-xl bg-surface p-4 mb-4 flex flex-col gap-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-ink block mb-1">ชื่อรอบ</label>
@@ -455,7 +456,7 @@ export default function AdminTrainingSessionsPage() {
           ) : (
             <div className="flex flex-col gap-2">
               {sessions.map((s) => (
-                <div key={s.sessionId} className="rounded-lg px-4 py-3 bg-[#F5F6F8]">
+                <div key={s.sessionId} className="rounded-lg px-4 py-3 bg-surface">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">

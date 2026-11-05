@@ -18,7 +18,7 @@ export default function AdminSettingsPage() {
 
   const [orgName, setOrgName] = useState("");
   const [orgLogoUrl, setOrgLogoUrl] = useState("");
-  const [primaryColor, setPrimaryColor] = useState("#14213D");
+  const [primaryColor, setPrimaryColor] = useState("rgb(var(--c-ink))");
   const [notifyInApp, setNotifyInApp] = useState(true);
   const [notifyEmail, setNotifyEmail] = useState(false);
   const [notifyLine, setNotifyLine] = useState(false);
@@ -106,7 +106,7 @@ export default function AdminSettingsPage() {
         <div className="flex items-start gap-2 rounded-lg bg-gray-50 px-3 py-2 mb-3">
           <Info size={14} className="text-muted mt-0.5 shrink-0" />
           <p className="text-[11.5px] text-muted leading-relaxed">
-            ตอนนี้ระบบส่งแจ้งเตือนจริงได้เฉพาะ in-app (กระดิ่ง) — email/LINE เป็นค่าตั้งไว้ล่วงหน้ารอต่อยอด ยังไม่มีการส่งจริง
+            ขณะนี้ระบบส่งการแจ้งเตือนผ่านไอคอนกระดิ่งในระบบเท่านั้น การส่งทางอีเมลและ LINE ยังไม่เปิดใช้งาน
           </p>
         </div>
         {[
@@ -129,7 +129,7 @@ export default function AdminSettingsPage() {
           <span className="text-[12.5px] text-ink">
             เปิดให้พนักงานตั้งค่า 2FA (OTP) ได้เอง
             <span className="block text-[10.5px] text-muted mt-0.5">
-              ปิดแล้วจะซ่อนปุ่ม "ตั้งค่า 2FA" ในหน้าโปรไฟล์ ไม่มีผลย้อนหลังกับคนที่ตั้งค่าไว้แล้ว
+              ปิดแล้วจะซ่อนเฉพาะปุ่ม "ตั้งค่า 2FA" ในหน้าโปรไฟล์ ไม่มีผลย้อนหลังกับคนที่ตั้งค่าไว้แล้ว และคนที่ตั้งไว้แล้วยังกด "ยกเลิกการใช้ OTP" ได้เองเสมอ
             </span>
           </span>
           <input
@@ -145,7 +145,7 @@ export default function AdminSettingsPage() {
       <button
         onClick={handleSave}
         disabled={saving}
-        className="flex items-center gap-1.5 rounded-lg px-4 py-2 bg-amber text-white text-[12.5px] font-semibold disabled:opacity-50"
+        className="flex items-center gap-1.5 rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
       >
         <Save size={13} /> {saving ? "กำลังบันทึก..." : "บันทึกการตั้งค่า"}
       </button>

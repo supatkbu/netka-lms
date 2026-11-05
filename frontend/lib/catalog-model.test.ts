@@ -4,12 +4,8 @@ import { buildCatalogIndex, filterAndSortCatalog } from "./catalog-model";
 
 const course = (courseId: string, code: string, overrides: Partial<Course> = {}) =>
   ({ courseId, code, title: code, hours: 1, tag: "Privacy", level: "101", ...overrides }) as Course;
-const enrollment = (
-  courseId: string,
-  status: Enrollment["status"],
-  type: Enrollment["type"] = "self",
-  overrides: Partial<Enrollment> = {},
-) => ({ enrollmentId: `e-${courseId}`, userId: "target-user", courseId, status, type, ...overrides }) as Enrollment;
+const enrollment = (courseId: string, status: Enrollment["status"], type: Enrollment["type"] = "self") =>
+  ({ enrollmentId: `e-${courseId}`, userId: "target-user", courseId, status, type }) as Enrollment;
 const recommendation = (courseId: string) =>
   ({ courseId, competencyName: "Privacy", gapScore: 50 }) as RecommendedCourse;
 
@@ -21,7 +17,7 @@ describe("catalog model", () => {
     course("c4", "D101", { hours: 2 }),
   ];
   const enrollments = [
-    enrollment("c1", "in-progress", "assigned", { assignedBy: "department-policy" }),
+    enrollment("c1", "in-progress", "assigned"),
     enrollment("c2", "passed"),
     enrollment("c3", "withdrawn"),
     enrollment("not-visible", "passed"),
@@ -75,5 +71,13 @@ describe("catalog model", () => {
     expect(filterAndSortCatalog(courses, index, {
       search: "ไม่มีรายวิชานี้", quickFilter: "ทั้งหมด", category: "ทั้งหมด", level: "ทั้งหมด", duration: "ทั้งหมด", sortBy: "แนะนำ",
     })).toEqual([]);
+  });
+
+  it("lists an exact code match before longer codes that merely start with it (NDPP100 vs NDPP1000)", () => {
+    // titles chosen so that plain A-Z order would put NDPP1000 first
+    const list = [course("x1", "NDPP1000", { title: "A" }), course("x2", "NDPP100", { title: "Z" }), course("x3", "NDPP2000", { title: "เกี่ยวกับ NDPP100" })];
+    const index = buildCatalogIndex(list, [], []);
+    const result = filterAndSortCatalog(list, index, { search: "ndpp100", quickFilter: "ทั้งหมด", category: "ทั้งหมด", level: "ทั้งหมด", duration: "ทั้งหมด", sortBy: "ชื่อ A-Z" } as any);
+    expect(result.map((c) => c.code)).toEqual(["NDPP100", "NDPP1000", "NDPP2000"]);
   });
 });

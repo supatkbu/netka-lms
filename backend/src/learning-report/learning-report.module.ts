@@ -2,19 +2,23 @@ import { Controller, Get, Injectable, Module, Query, Res } from "@nestjs/common"
 import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
 import { Response } from "express";
 import { Repository } from "typeorm";
-import { IsDateString, IsIn, IsOptional, IsString } from "class-validator";
+import { IsDateString, IsIn, IsOptional, IsString, MaxLength } from "class-validator";
 import ExcelJS = require("exceljs");
 import { Roles } from "../auth/roles.guard";
 import { Enrollment } from "../enrollments/enrollment.entity";
 import { QuizAttempt } from "../quiz/quiz-attempt.entity";
 import { Quiz } from "../quiz/quiz.entity";
 import { Certificate } from "../certificates/certificate.entity";
+import { Chapter } from "../content/chapter.entity";
+import { Lesson } from "../content/lesson.entity";
+import { LessonProgress } from "../content/lesson-progress.entity";
 import { CoursesModule, CoursesService } from "../courses/courses.module";
 import { DepartmentModule } from "../department/department.module";
 import { DepartmentService } from "../department/department.service";
 import { KeycloakAdminModule } from "../common/keycloak/keycloak-admin.module";
 import { KeycloakAdminClient, KeycloakUser, displayName } from "../common/keycloak/keycloak-admin.client";
 import { EXCLUDED_ANALYTICS_USER_IDS } from "../common/excluded-analytics-users";
+import { attemptCounts, attemptPassRate } from "../common/exam-metrics";
 
 const LEARNING_STATUSES = ["in-progress", "passed", "overdue", "withdrawn"] as const;
 const EXAM_RESULTS = ["passed", "failed", "not-attempted"] as const;
@@ -26,6 +30,9 @@ type ExamResult = (typeof EXAM_RESULTS)[number];
 export class LearningResultsQueryDto {
   @IsOptional() @IsString() department?: string;
   @IsOptional() @IsString() courseId?: string;
+  @IsOptional() @IsString() userId?: string;
+  // free-text search over employee name / email (case-insensitive, partial)
+  @IsOptional() @IsString() @MaxLength(100) q?: string;
   @IsOptional() @IsIn(LEARNING_STATUSES) status?: LearningStatus;
   @IsOptional() @IsIn(EXAM_RESULTS) exam?: ExamResult;
   @IsOptional() @IsIn(DATE_FIELDS) dateField?: (typeof DATE_FIELDS)[number];
@@ -60,8 +67,12 @@ export interface LearningResultRow {
 
 export interface LearningResultsResponse {
   rows: LearningResultRow[];
-  summary: { employees: number; enrollments: number; passed: number; inProgress: number; overdue: number; examPassed: number; examFailed: number };
-  options: { departments: string[]; courses: { courseId: string; title: string }[] };
+  summary: { employees: number; enrollments: number; passed: number; inProgress: number; overdue: number; examPassed: number; examFailed: number; attempts: number; attemptsPassed: number; attemptsFailed: number; attemptPassRate: number | null };
+  options: {
+    departments: string[];
+    courses: { courseId: string; title: string }[];
+    employees: { userId: string; name: string; email?: string; department?: string }[];
+  };
 }
 
 const STATUS_LABEL: Record<LearningStatus, string> = {
@@ -89,7 +100,10 @@ export class LearningReportService {
     @InjectRepository(Certificate) private certificateRepo: Repository<Certificate>,
     private courses: CoursesService,
     private departments: DepartmentService,
-    private keycloakAdmin: KeycloakAdminClient
+    private keycloakAdmin: KeycloakAdminClient,
+    @InjectRepository(Chapter) private chapterRepo: Repository<Chapter>,
+    @InjectRepository(Lesson) private lessonRepo: Repository<Lesson>,
+    @InjectRepository(LessonProgress) private lessonProgressRepo: Repository<LessonProgress>
   ) {}
 
   /**
@@ -100,7 +114,7 @@ export class LearningReportService {
    * exclusion list as the executive/manager dashboards.
    */
   async getResults(query: LearningResultsQueryDto, now = new Date()): Promise<LearningResultsResponse> {
-    const [rawEnrollments, rawAttempts, quizzes, rawCertificates, allCourses, userDepts, keycloakUsers] = await Promise.all([
+    const [rawEnrollments, rawAttempts, quizzes, rawCertificates, allCourses, userDepts, keycloakUsers, chapters, lessons, lessonProgress] = await Promise.all([
       this.enrollmentRepo.find(),
       this.attemptRepo.find({ order: { attemptedAt: "DESC" } }),
       this.quizRepo.find(),
@@ -108,13 +122,23 @@ export class LearningReportService {
       this.courses.listAll(),
       this.departments.listAllUserDepartments(),
       this.keycloakAdmin.listAllUsers().catch((): KeycloakUser[] => []),
+      this.chapterRepo.find(),
+      this.lessonRepo.find(),
+      this.lessonProgressRepo.find(),
     ]);
 
-    const enrollments = rawEnrollments.filter((e) => !EXCLUDED_ANALYTICS_USER_IDS.has(e.userId));
+    const kcById = new Map(keycloakUsers.map((u) => [u.id, u]));
+    // Enrollments left behind by accounts since deleted from Keycloak (e.g.
+    // auto-enrolled by a department policy, then removed) aren't real
+    // employees any more — drop them, like the executive dashboard does for
+    // non-employees. Only when the Keycloak lookup actually returned users,
+    // so a Keycloak outage doesn't silently empty the report.
+    const enrollments = rawEnrollments.filter(
+      (e) => !EXCLUDED_ANALYTICS_USER_IDS.has(e.userId) && (kcById.size === 0 || kcById.has(e.userId))
+    );
     const courseById = new Map(allCourses.map((c) => [c.courseId, c]));
     const quizByCourseId = new Map(quizzes.map((q) => [q.courseId, q]));
     const deptByUser = new Map(userDepts.map((u) => [u.userId, u]));
-    const kcById = new Map(keycloakUsers.map((u) => [u.id, u]));
     const key = (userId: string, courseId: string) => `${userId}::${courseId}`;
 
     // attempts are DESC by attemptedAt, so [0] of each bucket is the latest
@@ -125,6 +149,28 @@ export class LearningReportService {
       if (bucket) bucket.push(a);
       else attemptsByKey.set(k, [a]);
     }
+    // enrollments.progressPercent is only written on completion, so an
+    // in-progress row reads null/0 however far the learner has got. Real
+    // progress = lessons completed (lesson_progress) / lessons in the course,
+    // the same figure the LINE weekly summary computes in its own SQL.
+    const courseByChapter = new Map(chapters.map((c) => [String(c.chapterId), c.courseId]));
+    const lessonsByCourse = new Map<string, number>();
+    for (const l of lessons) {
+      const courseId = courseByChapter.get(String(l.chapterId));
+      if (courseId) lessonsByCourse.set(courseId, (lessonsByCourse.get(courseId) ?? 0) + 1);
+    }
+    const lessonsDoneByKey = new Map<string, Set<string>>();
+    for (const p of lessonProgress) {
+      const k = key(p.userId, p.courseId);
+      (lessonsDoneByKey.get(k) ?? lessonsDoneByKey.set(k, new Set()).get(k)!).add(p.lessonId);
+    }
+    const realProgress = (e: Enrollment) => {
+      const total = lessonsByCourse.get(e.courseId) ?? 0;
+      const done = lessonsDoneByKey.get(key(e.userId, e.courseId))?.size ?? 0;
+      const computed = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+      return Math.max(e.progressPercent ?? 0, computed);
+    };
+
     const certByKey = new Map<string, Certificate>();
     for (const c of rawCertificates) {
       if (c.revoked) continue;
@@ -150,7 +196,7 @@ export class LearningReportService {
       const cert = certByKey.get(key(e.userId, e.courseId));
       return {
         userId: e.userId,
-        employeeName: kc ? displayName(kc) : e.userDisplayName || e.userId,
+        employeeName: kc ? displayName(kc) : e.userDisplayName || "(ไม่พบชื่อ)",
         email: kc?.email,
         department: dept?.department,
         position: dept?.position ?? undefined,
@@ -160,7 +206,7 @@ export class LearningReportService {
         enrollmentType: e.type,
         assignmentType: e.assignmentType ?? undefined,
         status,
-        progressPercent: status === "passed" ? 100 : e.progressPercent ?? 0,
+        progressPercent: status === "passed" ? 100 : realProgress(e),
         enrolledAt: e.createdAt,
         dueDate: e.dueDate ?? undefined,
         attemptsCount: attempts.length,
@@ -179,6 +225,12 @@ export class LearningReportService {
     const rows = allRows
       .filter((r) => !query.department || r.department === query.department)
       .filter((r) => !query.courseId || r.courseId === query.courseId)
+      .filter((r) => !query.userId || r.userId === query.userId)
+      .filter((r) => {
+        const q = query.q?.trim().toLocaleLowerCase("th");
+        if (!q) return true;
+        return r.employeeName.toLocaleLowerCase("th").includes(q) || (r.email ?? "").toLocaleLowerCase().includes(q);
+      })
       .filter((r) => !query.status || r.status === query.status)
       .filter((r) => !query.exam || r.exam === query.exam)
       .filter((r) => {
@@ -195,6 +247,8 @@ export class LearningReportService {
           a.courseTitle.localeCompare(b.courseTitle, "th")
       );
 
+    const rowAttempts = [...new Set(rows.map((r) => key(r.userId, r.courseId)))].flatMap((k) => attemptsByKey.get(k) ?? []);
+
     return {
       rows,
       summary: {
@@ -205,9 +259,18 @@ export class LearningReportService {
         overdue: rows.filter((r) => r.status === "overdue").length,
         examPassed: rows.filter((r) => r.exam === "passed").length,
         examFailed: rows.filter((r) => r.exam === "failed").length,
+        // Per-attempt figures (failed retakes included) — same definition as the
+        // executive dashboard / reports. See common/exam-metrics.ts.
+        attempts: rowAttempts.length,
+        attemptsPassed: attemptCounts(rowAttempts).passed,
+        attemptsFailed: attemptCounts(rowAttempts).failed,
+        attemptPassRate: attemptPassRate(rowAttempts),
       },
       options: {
         departments: [...new Set(allRows.map((r) => r.department).filter((d): d is string => !!d))].sort((a, b) => a.localeCompare(b, "th")),
+        employees: [...new Map(allRows.map((r) => [r.userId, { userId: r.userId, name: r.employeeName, email: r.email, department: r.department }])).values()].sort(
+          (a, b) => a.name.localeCompare(b.name, "th")
+        ),
         courses: [...new Map(allRows.map((r) => [r.courseId, { courseId: r.courseId, title: r.courseTitle }])).values()].sort((a, b) =>
           a.title.localeCompare(b.title, "th")
         ),
@@ -267,6 +330,10 @@ export class LearningReportService {
       { label: "วันที่ออกรายงาน", value: new Date().toLocaleString("th-TH", { timeZone: "Asia/Bangkok" }) },
       { label: "ตัวกรอง: แผนก", value: query.department || "ทั้งหมด" },
       { label: "ตัวกรอง: คอร์ส", value: courseTitle },
+      {
+        label: "ตัวกรอง: พนักงาน",
+        value: query.userId ? rows.find((r) => r.userId === query.userId)?.employeeName ?? "-" : query.q ? `ค้นหา "${query.q}"` : "ทั้งหมด",
+      },
       { label: "ตัวกรอง: สถานะการเรียน", value: query.status ? STATUS_LABEL[query.status] : "ทั้งหมด" },
       { label: "ตัวกรอง: ผลสอบ", value: query.exam ? EXAM_LABEL[query.exam] : "ทั้งหมด" },
       {
@@ -310,7 +377,7 @@ export class LearningReportController {
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Enrollment, QuizAttempt, Quiz, Certificate]),
+    TypeOrmModule.forFeature([Enrollment, QuizAttempt, Quiz, Certificate, Chapter, Lesson, LessonProgress]),
     CoursesModule,
     DepartmentModule,
     KeycloakAdminModule,

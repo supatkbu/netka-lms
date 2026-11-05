@@ -138,7 +138,7 @@ export function NotificationBell({ userId: suppliedUserId, ownerName }: { userId
         {unreadCount > 0 && (
           <span
             aria-hidden="true"
-            className="absolute -top-1.5 -right-1.5 rounded-full bg-red text-white text-[10px] font-bold flex items-center justify-center"
+            className="absolute -top-1.5 -right-1.5 rounded-full bg-primary-solid text-white text-[10px] font-bold flex items-center justify-center"
             style={{ minWidth: 16, height: 16, padding: "0 3px" }}
           >
             {unreadCount > 9 ? "9+" : unreadCount}
@@ -169,7 +169,7 @@ export function NotificationBell({ userId: suppliedUserId, ownerName }: { userId
                       {new Date(n.createdAt).toLocaleDateString("th-TH")}
                     </div>
                   </div>
-                  {!n.read && <span className="w-2 h-2 rounded-full bg-teal shrink-0 mt-1 ml-auto" />}
+                  {!n.read && <span className="w-2 h-2 rounded-full bg-ok shrink-0 mt-1 ml-auto" />}
                 </button>
               );
             })

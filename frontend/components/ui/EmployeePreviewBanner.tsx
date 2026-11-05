@@ -26,11 +26,11 @@ export function EmployeePreviewBanner({
   }, [employees, query]);
 
   if (employees.length === 0) {
-    return <div role="status" className="rounded-xl px-4 py-2.5 mb-4 bg-amberbg text-[12.5px]" style={{ color: "#7A4A12" }}>ยังไม่มีพนักงานที่สามารถดูข้อมูลแทนได้</div>;
+    return <div role="status" className="rounded-xl px-4 py-2.5 mb-4 bg-amberbg text-[12.5px]" style={{ color: "rgb(var(--c-amberfg))" }}>ยังไม่มีพนักงานที่สามารถดูข้อมูลแทนได้</div>;
   }
 
   return (
-    <div className="relative rounded-xl px-4 py-2.5 mb-4 bg-amberbg flex items-center gap-2 flex-wrap" style={{ color: "#7A4A12" }}>
+    <div className="relative rounded-xl px-4 py-2.5 mb-4 bg-amberbg flex items-center gap-2 flex-wrap" style={{ color: "rgb(var(--c-amberfg))" }}>
       <Eye size={15} aria-hidden="true" />
       <span className="text-[12.5px] font-semibold">{previewContext.viewerName} กำลังดูแทน {previewContext.subjectName} · บทบาท{previewContext.subjectRoleLabel}</span>
       <button type="button" aria-label="เปลี่ยนพนักงานที่กำลังดูแทน" aria-expanded={open} aria-haspopup="listbox" onClick={() => setOpen((value) => !value)}

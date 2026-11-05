@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, Competency, CompetencySkill, Course, CourseSkillWeight } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
+import { courseLabel } from "@/lib/course-name";
 
 // Workflow 20 (Skill Mapping) steps 1-5: admin manages the Competency
 // Framework's top-level groups (step 1, competency.entity.ts — replaces the
@@ -136,7 +137,7 @@ export function SkillMappingView() {
           <button
             onClick={createCompetency}
             disabled={!newName.trim() || creating}
-            className="rounded-lg px-3 py-1.5 bg-ink text-white text-[12px] font-semibold disabled:opacity-40"
+            className="rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-[12px] font-semibold disabled:opacity-40"
           >
             + สร้าง Competency
           </button>
@@ -155,7 +156,7 @@ export function SkillMappingView() {
           <option value="">— เลือกรายวิชา —</option>
           {courses.map((c) => (
             <option key={c.courseId} value={c.courseId}>
-              {c.code} — {c.title}
+              {courseLabel(c)}
             </option>
           ))}
         </select>
@@ -198,7 +199,7 @@ export function SkillMappingView() {
             <button
               onClick={saveWeights}
               disabled={savingWeights}
-              className="mt-2 rounded-lg px-3 py-1.5 bg-ink text-white text-[12px] font-semibold disabled:opacity-40"
+              className="mt-2 rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-[12px] font-semibold disabled:opacity-40"
             >
               บันทึก Weight
             </button>

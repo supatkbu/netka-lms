@@ -5,6 +5,8 @@ import { useSession } from "next-auth/react";
 import { UserCog, Users } from "lucide-react";
 import { api, AssignmentTargetType, AssignmentType, Course, DEPARTMENTS, Enrollment, RoleTier, RoleTierDefinition } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
+import { courseLabel } from "@/lib/course-name";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 // Course assignment — moved from manager to admin-only at the user's
 // explicit request ("การมอบหมายรายวิชาให้เป็น admin"). Ported from the
@@ -14,7 +16,7 @@ import { Pill } from "@/components/ui/Pill";
 // backend/src/courses/courses.module.ts's POST /courses/:id/assign,
 // now @Roles("admin") only.
 const ASSIGN_TARGET_TYPES: { value: AssignmentTargetType; label: string }[] = [
-  { value: "department", label: "แผนก (Department)" },
+  { value: "department", label: "แผนก" },
   { value: "position", label: "ตำแหน่ง (Position)" },
   { value: "role", label: "Role" },
   { value: "user", label: "รายบุคคล (User)" },
@@ -48,6 +50,9 @@ export default function AdminAssignCoursePage() {
   const [assignedEnrollments, setAssignedEnrollments] = useState<Enrollment[]>([]);
   const [loadingAssigned, setLoadingAssigned] = useState(false);
   const [cancelingAssignmentId, setCancelingAssignmentId] = useState<string | null>(null);
+  const [editingEnrollmentId, setEditingEnrollmentId] = useState<string | null>(null);
+  const [editDueDate, setEditDueDate] = useState("");
+  const [savingDueDate, setSavingDueDate] = useState(false);
 
   const loadAssigned = async (adminId: string) => {
     setLoadingAssigned(true);
@@ -86,6 +91,31 @@ export default function AdminAssignCoursePage() {
     }
   };
 
+  const handleSaveDueDate = async (enrollmentId: string) => {
+    if (!editDueDate) {
+      setResult("กรุณาเลือกวันครบกำหนด");
+      return;
+    }
+    setSavingDueDate(true);
+    try {
+      await api.enrollments.updateDueDate(enrollmentId, editDueDate);
+      setAssignedEnrollments((current) =>
+        current.map((enrollment) =>
+          enrollment.enrollmentId === enrollmentId
+            ? { ...enrollment, dueDate: editDueDate }
+            : enrollment
+        )
+      );
+      setEditingEnrollmentId(null);
+      setEditDueDate("");
+      setResult("แก้ไขวันครบกำหนดเรียบร้อยแล้ว");
+    } catch (err: any) {
+      setResult(`แก้ไขวันครบกำหนดไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setSavingDueDate(false);
+    }
+  };
+
   useEffect(() => {
     api.courses.list().then(setCourses);
     api.permissions.listUsers().then(setUsers);
@@ -99,7 +129,7 @@ export default function AdminAssignCoursePage() {
   }, [session?.userId]);
 
   const userNameById = new Map(users.map((u) => [u.userId, u.userDisplayName]));
-  const courseTitleById = new Map(courses.map((c) => [c.courseId, `${c.code} — ${c.title}`]));
+  const courseTitleById = new Map(courses.map((c) => [c.courseId, `${courseLabel(c)}`]));
 
   const handleAssign = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -140,8 +170,7 @@ export default function AdminAssignCoursePage() {
     <div className="p-8 max-w-3xl mx-auto">
       <h1 className="font-bold text-2xl text-ink mb-1">มอบหมายรายวิชา</h1>
       <p className="text-[13px] text-muted mb-6">
-        มอบหมายรายวิชาให้พนักงาน ทั้งองค์กร — เลือกกลุ่มเป้าหมายเป็นแผนก/ตำแหน่ง/Role/รายบุคคลก็ได้
-        เดิมหัวหน้างานเป็นผู้มอบหมายให้ทีมตัวเอง ตอนนี้เปลี่ยนมาเป็น admin มอบหมายทั้งหมดแทน
+        มอบหมายรายวิชาให้พนักงานทั้งองค์กร — เลือกกลุ่มเป้าหมายเป็นแผนก/ตำแหน่ง/Role/รายบุคคลก็ได้
       </p>
 
       <form onSubmit={handleAssign} className="flex flex-col gap-3 p-5 rounded-2xl border border-gray-200 bg-white">
@@ -236,12 +265,11 @@ export default function AdminAssignCoursePage() {
             <option value="">— เลือกรายวิชา —</option>
             {courses.map((c) => (
               <option key={c.courseId} value={c.courseId}>
-                {c.code} — {c.title}
+                {courseLabel(c)}
               </option>
             ))}
           </select>
-          <input
-            type="date"
+          <ThaiDateInput
             value={dueDate}
             onChange={(e) => setDueDate(e.target.value)}
             className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
@@ -268,7 +296,7 @@ export default function AdminAssignCoursePage() {
         <button
           type="submit"
           disabled={submitting}
-          className="self-start rounded-lg bg-amber text-white text-sm font-semibold px-4 py-2 disabled:opacity-50"
+          className="self-start rounded-lg bg-primary text-primary-fg text-sm font-semibold px-4 py-2 disabled:opacity-50"
         >
           มอบหมายรายวิชา
         </button>
@@ -310,7 +338,48 @@ export default function AdminAssignCoursePage() {
                         {en.assignmentType === "recommended" ? "แนะนำ" : "บังคับ"}
                       </Pill>
                     </td>
-                    <td className="py-2 pr-2 text-muted">{en.dueDate ? new Date(en.dueDate).toLocaleDateString("th-TH") : "-"}</td>
+                    <td className="py-2 pr-2 text-muted">
+                      {editingEnrollmentId === en.enrollmentId ? (
+                        <div className="flex min-w-[210px] items-center gap-1.5">
+                          <ThaiDateInput
+                            aria-label={`วันครบกำหนดใหม่ของ ${en.userDisplayName ?? userNameById.get(en.userId) ?? en.userId}`}
+                            value={editDueDate}
+                            onChange={(event) => setEditDueDate(event.target.value)}
+                            className="min-w-[120px] rounded border border-gray-200 px-2 py-1 text-xs"
+                            required
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSaveDueDate(en.enrollmentId)}
+                            disabled={savingDueDate || !editDueDate}
+                            className="text-[12px] font-semibold text-teal disabled:opacity-50"
+                          >
+                            บันทึก
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setEditingEnrollmentId(null); setEditDueDate(""); }}
+                            disabled={savingDueDate}
+                            className="text-[12px] text-muted disabled:opacity-50"
+                          >
+                            ยกเลิก
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <span>{en.dueDate ? new Date(`${en.dueDate.slice(0, 10)}T12:00:00+07:00`).toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok" }) : "-"}</span>
+                          {(en.status === "in-progress" || en.status === "overdue") && (
+                            <button
+                              type="button"
+                              onClick={() => { setEditingEnrollmentId(en.enrollmentId); setEditDueDate(en.dueDate?.slice(0, 10) ?? ""); }}
+                              className="text-[12px] font-semibold text-teal"
+                            >
+                              แก้ไข
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </td>
                     <td className="py-2 pr-2 text-muted">{en.createdAt ? new Date(en.createdAt).toLocaleDateString("th-TH") : "-"}</td>
                     <td className="py-2 pr-2 text-right">
                       {cancelable && en.assignmentId && (

@@ -58,7 +58,7 @@ export default function ImpersonationLogPage() {
         ) : (
           <div className="flex flex-col gap-2 overflow-y-auto" style={{ maxHeight: 560 }}>
             {rows.map((r) => (
-              <div key={r.logId} className="rounded-lg bg-[#F5F6F8] px-3 py-2 text-[12px]">
+              <div key={r.logId} className="rounded-lg bg-surface px-3 py-2 text-[12px]">
                 <div className="text-ink">
                   <strong>{r.adminDisplayName ?? r.adminUserId}</strong> ดูข้อมูลของ{" "}
                   <strong>{r.targetDisplayName ?? r.targetUserId}</strong>

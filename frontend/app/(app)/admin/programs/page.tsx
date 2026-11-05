@@ -1,5 +1,6 @@
 "use client";
 
+import { SectionTabs, PROGRAM_TABS } from "@/components/v2/SectionTabs";
 import { useEffect, useState } from "react";
 import { Layers, Plus } from "lucide-react";
 import { api, Program } from "@/lib/api";
@@ -40,6 +41,7 @@ export default function AdminProgramsPage() {
 
   return (
     <div className="p-8 max-w-3xl mx-auto">
+      <SectionTabs tabs={PROGRAM_TABS} />
       <div className="flex items-center gap-2 mb-1">
         <Layers size={20} className="text-teal" />
         <div className="text-xl font-bold text-ink">จัดการ Program</div>
@@ -75,7 +77,7 @@ export default function AdminProgramsPage() {
         <button
           onClick={handleCreate}
           disabled={creating || !programId.trim() || !name.trim()}
-          className="flex items-center gap-1.5 rounded-lg px-4 py-2 bg-amber text-white text-[12.5px] font-semibold disabled:opacity-50"
+          className="flex items-center gap-1.5 rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
         >
           <Plus size={14} /> {creating ? "กำลังสร้าง..." : "สร้าง Program"}
         </button>
@@ -93,7 +95,7 @@ export default function AdminProgramsPage() {
               <div className="text-[13px] font-semibold text-ink">
                 {p.programId} — {p.name}
               </div>
-              <div className="text-[11.5px] text-muted">{p.courseCount} รายวิชา — ดูแผนที่หลักสูตร</div>
+              <div className="text-[11.5px] text-muted">{p.courseCount} รายวิชา (เผยแพร่แล้ว {p.publishedCourseCount ?? p.courseCount}) — ดูแผนที่หลักสูตร</div>
             </div>
             {p.objectives && <div className="text-[12px] text-muted mt-1">{p.objectives}</div>}
           </a>

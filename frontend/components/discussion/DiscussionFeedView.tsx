@@ -6,7 +6,7 @@ import Link from "next/link";
 import { AlertTriangle, ExternalLink, Eye, MessageSquare, Pin, Plus, Rss, Search, ShieldCheck, User } from "lucide-react";
 import { api, DiscussionCategorySummary, DiscussionTopic, DiscussionTopicStatus } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
-import { DiscussionSortOption, matchesDiscussionSearch, sortDiscussionTopics } from "@/lib/discussion-feed-model";
+import { DiscussionSortOption, effectiveTopicStatus, isTopicOverSla, matchesDiscussionSearch, sortDiscussionTopics } from "@/lib/discussion-feed-model";
 
 const STATUS_META: Record<DiscussionTopicStatus, { label: string; tone: "neutral" | "teal" | "amber" | "red" }> = {
   draft: { label: "ฉบับร่าง", tone: "neutral" },
@@ -31,10 +31,7 @@ const SLA_HOURS_BY_CATEGORY: Record<string, number> = {
 };
 
 function isOverSla(topic: DiscussionTopic, categoryKey?: string): boolean {
-  if (topic.status === "resolved" || topic.status === "closed") return false;
-  const slaHours = categoryKey ? SLA_HOURS_BY_CATEGORY[categoryKey] ?? 16 : 16;
-  const hoursElapsed = (Date.now() - new Date(topic.createdAt).getTime()) / (1000 * 60 * 60);
-  return hoursElapsed > slaHours;
+  return isTopicOverSla(topic, categoryKey ? SLA_HOURS_BY_CATEGORY[categoryKey] ?? 16 : 16);
 }
 
 type QuickFilter = "all" | "mine" | "following" | "kb";
@@ -161,7 +158,7 @@ export function DiscussionFeedView({ basePath }: { basePath: string }) {
         </div>
         <Link
           href={`${basePath}/new`}
-          className="flex items-center gap-2 rounded-lg px-4 py-2 bg-ink text-white text-[12.5px] font-semibold"
+          className="flex items-center gap-2 rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold"
         >
           <Plus size={14} /> ตั้งกระทู้ใหม่
         </Link>
@@ -173,7 +170,7 @@ export function DiscussionFeedView({ basePath }: { basePath: string }) {
             key={c.categoryId}
             onClick={() => setActiveCategoryId(activeCategoryId === c.categoryId ? null : c.categoryId)}
             className="text-left rounded-2xl border p-3.5 bg-white transition-shadow hover:shadow-sm"
-            style={{ borderColor: activeCategoryId === c.categoryId ? "#14213D" : "#E5E7EB" }}
+            style={{ borderColor: activeCategoryId === c.categoryId ? "rgb(var(--c-ink))" : "rgb(var(--c-line))" }}
           >
             <div className="text-[12.5px] font-bold text-ink">{c.name}</div>
             <div className="text-[10.5px] text-muted mt-0.5" style={{ minHeight: 28 }}>
@@ -200,7 +197,7 @@ export function DiscussionFeedView({ basePath }: { basePath: string }) {
             key={v}
             onClick={() => setQuickFilter(v)}
             className={`rounded-full px-4 py-1.5 text-[12.5px] font-semibold border ${
-              quickFilter === v ? "bg-ink text-white border-ink" : "bg-white text-gray-600 border-gray-200"
+              quickFilter === v ? "bg-ink text-page border-ink" : "bg-white text-gray-600 border-gray-200"
             }`}
           >
             {label}
@@ -248,16 +245,16 @@ export function DiscussionFeedView({ basePath }: { basePath: string }) {
               (t.status !== "closed" || !!(t.closedBy && t.closedAt && t.closeReason?.trim()));
             const statusMeta = !statusIntegrityValid
               ? { label: "ข้อมูลสถานะไม่สมบูรณ์", tone: "red" as const }
-              : STATUS_META[t.status];
+              : STATUS_META[effectiveTopicStatus(t)];
             return (
               <Link
                 key={t.topicId}
                 href={`${basePath}/${t.topicId}`}
-                className={`flex items-center gap-4 px-5 py-3.5 hover:bg-gray-50 ${i > 0 ? "border-t border-[#F0F0EC]" : ""}`}
+                className={`flex items-center gap-4 px-5 py-3.5 hover:bg-gray-50 ${i > 0 ? "border-t border-line" : ""}`}
               >
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-1 flex-wrap">
-                    {t.isPinned && <Pin size={12} className="text-amber shrink-0" />}
+                    {t.isPinned && <Pin size={12} className="text-muted shrink-0" />}
                     {t.urgency === "high" && <Pill tone="red">ความสำคัญสูง</Pill>}
                     {categoryNameById[t.categoryId] && <Pill tone="sky">{categoryNameById[t.categoryId]}</Pill>}
                     <span className="text-[13.5px] font-semibold text-ink truncate">{t.title}</span>

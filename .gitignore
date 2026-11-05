@@ -63,3 +63,11 @@ coverage/
 # --- Logs ---
 *.log
 logs/
+
+# Local scratch and generated audit output (not source)
+/tmp/
+/output/
+/site-match-analyzer/
+/nlg-production-audit-*.json
+/nlg-production-audit-*.csv
+/nlg-*-manifest-*.json

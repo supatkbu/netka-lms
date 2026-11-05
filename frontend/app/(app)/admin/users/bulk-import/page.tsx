@@ -86,7 +86,7 @@ export default function BulkImportPage() {
         <button
           onClick={handleUpload}
           disabled={!file || uploading}
-          className="mt-3 flex items-center gap-1.5 rounded-lg px-4 py-2 bg-amber text-white text-[12.5px] font-semibold disabled:opacity-50"
+          className="mt-3 flex items-center gap-1.5 rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
         >
           <Upload size={14} /> {uploading ? "กำลังนำเข้า..." : "นำเข้า"}
         </button>
@@ -115,6 +115,7 @@ export default function BulkImportPage() {
       )}
 
       <div className="text-[13px] font-semibold text-ink mb-2">ประวัติการนำเข้า</div>
+      {history.length === 0 && <div className="text-[12.5px] text-muted">ยังไม่มีประวัติการนำเข้า</div>}
       {history.map((job) => (
         <div key={job.jobId} className="rounded-xl border border-gray-200 p-3 mb-2 text-[12.5px] text-ink flex justify-between">
           <span>{job.fileName}</span>

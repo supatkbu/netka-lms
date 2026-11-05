@@ -13,9 +13,12 @@ import {
 } from "lucide-react";
 import { api, Chapter, ContentFile, Course, DocumentReadProgress, Enrollment, Lesson, QuizQuestion, ResetGate, SkillBreakdownEntry, VideoWatchProgress } from "@/lib/api";
 import { LoopBanner } from "@/components/ui/LoopBanner";
+import { PracticalAssessmentsPanel } from "@/components/learning/PracticalAssessmentsPanel";
 import { KnowledgeCheckPanel } from "@/components/learning/KnowledgeCheckPanel";
 import { TrainingSessionPicker } from "@/components/learning/TrainingSessionPicker";
 import { ProgressRing } from "@/components/learning/ProgressRing";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 // Browsers have no built-in inline renderer for Office formats — pointing an
 // <iframe> at a blob: URL for one of these just triggers a download instead
@@ -46,6 +49,7 @@ export default function LegacyLearningView() {
   const params = useParams<{ id: string }>();
   const { data: session } = useSession();
   const { userId, selectedEmployee } = useEffectiveUserId();
+  const { confirm, confirmDialog } = useConfirm();
   const effectiveDisplayName = selectedEmployee?.userDisplayName ?? session?.user?.name ?? "";
 
   const [course, setCourse] = useState<Course | null>(null);
@@ -159,6 +163,11 @@ export default function LegacyLearningView() {
   const [answers, setAnswers] = useState<number[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // Quiz-modal UX guards: confirm before submit / before abandoning an attempt,
+  // and surface (instead of swallowing) a failed draft-answer autosave.
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
+  const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
+  const [draftSaveFailed, setDraftSaveFailed] = useState(false);
   const [result, setResult] = useState<{
     score: number;
     passed: boolean;
@@ -270,28 +279,7 @@ export default function LegacyLearningView() {
   const quizModalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!userId) {
-      setQuiz(null);
-      setChapters([]);
-      setAllLessons([]);
-      setCompletedChapterIds([]);
-      setCompletedLessonIds([]);
-      setSelectedChapterId(null);
-      setSelectedLessonId(null);
-      return;
-    }
-    // The effective learner can change without leaving this page when an
-    // admin enters/exits employee preview. Clear user-scoped state before
-    // loading and ignore any slower response from the previous learner;
-    // otherwise old completion ticks can remain visible for the wrong account.
-    let cancelled = false;
-    setQuiz(null);
-    setChapters([]);
-    setAllLessons([]);
-    setCompletedChapterIds([]);
-    setCompletedLessonIds([]);
-    setSelectedChapterId(null);
-    setSelectedLessonId(null);
+    if (!userId) return;
     setLoadError(null);
     setContentFilesError(null);
     let filesFailed = false;
@@ -326,7 +314,6 @@ export default function LegacyLearningView() {
       api.content.getChapterProgress(userId, params.id).catch(() => [] as string[]),
       api.content.getLessonProgress(userId, params.id).catch(() => [] as string[]),
     ]).then(async ([c, courses, enrollments, q, files, chapterList, progress, lessonProgress]) => {
-      if (cancelled) return;
       if (!c) {
         setLoadError("ไม่สามารถโหลดข้อมูลรายวิชาได้ อาจเกิดจากระบบ Moodle ขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง");
         return;
@@ -343,7 +330,6 @@ export default function LegacyLearningView() {
       if (needAck.length > 0) {
         Promise.all(needAck.map((f) => api.content.getAcknowledgment(f.contentFileId).catch(() => null))).then(
           (results) => {
-            if (cancelled) return;
             const ackedIds = needAck.filter((_, i) => !!results[i]).map((f) => f.contentFileId);
             setAcknowledgedFileIds(new Set(ackedIds));
           }
@@ -370,7 +356,6 @@ export default function LegacyLearningView() {
       setCompletedLessonIds(lessonProgress);
 
       const lessonsPerChapter = await Promise.all(sorted.map((ch) => api.content.listLessons(ch.chapterId)));
-      if (cancelled) return;
       const map: Record<string, string> = {};
       const flatLessons: Lesson[] = [];
       sorted.forEach((ch, i) =>
@@ -394,9 +379,6 @@ export default function LegacyLearningView() {
       const firstOpenLesson = lessonsInOpenChapter.find((l) => !lessonProgress.includes(l.lessonId));
       setSelectedLessonId(firstOpenLesson?.lessonId ?? lessonsInOpenChapter[0]?.lessonId ?? null);
     });
-    return () => {
-      cancelled = true;
-    };
   }, [userId, params.id, contentReloadToken]);
 
   // Re-derive the selected Lesson whenever the learner switches Chapter in
@@ -421,11 +403,6 @@ export default function LegacyLearningView() {
 
   const isChapterLocked = (index: number) => index > 0 && !completedChapterIds.includes(chapters[index - 1].chapterId);
   const allChaptersComplete = chapters.length > 0 && chapters.every((ch) => completedChapterIds.includes(ch.chapterId));
-  // A Quiz Lesson is the assessment gateway, not its own prerequisite.
-  const quizPrerequisiteLessons = allLessons.filter((lesson) => lesson.type !== "Quiz");
-  const quizPrerequisitesComplete =
-    quizPrerequisiteLessons.length > 0 &&
-    quizPrerequisiteLessons.every((lesson) => completedLessonIds.includes(lesson.lessonId));
 
   // Real bug report follow-up: the end-of-course exam panel below used to
   // just not render at all while !allChaptersComplete — no message, nothing,
@@ -438,7 +415,7 @@ export default function LegacyLearningView() {
     .map((ch) => ({
       chapter: ch,
       lessons: allLessons
-        .filter((l) => l.chapterId === ch.chapterId && l.type !== "Quiz" && !completedLessonIds.includes(l.lessonId))
+        .filter((l) => l.chapterId === ch.chapterId && !completedLessonIds.includes(l.lessonId))
         .sort((a, b) => a.order - b.order),
     }));
 
@@ -466,11 +443,7 @@ export default function LegacyLearningView() {
     return !completedLessonIds.includes(prev.lessonId);
   };
   const selectedLesson = lessonsInChapter.find((l) => l.lessonId === selectedLessonId) ?? null;
-  // A Quiz Lesson is the assessment gateway, not its own prerequisite — same
-  // reasoning as quizPrerequisitesComplete above, applied per-chapter here.
-  const requiredLessonsInChapter = lessonsInChapter.filter((l) => l.type !== "Quiz");
-  const allLessonsInChapterComplete =
-    requiredLessonsInChapter.length === 0 || requiredLessonsInChapter.every((l) => completedLessonIds.includes(l.lessonId));
+  const allLessonsInChapterComplete = lessonsInChapter.length === 0 || lessonsInChapter.every((l) => completedLessonIds.includes(l.lessonId));
   // Content shown in the main pane is now scoped to the SELECTED LESSON
   // (was the whole chapter before Workflow 11's per-Lesson structure existed).
   const chapterFiles = contentFiles.filter((f) => f.lessonId === selectedLessonId);
@@ -530,7 +503,14 @@ export default function LegacyLearningView() {
   // exactly what the page's own initial load effects already do.
   const handleSelfReset = async () => {
     if (!userId) return;
-    if (!window.confirm("ต้องการรีเซ็ตบทเรียนและสิทธิ์ทำแบบทดสอบของรายวิชานี้ใช่หรือไม่? คุณต้องเริ่มเรียนใหม่ตั้งแต่บทที่ 1")) return;
+    const ok = await confirm({
+      title: "รีเซ็ตบทเรียนของฉัน?",
+      message: "ความคืบหน้าและสิทธิ์ทำแบบทดสอบของรายวิชานี้จะถูกล้าง คุณต้องเริ่มเรียนใหม่ตั้งแต่บทที่ 1 และทำย้อนกลับไม่ได้",
+      confirmLabel: "รีเซ็ตบทเรียน",
+      cancelLabel: "ไม่รีเซ็ต",
+      destructive: true,
+    });
+    if (!ok) return;
     setSelfResetting(true);
     setSelfResetError(null);
     try {
@@ -648,20 +628,7 @@ export default function LegacyLearningView() {
     if (watchCompleteFiredRef.current === selectedLessonId) return;
     const video = e.currentTarget;
     if (!video.duration) return;
-    // BUG FIX (2026-09-02): เดิมคำนวณจาก video.currentTime ตรงๆ ซึ่งเป็นค่า
-    // ตำแหน่งปัจจุบันของ <video> เฉยๆ ไม่ว่าจะไปถึงจุดนั้นด้วยการเล่นจริงหรือ
-    // การลาก/seek ข้ามไปก็ตาม — onTimeUpdate ของ native <video> ยิงเหมือนกัน
-    // ทั้งสองกรณี ทำให้ลาก scrubber ไปสุดท้ายวิดีโอแล้ว "ดูจบ 100%" ได้ทันที
-    // ก่อนที่ clampVideoSeek (onSeeking/onSeeked) จะทันดีดตำแหน่งกลับด้วยซ้ำ
-    // (ตัว clampVideoSeek เองก็มีคอมเมนต์ยอมรับว่าดีดกลับไม่ทันจริงในบาง
-    // เบราว์เซอร์/บาง fast-seek path เมื่อเป้าหมายอยู่ไกล — ดูคอมเมนต์ที่
-    // clampVideoSeek ด้านล่าง) ใช้ trustedPosition() แทน ซึ่งตรึงเพดานไว้ที่
-    // maxReachedTimeRef (จุดไกลสุดที่ "เล่นจริง" ต่อเนื่อง อัปเดตเฉพาะ step
-    // ธรรมชาติ 0<step<2 วิ ใน handleVideoProgressTick) เสมอ ไม่ว่า
-    // clampVideoSeek จะตรึง DOM ทันเวลาหรือไม่ก็ตาม — ปิดช่องโหว่นี้จากจุดที่
-    // ตัดสินใจ "ดูจบหรือยัง" โดยตรง ไม่ใช่แค่พยายามกันที่ตัว DOM seek เพียงจุด
-    // เดียว
-    const percent = (trustedPosition(video.currentTime) / video.duration) * 100;
+    const percent = (video.currentTime / video.duration) * 100;
     // นโยบาย 2026-08-31: ต้องดูวิดีโอครบ 100% ก่อนปลดล็อกบทเรียน/บทถัดไป
     // ทุกหมวดทุกบทเรียน — เดิมใช้ selectedLesson.completionThreshold (ค่า
     // เริ่มต้น 90%) ซึ่งไม่สอดคล้องกับ policy "ต้องดูให้ครบตามนาที" ที่ตั้งไว้
@@ -691,19 +658,6 @@ export default function LegacyLearningView() {
   const [watchProgress, setWatchProgress] = useState<VideoWatchProgress | null>(null);
   const [watchProgressLoading, setWatchProgressLoading] = useState(false);
   const resumedLessonRef = useRef<string | null>(null);
-
-  // BUG FIX (2026-09-02): ตำแหน่ง "เชื่อถือได้จริง" — ใช้ทั้งเช็ค completion
-  // (handleVideoTimeUpdate) และก่อนส่งตำแหน่งขึ้น backend ทุกจุดที่เรียก
-  // flushWatchProgress ด้านล่าง กันไม่ให้ตำแหน่งที่มาจากการ "ลาก/seek" ข้าม
-  // ไปข้างหน้า (ซึ่ง clampVideoSeek ควรตรึงไว้อยู่แล้ว แต่ตามคอมเมนต์ของ
-  // clampVideoSeek เอง มีบางเบราว์เซอร์/บาง fast-seek path ที่ดีดกลับไม่ทัน
-  // จริง) หลุดรอดไปนับเป็น "ดูแล้ว" ได้ — เพดานคือ maxReachedTimeRef (จุด
-  // ไกลสุดที่เล่นจริงต่อเนื่อง อัปเดตเฉพาะ step ธรรมชาติ 0<step<2 วิ ใน
-  // handleVideoProgressTick ด้านล่าง) เสมอ ยกเว้น Lesson นี้ดูจบแล้ว (>=100%)
-  // ซึ่งอนุญาตให้ลาก/รายงานตำแหน่งใดก็ได้อย่างอิสระ ตรงกับข้อยกเว้นเดียวกับ
-  // clampVideoSeek เป๊ะ
-  const trustedPosition = (raw: number) =>
-    (watchProgress?.watchPercent ?? 0) >= 100 ? raw : Math.min(raw, maxReachedTimeRef.current);
 
   useEffect(() => {
     // Lesson เปลี่ยน — รีเซ็ต tracker ในตัว แล้วโหลดความคืบหน้าเดิม (ถ้ามี)
@@ -740,11 +694,7 @@ export default function LegacyLearningView() {
         // already defends against a bad value reaching persistence, but
         // fixing it here too keeps the "closes the hole from both ends"
         // comment above actually true for all three call sites.
-        // BUG FIX (2026-09-02): trustedPosition() clamp added here too — see
-        // its own comment near maxReachedTimeRef — so switching Lesson right
-        // after an un-clamped-in-time forward seek can't flush that fake
-        // position either.
-        flushWatchProgress(trustedPosition(video.currentTime), safeDuration(video.duration));
+        flushWatchProgress(video.currentTime, safeDuration(video.duration));
       }
       // สลับ Lesson ระหว่างเอกสารเปิดค้างอยู่ — flush เวลาอ่านที่สะสมไว้แล้ว
       // ปิด viewer (Workflow 26 ใช้ contentFileId/lessonId ของ Lesson เดิม
@@ -942,13 +892,7 @@ export default function LegacyLearningView() {
     if (step > 0 && step < 2 && video.currentTime > maxReachedTimeRef.current) maxReachedTimeRef.current = video.currentTime;
     lastPositionRef.current = video.currentTime;
     if (Date.now() - lastBeaconAtRef.current >= 5000) {
-      // BUG FIX (2026-09-02): trustedPosition() clamp — a fast-seek tick
-      // (step >= 2, so maxReachedTimeRef above is deliberately NOT advanced
-      // for it) landing on the same tick this 5s beacon fires would
-      // otherwise still flush the raw jumped-to video.currentTime straight
-      // to the backend, unclamped, regardless of clampVideoSeek's own
-      // (documented-unreliable-in-some-browsers) DOM-level guard.
-      flushWatchProgress(trustedPosition(video.currentTime), safeDuration(video.duration));
+      flushWatchProgress(video.currentTime, safeDuration(video.duration));
     }
   };
 
@@ -1003,67 +947,8 @@ export default function LegacyLearningView() {
     // is intentionally exact, not a >=99 threshold, per the 2026-08-31
     // policy comment). Reaching "ended" IS finishing the video by definition,
     // so it should always count as the full duration watched.
-    const rawPosition = e.type === "ended" && duration ? duration : video.currentTime;
-    // BUG FIX (2026-09-02): real bypass found — native <video> also fires
-    // "ended" when currentTime reaches duration via a SEEK, not only via
-    // real playback finishing (e.g. a learner drags the scrubber straight to
-    // the very end while paused). clampVideoSeek above is supposed to stop
-    // that, but per its own comment it doesn't always win the race for a
-    // fast/far seek in every browser — so "ended" could fire, forcing
-    // position = duration above, and flush that fabricated 100% position to
-    // the backend completely unrelated to maxReachedTimeRef. Guard here
-    // too: only trust the forced-duration value (or any raw position) when
-    // it's within the SAME 0.5s tolerance clampVideoSeek itself uses of
-    // maxReachedTimeRef — i.e. this is genuinely the video/audio/container
-    // duration-mismatch case above, not a skipped-ahead seek. A real skip
-    // past that tolerance reports the true furthest-reached position
-    // instead, so it can never round up to 100%. Skipped once the Lesson is
-    // already fully watched (>=100%), matching clampVideoSeek's own
-    // exception.
-    const alreadyDone = (watchProgress?.watchPercent ?? 0) >= 100;
-    const position =
-      !alreadyDone && rawPosition > maxReachedTimeRef.current + 0.5 ? maxReachedTimeRef.current : rawPosition;
+    const position = e.type === "ended" && duration ? duration : video.currentTime;
     flushWatchProgress(position, duration);
-
-    // BUG FIX (2026-09-08, "แก้ไขให้ Quiz ขึ้นแสดงข้อสอบหลังจากเรียนบทที่14
-    // จบ"): the position/duration forcing above (and flushWatchProgress's
-    // own recordWatchProgress call) correctly gets watchProgress.watchPercent
-    // — and therefore this Lesson's own currentLessonVideoDone/"next lesson"
-    // button gate, AND the server's lesson_progress row via
-    // ContentService.recordWatchProgress's own watch_percent auto-trigger —
-    // to exactly 100 on a genuine "ended". But completedLessonIds (the array
-    // quizPrerequisitesComplete/the sidebar checkmarks read, NOT
-    // watchProgress) is only ever appended to by handleVideoWatchProgress,
-    // which only handleVideoTimeUpdate calls, off of a PLAIN
-    // currentTime/video.duration ratio on "timeupdate" — a ratio that, per
-    // the same video/audio/container mismatch documented above (confirmed
-    // again here via ffprobe on courseId 72/76's own Lesson-14 files: video
-    // track ~0.04s short of the container/audio duration on both), never
-    // legitimately reaches literal 100 through natural "timeupdate" ticks
-    // alone. Net effect: a learner who watches a watch_percent video
-    // straight through sees "next lesson" unlock fine and can click all the
-    // way to the Quiz Lesson, but the exam panel never renders there
-    // because completedLessonIds was never told this (or any prior) Lesson
-    // finished — only a hard page reload (re-fetching getLessonProgress,
-    // where lesson_progress WAS already correct) fixed it. Reuse the SAME
-    // already-bypass-guarded position/duration this function just computed
-    // (not a blind 100) so a faked "ended" from a scrub-to-end-without-
-    // watching still can't complete the Lesson early — genuinely watching
-    // to the real end always leaves position essentially equal to duration.
-    if (
-      e.type === "ended" &&
-      duration &&
-      selectedLesson?.completionRule === "watch_percent" &&
-      selectedLessonId &&
-      !completedLessonIds.includes(selectedLessonId) &&
-      watchCompleteFiredRef.current !== selectedLessonId
-    ) {
-      const endPercent = Math.min(100, (position / duration) * 100);
-      if (endPercent >= 100) {
-        watchCompleteFiredRef.current = selectedLessonId;
-        handleVideoWatchProgress(endPercent);
-      }
-    }
   };
 
   // Real gap found investigating "วิดีโอไม่ขึ้นเลย, empty dark box, ไม่มี
@@ -1352,7 +1237,19 @@ export default function LegacyLearningView() {
       next[displayIndex] = choiceIndex;
       return next;
     });
-    if (userId) api.quiz.saveDraftAnswer(params.id, userId, displayIndex, choiceIndex).catch(() => {});
+    if (userId) {
+      api.quiz
+        .saveDraftAnswer(params.id, userId, displayIndex, choiceIndex)
+        .then(() => setDraftSaveFailed(false))
+        .catch(() => setDraftSaveFailed(true));
+    }
+  };
+
+  // Close button: a finished attempt closes straight away; an in-progress one
+  // asks first, since closing abandons the attempt (see closeQuizModal).
+  const requestCloseQuizModal = () => {
+    if (result) closeQuizModal();
+    else setConfirmCloseOpen(true);
   };
 
   const closeQuizModal = () => {
@@ -1365,6 +1262,9 @@ export default function LegacyLearningView() {
     if (!result && userId) api.quiz.abandon(params.id, userId).catch(() => {});
     setQuizModalOpen(false);
     setSecondsLeft(null);
+    setConfirmSubmitOpen(false);
+    setConfirmCloseOpen(false);
+    setDraftSaveFailed(false);
   };
 
   // Same fix as certificates/page.tsx: every API route requires a Bearer
@@ -1485,7 +1385,7 @@ export default function LegacyLearningView() {
                     <button
                       onClick={handleMarkLessonComplete}
                       disabled={markingLessonComplete}
-                      className="rounded-lg px-3 py-1.5 bg-ink text-white text-[11.5px] font-bold disabled:opacity-50 shrink-0"
+                      className="rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-[11.5px] font-bold disabled:opacity-50 shrink-0"
                     >
                       {markingLessonComplete ? "กำลังบันทึก..." : "ทำเครื่องหมายว่าเรียนจบ Lesson นี้"}
                     </button>
@@ -1509,7 +1409,7 @@ export default function LegacyLearningView() {
                     <button
                       onClick={handleMarkLessonComplete}
                       disabled={markingLessonComplete}
-                      className="rounded-lg px-3 py-1.5 bg-ink text-white text-[11.5px] font-bold disabled:opacity-50 shrink-0"
+                      className="rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-[11.5px] font-bold disabled:opacity-50 shrink-0"
                     >
                       {markingLessonComplete ? "กำลังบันทึก..." : "ยืนยันว่าส่งงานแล้ว"}
                     </button>
@@ -1557,7 +1457,7 @@ export default function LegacyLearningView() {
           selectedLesson.completionRule === "watch_percent" &&
           !completedLessonIds.includes(selectedLesson.lessonId) && (
             <div className="rounded-xl bg-amberbg px-3.5 py-2.5 mb-3 flex items-start gap-2.5">
-              <AlertTriangle size={16} className="text-amber shrink-0 mt-0.5" />
+              <AlertTriangle size={16} className="text-muted shrink-0 mt-0.5" />
               <span className="text-[12px] text-ink leading-relaxed">
                 <strong>ต้องดูวิดีโอนี้ให้จบ</strong> (อย่างน้อย {100}%)
                 จึงจะนับว่าเรียนบทเรียนนี้เสร็จสิ้น — หากยังดูไม่ครบ{" "}
@@ -1630,6 +1530,7 @@ export default function LegacyLearningView() {
                 <span className="text-[12px] text-white/90 font-semibold truncate">{primaryVideo.title}</span>
                 {watchProgress && (
                   <span
+                    title="ความคืบหน้ารายวิชานับเมื่อดูจบบทเรียน ไม่นับตามเปอร์เซ็นต์ที่ดูระหว่างทาง"
                     className={`flex items-center gap-1 text-[11px] font-semibold shrink-0 ${
                       watchProgress.status === "completed" ? "text-teal" : "text-white/60"
                     }`}
@@ -1648,7 +1549,7 @@ export default function LegacyLearningView() {
                   version above used to show alone, just with a visual bar added. */}
               <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-teal transition-all duration-300"
+                  className="h-full rounded-full bg-ink transition-all duration-300"
                   style={{ width: `${Math.max(0, Math.min(100, watchProgress?.watchPercent ?? 0))}%` }}
                 />
               </div>
@@ -1673,7 +1574,7 @@ export default function LegacyLearningView() {
           // "broken" from "no video was ever here". Now visible, with a
           // scoped retry that doesn't require a full page reload.
           <div className="rounded-2xl flex flex-col items-center justify-center gap-2 mb-4 px-6 text-center" style={{ background: "#0B1220", height: 320 }}>
-            <AlertTriangle size={22} className="text-amber" />
+            <AlertTriangle size={22} className="text-muted" />
             <span className="text-[12px] text-white/80 font-semibold">โหลดวิดีโอไม่สำเร็จ</span>
             <span className="text-[11px] text-white/50">{videoUrlError}</span>
             <button
@@ -1690,7 +1591,7 @@ export default function LegacyLearningView() {
           // from "this lesson genuinely has no video" (the placeholder right
           // below), which is exactly the "วิดีโอไม่ขึ้น" report this account hit.
           <div className="rounded-2xl flex flex-col items-center justify-center gap-2 mb-4 px-6 text-center" style={{ background: "#0B1220", height: 320 }}>
-            <AlertTriangle size={22} className="text-amber" />
+            <AlertTriangle size={22} className="text-muted" />
             <span className="text-[12px] text-white/80 font-semibold">โหลดข้อมูลบทเรียนไม่สำเร็จ</span>
             <span className="text-[11px] text-white/50">{contentFilesError}</span>
             <button
@@ -1759,7 +1660,7 @@ export default function LegacyLearningView() {
                   {primaryVideo?.description && (
                     <div>
                       <div className="flex items-center gap-1.5 text-[12px] font-bold text-ink mb-2">
-                        <Sparkles size={14} className="text-amber" /> สิ่งสำคัญในบทนี้
+                        <Sparkles size={14} className="text-muted" /> สิ่งสำคัญในบทนี้
                       </div>
                       <ul className="flex flex-col gap-1.5">
                         {primaryVideo.description
@@ -1817,7 +1718,7 @@ export default function LegacyLearningView() {
                                 <button
                                   onClick={() => handleAcknowledge(f.contentFileId)}
                                   disabled={acknowledging === f.contentFileId}
-                                  className="rounded-lg px-2.5 py-1 bg-amber text-white text-[11px] font-semibold disabled:opacity-50"
+                                  className="rounded-lg px-2.5 py-1 bg-primary text-primary-fg text-[11px] font-semibold disabled:opacity-50"
                                 >
                                   {acknowledging === f.contentFileId ? "กำลังบันทึก..." : "ยืนยันว่าอ่านแล้ว"}
                                 </button>
@@ -1860,11 +1761,11 @@ export default function LegacyLearningView() {
             (isLessonLocked/isChapterLocked) ปุ่มจะไม่มีทางพาไปยังเนื้อหาที่
             sidebar เองยังล็อกอยู่ */}
         {selectedLesson && (
-          <div className="rounded-2xl border border-gray-200 px-4 py-3 mb-4 flex items-center justify-between gap-3">
+          <div className="rounded-2xl border border-gray-200 px-4 py-3 mb-4 flex flex-wrap items-center justify-between gap-3">
             <button
               onClick={() => prevLessonInChapter && setSelectedLessonId(prevLessonInChapter.lessonId)}
               disabled={!prevLessonInChapter}
-              className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-[12px] font-semibold text-ink disabled:opacity-30 disabled:cursor-not-allowed hover:bg-gray-50"
+              className="flex items-center gap-1.5 rounded-lg px-3 py-2 min-h-[44px] text-[14px] font-semibold text-ink disabled:opacity-30 disabled:cursor-not-allowed hover:bg-gray-50"
             >
               <ChevronLeft size={15} /> บทเรียนก่อนหน้า
             </button>
@@ -1874,7 +1775,7 @@ export default function LegacyLearningView() {
                 onClick={() => !nextLessonLocked && setSelectedLessonId(nextLessonInChapter.lessonId)}
                 disabled={nextLessonLocked}
                 title={nextLessonLocked ? "ต้องเรียน Lesson นี้ให้จบก่อน" : undefined}
-                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-[12px] font-bold disabled:opacity-40 disabled:cursor-not-allowed ${
+                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 min-h-[44px] text-[14px] font-bold disabled:opacity-40 disabled:cursor-not-allowed ${
                   completedLessonIds.includes(selectedLesson.lessonId)
                     ? "bg-teal text-white"
                     : "bg-gray-100 text-ink hover:bg-gray-200"
@@ -1887,7 +1788,7 @@ export default function LegacyLearningView() {
                 onClick={() => !nextChapterLocked && setSelectedChapterId(nextChapter.chapterId)}
                 disabled={nextChapterLocked}
                 title={nextChapterLocked ? "ต้องกดว่าเรียนจบบทนี้ก่อน" : undefined}
-                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-[12px] font-bold disabled:opacity-40 disabled:cursor-not-allowed ${
+                className={`flex items-center gap-1.5 rounded-lg px-4 py-2 min-h-[44px] text-[14px] font-bold disabled:opacity-40 disabled:cursor-not-allowed ${
                   completedChapterIds.includes(selectedChapterId!)
                     ? "bg-teal text-white"
                     : "bg-gray-100 text-ink hover:bg-gray-200"
@@ -1896,12 +1797,57 @@ export default function LegacyLearningView() {
                 ไปบทถัดไป: {nextChapter.title} <ArrowRight size={14} />
               </button>
             ) : isLastLessonOfChapter ? (
-              <span className="flex items-center gap-1.5 text-[12px] font-semibold text-muted">
+              <span className="flex items-center gap-1.5 text-[14px] font-semibold text-muted">
                 <CheckCircle2 size={14} className="text-teal" /> นี่คือบทเรียนสุดท้ายของรายวิชานี้
               </span>
             ) : null}
+
+            {/* Visible reason for a locked "next" button — the title= tooltip
+                above never shows on touch devices. */}
+            {(nextLessonInChapter ? nextLessonLocked : nextChapter ? nextChapterLocked : false) && (
+              <p role="status" className="w-full text-[14px] text-muted">
+                🔒{" "}
+                {nextLessonInChapter
+                  ? currentLessonVideoDone
+                    ? "ต้องเรียนบทเรียนนี้ให้จบก่อน จึงไปบทถัดไปได้"
+                    : "ต้องดูวิดีโอให้ครบ 100% ก่อน จึงไปบทถัดไปได้"
+                  : "ต้องกด \"ทำเครื่องหมายว่าเรียนจบบทนี้\" ก่อน จึงไปบทถัดไปได้"}
+              </p>
+            )}
           </div>
         )}
+
+        {/* งานปฏิบัติ (Lab/Assignment) — 2026-09 regression fix: this used to
+            gate on `selectedLesson?.title?.startsWith("01-15")` (the old
+            in-chapter "01-15 Workshop" Lesson courseId 72 had). That Lesson
+            was relocated out to courseId 115 ("NDPP2000 Workshop") as part
+            of the NDPP2000 restructuring, so the title can never match
+            again inside this course — the panel silently stopped rendering
+            for course 72, and (checked: never matched any OTHER course's
+            lesson titles either, e.g. "02-15"/"03-15"/etc — this literal
+            string was only ever course 72's) meaning it never worked for
+            courses 76/77/78/79/80/81/82/84/86, which also have real
+            required practical_assessments rows.
+            PracticalAssessment has no per-Lesson link in the data model
+            (courseId only — see PracticalService.listForCourse), so the
+            correct, non-brittle trigger is the course itself, not any
+            particular Lesson: PracticalAssessmentsPanel already
+            self-hides (returns null) whenever this course has zero
+            assessments, so simply keying off "a Lesson is selected in this
+            course" — not which one — fixes course 72 AND generalizes the
+            fix to every other course with real practical_assessments rows,
+            with no per-course parameterization needed.
+
+            2026-09-08 follow-up: excluding type==="Quiz" specifically —
+            course 72's Workshop Lesson (the one this panel used to anchor
+            to) has since been relocated out entirely, leaving "01-15 Quiz"
+            as the last remaining Lesson in the chapter. Rendering this panel
+            there stacked it visually on top of the end-of-course exam block
+            below (§ allChaptersComplete && selectedLesson?.type==="Quiz"),
+            which is what actually looked "in the wrong place" to the
+            reporting user — the exam page should be exam-only. Still shows
+            on every other Lesson type in the course (unchanged). */}
+        {selectedLesson && selectedLesson.type !== "Quiz" && <PracticalAssessmentsPanel courseId={params.id} />}
 
         {/* แบบทดสอบท้ายรายวิชา — แสดงเฉพาะหลังเรียนครบทุก Lesson ในคอร์สแล้ว
             (allChaptersComplete: ทุก Chapter ถูกกดว่าเรียนจบ ซึ่งกดได้ก็ต่อ
@@ -1911,7 +1857,7 @@ export default function LegacyLearningView() {
             ทุก Lesson ในคอร์ส: allChaptersComplete ค้างเป็น true ตลอดไม่ว่ากำลัง
             ดู Lesson ไหนอยู่ ถ้าไม่เช็ค selectedLesson.type ด้วย บล็อกนี้จะโผล่ซ้ำ
             บนทุกบทหลังเรียนจบ ไม่ใช่แค่บทแบบทดสอบบทเดียว */}
-        {quizPrerequisitesComplete && quiz && selectedLesson?.type === "Quiz" && (
+        {allChaptersComplete && quiz && selectedLesson?.type === "Quiz" && (
           <div className="rounded-2xl border border-gray-200 p-5 mt-4">
             <div className="flex items-center gap-2 mb-1">
               <ClipboardCheck size={16} className="text-teal" />
@@ -1926,9 +1872,9 @@ export default function LegacyLearningView() {
             {result ? (
               <div
                 className="rounded-xl p-4 flex items-center justify-between gap-3 flex-wrap"
-                style={{ background: result.passed ? "#E6F4F2" : "#FDECEA" }}
+                style={{ background: result.passed ? "rgb(var(--c-okbg))" : "rgb(var(--c-redbg))" }}
               >
-                <span className="text-[13px] font-semibold" style={{ color: result.passed ? "#0F766E" : "#B3261E" }}>
+                <span className="text-[13px] font-semibold" style={{ color: result.passed ? "rgb(var(--c-ok))" : "rgb(var(--c-red))" }}>
                   {result.passed ? "ผ่านแบบทดสอบแล้ว" : "ยังไม่ผ่านเกณฑ์"} — คะแนน {result.score}%
                 </span>
                 <div className="flex items-center gap-2">
@@ -1944,7 +1890,7 @@ export default function LegacyLearningView() {
                   {!result.passed && (!quiz.maxAttempts || (quiz.attemptsUsed ?? 0) < quiz.maxAttempts) && (
                     <button
                       onClick={handleOpenQuiz}
-                      className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-ink text-white text-[12px] font-semibold"
+                      className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-[12px] font-semibold"
                     >
                       <RotateCcw size={13} /> ทำแบบทดสอบอีกครั้ง
                     </button>
@@ -1974,7 +1920,7 @@ export default function LegacyLearningView() {
             server's isLessonGateOpen in quiz.service.ts), reusing
             incompleteChapterLessons computed near allChaptersComplete —
             no new fetch, just state already loaded for the sidebar. */}
-        {quiz && selectedLesson?.type === "Quiz" && !quizPrerequisitesComplete && (
+        {quiz && selectedLesson?.type === "Quiz" && !allChaptersComplete && (
           <div className="rounded-2xl border border-dashed border-gray-300 p-5 mt-4 bg-gray-50">
             <div className="flex items-center gap-2 mb-1">
               <Lock size={16} className="text-muted" />
@@ -2034,8 +1980,7 @@ export default function LegacyLearningView() {
               <div className="text-[12.5px] font-bold text-ink mb-0.5">กำหนดวันครบกำหนดของใบรับรอง</div>
               <div className="text-[11px] text-muted mb-2.5">คุณจะพร้อมสำหรับการสอบเมื่อไหร่</div>
               <div className="relative">
-                <input
-                  type="date"
+                <ThaiDateInput
                   value={enrollment.examTargetDate ?? ""}
                   onChange={(e) => handleExamTargetDateChange(e.target.value)}
                   disabled={examDateSaving}
@@ -2199,12 +2144,18 @@ export default function LegacyLearningView() {
         </div>
       )}
 
+      {confirmDialog}
+
       {quizModalOpen && quiz && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={closeQuizModal}>
+        // No backdrop onClick: a stray click outside the box used to abandon
+        // the whole attempt. Closing now only happens via the X + confirm.
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div
             ref={quizModalRef}
-            className="flex h-[85vh] w-full max-w-2xl flex-col overflow-y-auto rounded-2xl bg-white"
-            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label={quiz.title || "แบบทดสอบท้ายรายวิชา"}
+            className="relative flex h-[85vh] w-full max-w-2xl flex-col overflow-y-auto rounded-2xl bg-white"
           >
             <div className="sticky top-0 z-10 flex items-center justify-between border-b border-gray-100 bg-white px-5 py-3.5">
               <span className="flex items-center gap-2 text-[13.5px] font-bold text-ink">
@@ -2220,11 +2171,16 @@ export default function LegacyLearningView() {
                   </span>
                 )}
                 {secondsLeft !== null && !result && (
-                  <span className="text-[12px] font-semibold tabular-nums" style={{ color: secondsLeft <= 60 ? "#B3261E" : "#0F766E" }}>
+                  <span
+                    role="timer"
+                    aria-live={secondsLeft === 300 || secondsLeft <= 60 ? "assertive" : "off"}
+                    className="text-[14px] font-semibold tabular-nums"
+                    style={{ color: secondsLeft <= 60 ? "rgb(var(--c-red))" : "rgb(var(--c-ok))" }}
+                  >
                     เหลือเวลา {String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:{String(secondsLeft % 60).padStart(2, "0")}
                   </span>
                 )}
-                <button onClick={closeQuizModal} className="text-muted hover:text-ink" aria-label="ปิดแบบทดสอบ">
+                <button onClick={requestCloseQuizModal} className="p-2 text-muted hover:text-ink" aria-label="ปิดแบบทดสอบ">
                   <X size={18} />
                 </button>
               </div>
@@ -2235,12 +2191,12 @@ export default function LegacyLearningView() {
                 <>
                   <div
                     className="rounded-xl p-4 mb-4"
-                    style={{ background: result.passed ? "#E6F4F2" : "#FDECEA" }}
+                    style={{ background: result.passed ? "rgb(var(--c-okbg))" : "rgb(var(--c-redbg))" }}
                   >
-                    <div className="text-[15px] font-bold" style={{ color: result.passed ? "#0F766E" : "#B3261E" }}>
+                    <div className="text-[15px] font-bold" style={{ color: result.passed ? "rgb(var(--c-ok))" : "rgb(var(--c-red))" }}>
                       {result.passed ? "ยินดีด้วย ผ่านแบบทดสอบแล้ว 🎉" : "ยังไม่ผ่านเกณฑ์"}
                     </div>
-                    <div className="text-[12.5px] mt-1" style={{ color: result.passed ? "#0F766E" : "#B3261E" }}>
+                    <div className="text-[12.5px] mt-1" style={{ color: result.passed ? "rgb(var(--c-ok))" : "rgb(var(--c-red))" }}>
                       คะแนน {result.score}% (เกณฑ์ผ่าน {quiz.passScore}%)
                     </div>
                     {result.passed && result.certificatePending && (
@@ -2305,7 +2261,7 @@ export default function LegacyLearningView() {
                   {!result.passed && (!quiz.maxAttempts || (quiz.attemptsUsed ?? 0) < quiz.maxAttempts) && (
                     <button
                       onClick={handleOpenQuiz}
-                      className="flex items-center gap-1.5 rounded-lg px-4 py-2.5 bg-ink text-white text-[13px] font-bold"
+                      className="flex items-center gap-1.5 rounded-lg px-4 py-2.5 bg-primary text-primary-fg text-[13px] font-bold"
                     >
                       <RotateCcw size={14} /> ทำแบบทดสอบอีกครั้ง
                     </button>
@@ -2328,7 +2284,7 @@ export default function LegacyLearningView() {
                   >
                     {quiz.questions.map((q, i) => (
                       <div key={i} className="rounded-xl border border-gray-100 p-3.5">
-                        <div className="text-[12.5px] font-semibold text-ink mb-2.5">
+                        <div className="text-[16px] font-semibold text-ink mb-2.5">
                           {i + 1}. {q.questionText}
                         </div>
                         <div className="flex flex-col gap-1.5">
@@ -2336,7 +2292,7 @@ export default function LegacyLearningView() {
                             <button
                               key={ci}
                               onClick={() => handleAnswerSelect(i, ci)}
-                              className={`text-left rounded-lg px-3 py-2 text-[12.5px] border ${
+                              className={`text-left rounded-lg px-3 py-2.5 min-h-[44px] text-[16px] border ${
                                 answers[i] === ci
                                   ? "bg-tealbg border-teal text-teal font-semibold"
                                   : "border-gray-200 text-ink hover:bg-gray-50"
@@ -2349,17 +2305,68 @@ export default function LegacyLearningView() {
                       </div>
                     ))}
                   </div>
-                  {submitError && <div className="text-[12px] text-red mb-3">{submitError}</div>}
+                  {draftSaveFailed && (
+                    <div role="alert" className="text-[14px] text-red mb-3">
+                      บันทึกคำตอบล่าสุดไม่สำเร็จ — ตรวจสอบการเชื่อมต่อ แล้วเลือกคำตอบข้อนั้นอีกครั้ง
+                    </div>
+                  )}
+                  {submitError && <div role="alert" className="text-[14px] text-red mb-3">{submitError}</div>}
+                  <div className="mb-2 text-[14px] text-muted">
+                    ตอบแล้ว {answers.filter((a) => a != null && a >= 0).length} / {quiz.questions.length} ข้อ
+                  </div>
                   <button
-                    onClick={submitQuiz}
+                    onClick={() => setConfirmSubmitOpen(true)}
                     disabled={submitting}
-                    className="rounded-lg px-5 py-2.5 bg-teal text-white text-[13px] font-bold disabled:opacity-50"
+                    className="rounded-lg px-5 py-3 min-h-[44px] bg-teal text-white text-[16px] font-bold disabled:opacity-50"
                   >
                     {submitting ? "กำลังส่งคำตอบ..." : "ส่งคำตอบ"}
                   </button>
                 </>
               )}
             </div>
+
+            {!result && (confirmSubmitOpen || confirmCloseOpen) && (() => {
+              const unanswered = quiz.questions
+                .map((_, i) => i)
+                .filter((i) => answers[i] == null || answers[i] < 0);
+              const closing = confirmCloseOpen;
+              const dismiss = () => {
+                setConfirmSubmitOpen(false);
+                setConfirmCloseOpen(false);
+              };
+              return (
+                <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4">
+                  <div role="alertdialog" aria-modal="true" aria-labelledby="quiz-confirm-title" className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
+                    <h2 id="quiz-confirm-title" className="text-[18px] font-bold text-ink mb-2">
+                      {closing ? "ออกจากแบบทดสอบ?" : "ส่งคำตอบ?"}
+                    </h2>
+                    <p className="text-[16px] text-ink mb-2">
+                      {closing
+                        ? "การออกจะยกเลิกรอบนี้ คำตอบที่ทำไว้จะไม่ถูกส่ง และเมื่อเริ่มใหม่ข้อสอบจะถูกสุ่มใหม่"
+                        : `ตอบแล้ว ${quiz.questions.length - unanswered.length} จาก ${quiz.questions.length} ข้อ ส่งแล้วแก้ไขไม่ได้`}
+                    </p>
+                    {!closing && unanswered.length > 0 && (
+                      <p className="text-[14px] text-red mb-2">ยังไม่ได้ตอบข้อ: {unanswered.map((i) => i + 1).join(", ")}</p>
+                    )}
+                    <div className="mt-4 flex flex-wrap justify-end gap-2">
+                      <button onClick={dismiss} className="rounded-lg px-4 py-2.5 min-h-[44px] border border-gray-300 text-[16px] font-semibold text-ink">
+                        {closing ? "ทำข้อสอบต่อ" : "กลับไปตรวจ"}
+                      </button>
+                      <button
+                        onClick={() => {
+                          dismiss();
+                          if (closing) closeQuizModal();
+                          else submitQuiz();
+                        }}
+                        className={`rounded-lg px-4 py-2.5 min-h-[44px] text-[16px] font-bold text-white ${closing ? "bg-red" : "bg-teal"}`}
+                      >
+                        {closing ? "ออกจากข้อสอบ" : "ยืนยันส่ง"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}

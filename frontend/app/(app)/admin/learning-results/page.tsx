@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Download, GraduationCap } from "lucide-react";
+import { Download, GraduationCap, Search, X } from "lucide-react";
 import {
   api,
   LearningExamResult,
@@ -10,6 +10,7 @@ import {
   LearningResultsResponse,
   LearningStatus,
 } from "@/lib/api";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 const STATUS_OPTIONS: { value: LearningStatus; label: string }[] = [
   { value: "in-progress", label: "กำลังเรียน" },
@@ -50,6 +51,45 @@ export default function AdminLearningResultsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [searchText, setSearchText] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  // Debounced so typing a name doesn't refetch on every keystroke. Once an
+  // employee is picked from the dropdown the userId filter takes over and
+  // the box just shows their name, so it must not also become a q filter.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setQuery((prev) => {
+        const q = prev.userId ? undefined : searchText.trim() || undefined;
+        return prev.q === q ? prev : { ...prev, q };
+      });
+    }, 350);
+    return () => clearTimeout(t);
+  }, [searchText]);
+
+  // options.employees is built from the unfiltered rows, so the dropdown
+  // always lists everyone regardless of the other filters.
+  const employees = data?.options.employees ?? [];
+  const needle = searchText.trim().toLocaleLowerCase("th");
+  const matches = (
+    !needle || query.userId
+      ? employees
+      : employees.filter(
+          (emp) => emp.name.toLocaleLowerCase("th").includes(needle) || (emp.email ?? "").toLocaleLowerCase().includes(needle)
+        )
+  ).slice(0, 100);
+
+  const pickEmployee = (emp: { userId: string; name: string }) => {
+    setSearchText(emp.name);
+    setMenuOpen(false);
+    setQuery((prev) => ({ ...prev, userId: emp.userId, q: undefined }));
+  };
+  const clearEmployee = () => {
+    setSearchText("");
+    setMenuOpen(false);
+    setQuery((prev) => ({ ...prev, userId: undefined, q: undefined }));
+  };
 
   useEffect(() => {
     setLoading(true);
@@ -89,7 +129,9 @@ export default function AdminLearningResultsPage() {
         { label: "เรียนผ่าน", value: summary.passed },
         { label: "กำลังเรียน", value: summary.inProgress },
         { label: "เกินกำหนด", value: summary.overdue },
-        { label: "สอบผ่าน / ไม่ผ่าน", value: `${summary.examPassed} / ${summary.examFailed}` },
+        { label: "ผลสอบล่าสุด ผ่าน / ไม่ผ่าน (คน×วิชา)", value: `${summary.examPassed} / ${summary.examFailed}` },
+        { label: "ครั้งที่สอบ ผ่าน / ไม่ผ่าน", value: `${summary.attemptsPassed} / ${summary.attemptsFailed}` },
+        { label: "อัตราสอบผ่าน (ทุกครั้งที่สอบ)", value: summary.attemptPassRate === null ? "—" : `${summary.attemptPassRate}%` },
       ]
     : [];
 
@@ -115,6 +157,84 @@ export default function AdminLearningResultsPage() {
       </div>
 
       <div className="rounded-2xl border border-gray-200 bg-white p-4 mb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="flex flex-col gap-1 text-[11.5px] text-muted sm:col-span-2">
+          <label htmlFor="employee-search">ค้นหาพนักงาน (ชื่อ / อีเมล)</label>
+          <div className="relative" onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setMenuOpen(false)}>
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+            <input
+              id="employee-search"
+              type="text"
+              role="combobox"
+              autoComplete="off"
+              aria-expanded={menuOpen && matches.length > 0}
+              aria-controls="employee-search-list"
+              aria-activedescendant={menuOpen && matches[activeIndex] ? `employee-opt-${matches[activeIndex].userId}` : undefined}
+              value={searchText}
+              onChange={(e) => {
+                setSearchText(e.target.value);
+                setActiveIndex(0);
+                setMenuOpen(true);
+                if (query.userId) update({ userId: undefined });
+              }}
+              onFocus={() => setMenuOpen(true)}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setMenuOpen(true);
+                  setActiveIndex((i) => Math.min(i + 1, matches.length - 1));
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setActiveIndex((i) => Math.max(i - 1, 0));
+                } else if (e.key === "Enter" && menuOpen && matches[activeIndex]) {
+                  e.preventDefault();
+                  pickEmployee(matches[activeIndex]);
+                } else if (e.key === "Escape") {
+                  setMenuOpen(false);
+                }
+              }}
+              placeholder="พิมพ์ชื่อหรืออีเมล หรือเลือกจากรายการ..."
+              className={`${selectClass} w-full pl-8 pr-8`}
+              aria-label="ค้นหาพนักงานด้วยชื่อหรืออีเมล"
+            />
+            {(searchText || query.userId) && (
+              <button
+                type="button"
+                onClick={clearEmployee}
+                aria-label="ล้างคำค้นหา"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-ink"
+              >
+                <X size={14} />
+              </button>
+            )}
+            {menuOpen && matches.length > 0 && (
+              <ul
+                id="employee-search-list"
+                role="listbox"
+                aria-label="รายชื่อพนักงาน"
+                className="absolute z-20 mt-1 w-full max-h-72 overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg py-1"
+              >
+                {matches.map((emp, i) => (
+                  <li
+                    key={emp.userId}
+                    id={`employee-opt-${emp.userId}`}
+                    role="option"
+                    aria-selected={query.userId === emp.userId}
+                    tabIndex={-1}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pickEmployee(emp)}
+                    onMouseEnter={() => setActiveIndex(i)}
+                    className={`px-3 py-2 cursor-pointer ${i === activeIndex ? "bg-tealbg" : ""}`}
+                  >
+                    <div className="text-[12.5px] font-semibold text-ink">{emp.name}</div>
+                    <div className="text-[11px] text-muted">
+                      {[emp.email, emp.department].filter(Boolean).join(" · ") || "-"}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
         <label className="flex flex-col gap-1 text-[11.5px] text-muted">
           แผนก
           <select className={selectClass} value={query.department ?? ""} onChange={(e) => update({ department: e.target.value || undefined })}>
@@ -160,14 +280,20 @@ export default function AdminLearningResultsPage() {
         </label>
         <label className="flex flex-col gap-1 text-[11.5px] text-muted">
           ตั้งแต่วันที่
-          <input type="date" className={selectClass} value={query.from ?? ""} onChange={(e) => update({ from: e.target.value || undefined })} />
+          <ThaiDateInput className={selectClass} value={query.from ?? ""} onChange={(e) => update({ from: e.target.value || undefined })} />
         </label>
         <label className="flex flex-col gap-1 text-[11.5px] text-muted">
           ถึงวันที่
-          <input type="date" className={selectClass} value={query.to ?? ""} onChange={(e) => update({ to: e.target.value || undefined })} />
+          <ThaiDateInput className={selectClass} value={query.to ?? ""} onChange={(e) => update({ to: e.target.value || undefined })} />
         </label>
         <div className="flex items-end">
-          <button onClick={() => setQuery({ dateField: "enrolled" })} className="rounded-lg px-3 py-2 border border-gray-200 text-[12.5px] font-semibold w-full">
+          <button
+            onClick={() => {
+              setSearchText("");
+              setMenuOpen(false);
+              setQuery({ dateField: "enrolled" });
+            }}
+            className="rounded-lg px-3 py-2 border border-gray-200 text-[12.5px] font-semibold w-full">
             ล้างตัวกรอง
           </button>
         </div>

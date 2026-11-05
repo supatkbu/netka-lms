@@ -47,6 +47,12 @@ describe("PrivacyNoticeGate", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
+  it("names the data controller on the acknowledgement dialog", async () => {
+    getMyConsent.mockResolvedValue(null);
+    render(<PrivacyNoticeGate />);
+    expect(await screen.findByText(/ผู้ควบคุมข้อมูลส่วนบุคคล: Netka System Co\., Ltd\./)).toBeInTheDocument();
+  });
+
   it("does not prompt again for an explicit current-version record", async () => {
     getMyConsent.mockResolvedValue(currentRecord);
     render(<PrivacyNoticeGate />);

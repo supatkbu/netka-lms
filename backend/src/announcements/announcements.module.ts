@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Injectable, Module, Post, Req } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Injectable, Module, Post, Req } from "@nestjs/common";
 import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { IsNotEmpty, IsOptional, IsString } from "class-validator";
@@ -28,6 +28,11 @@ export class AnnouncementsService {
 
   async create(managerId: string, dto: CreateAnnouncementDto): Promise<Announcement> {
     const recipients = await this.team.listTeam(managerId);
+    // An announcement reaches only the caller's own direct team; with no team
+    // there is nobody to send to, so say so instead of saving a "0 คน" record.
+    if (recipients.length === 0) {
+      throw new BadRequestException("ยังไม่มีลูกทีมที่ขึ้นตรงกับบัญชีนี้ จึงไม่สามารถส่งประกาศได้");
+    }
 
     const saved = await this.repo.save(
       this.repo.create({

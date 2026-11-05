@@ -15,6 +15,7 @@ import { RoleTier } from "../org-structure/role-tier.entity";
 import { scanTextForSecrets } from "./secret-pattern-scanner";
 import { TopicVectorService } from "../vector/topic-vector.service";
 import { sanitizeDiscussionText } from "./discussion-content-sanitizer";
+import { isSlaSettled } from "./topic-status";
 
 const MIN_FIELD_LENGTH = 15; // rule 3 — rejects "ระบบใช้ไม่ได้ แก้ยังไง"-style too-short questions, for real
 const AI_EXPLANATION_MIN_LENGTH = 10;
@@ -341,7 +342,7 @@ export class DiscussionTopicService implements OnApplicationBootstrap {
   isOverSla(topic: DiscussionTopic, categoryKey: string): { isOverSla: boolean; hoursElapsed: number; slaHours: number } {
     const slaHours = SLA_HOURS_BY_CATEGORY[categoryKey] ?? 16;
     const hoursElapsed = (Date.now() - new Date(topic.createdAt).getTime()) / (1000 * 60 * 60);
-    const settled = topic.status === "resolved" || topic.status === "closed";
+    const settled = isSlaSettled(topic);
     return { isOverSla: !settled && hoursElapsed > slaHours, hoursElapsed: Math.round(hoursElapsed * 10) / 10, slaHours };
   }
 

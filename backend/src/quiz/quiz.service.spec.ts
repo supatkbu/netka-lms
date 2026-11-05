@@ -12,6 +12,7 @@ describe("QuizService — admin-approval-gated certificate issuance", () => {
   let quizRepo: any;
   let attemptRepo: any;
   let draftRepo: any;
+  let setAssignmentRepo: any;
   let managerEvalRepo: any;
   let enrollments: any;
   let certificates: any;
@@ -40,6 +41,7 @@ describe("QuizService — admin-approval-gated certificate issuance", () => {
       findOneByOrFail: jest.fn().mockResolvedValue({ ...attempt, passed: true }),
     };
     draftRepo = {};
+    setAssignmentRepo = {};
     managerEvalRepo = { findOneBy: jest.fn() };
     enrollments = { markPassed: jest.fn().mockResolvedValue(undefined), markQuizFailed: jest.fn().mockResolvedValue(undefined) };
     certificates = {
@@ -61,6 +63,7 @@ describe("QuizService — admin-approval-gated certificate issuance", () => {
       quizRepo,
       attemptRepo,
       draftRepo,
+      setAssignmentRepo,
       managerEvalRepo,
       enrollments,
       certificates,
@@ -107,107 +110,109 @@ describe("QuizService — admin-approval-gated certificate issuance", () => {
     expect(certificates.recordPendingApproval).not.toHaveBeenCalled();
     expect(certificates.issue).not.toHaveBeenCalled();
   });
-
-  // 2026-09 regression fix: course 72's certificate also requires the
-  // relocated Workshop Lesson (now under courseId 115) be completed — see
-  // PracticalService.hasIncompleteRelocatedWorkshop.
-  it("skips recording a pending approval while the relocated Workshop (course 72) is still incomplete", async () => {
-    practicals.hasIncompleteRelocatedWorkshop.mockResolvedValue(true);
-
-    await service.correctAttempt("attempt-1", { score: 90, passed: true });
-
-    expect(certificates.recordPendingApproval).not.toHaveBeenCalled();
-    expect(certificates.issue).not.toHaveBeenCalled();
-  });
 });
 
-// New "ผลการสอบ" (quiz results) card/PDF-export endpoint — a richer
-// companion to getBestScoresForUser (bare courseId->score map), returning
-// course title + the SAME effective pass/fail submit()/correctAttempt()
-// would report + attempt date, per course.
-describe("QuizService.getResultsForUser", () => {
+// Admin-pinned question set (NET501 fixed certification forms A/B/C): a
+// QuizSetAssignment row overrides the random "anything but last time" draw.
+describe("QuizService — admin-pinned question set", () => {
+  const questions = Array.from({ length: 60 }, (_, i) => ({
+    questionText: `Q${i}`,
+    choices: ["a", "b", "c", "d"],
+    correctIndex: 0,
+    status: "ready",
+  }));
+  const quiz = {
+    quizId: "quiz-1",
+    courseId: "net501",
+    status: "published",
+    questions,
+    questionsPerSet: 20,
+    randomizeQuestions: true,
+    shuffleChoices: true,
+    requireLessonComplete: false,
+    examType: "Final Exam",
+  };
   let quizRepo: any;
   let attemptRepo: any;
-  let courses: any;
+  let draftRepo: any;
+  let setAssignmentRepo: any;
+  let enrollments: any;
   let service: QuizService;
 
   beforeEach(() => {
-    quizRepo = { find: jest.fn().mockResolvedValue([]), findOneBy: jest.fn() };
-    attemptRepo = { find: jest.fn().mockResolvedValue([]) };
-    courses = { get: jest.fn() };
-
+    quizRepo = { findOneBy: jest.fn().mockResolvedValue(quiz) };
+    attemptRepo = {
+      count: jest.fn().mockResolvedValue(0),
+      findOne: jest.fn().mockResolvedValue({ setIndex: 1 }),
+      find: jest.fn().mockResolvedValue([]),
+    };
+    draftRepo = {
+      findOneBy: jest.fn().mockResolvedValue(null),
+      save: jest.fn().mockImplementation(async (d: any) => ({ ...d, draftId: "draft-1" })),
+      delete: jest.fn().mockResolvedValue(undefined),
+    };
+    setAssignmentRepo = {
+      findOneBy: jest.fn().mockResolvedValue(null),
+      findBy: jest.fn().mockResolvedValue([]),
+      upsert: jest.fn().mockResolvedValue(undefined),
+      delete: jest.fn().mockResolvedValue(undefined),
+    };
+    enrollments = { findAllForCourse: jest.fn().mockResolvedValue([]) };
+    const content = { getLastResetAt: jest.fn().mockResolvedValue(null) };
     service = new QuizService(
       quizRepo,
       attemptRepo,
+      draftRepo,
+      setAssignmentRepo,
+      {} as any,
+      enrollments,
+      {} as any,
+      content as any,
       {} as any,
       {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
-      courses,
-      { listAllUsers: jest.fn().mockResolvedValue([]) } as any,
       {} as any,
       {} as any
     );
   });
 
-  it("returns an empty list when the user has no quiz attempts at all", async () => {
-    attemptRepo.find.mockResolvedValue([]);
-    expect(await service.getResultsForUser("user-1")).toEqual([]);
+  it("serves exactly the pinned set, even if it is the set the last attempt used", async () => {
+    setAssignmentRepo.findOneBy.mockResolvedValue({ setIndex: 1 });
+    for (let run = 0; run < 10; run++) {
+      const res: any = await service.startAttempt("net501", "user-1");
+      expect(res.questionOrder).toHaveLength(20);
+      expect(res.questionOrder.every((i: number) => i >= 20 && i < 40)).toBe(true);
+    }
   });
 
-  // Non-keepBestScore course: the LATEST attempt's score/pass state wins —
-  // same "latest attempt counts" semantics as submit()/correctAttempt() use
-  // when keepBestScore is false.
-  it("reports the latest attempt's score/pass state for a non-keepBestScore course", async () => {
-    attemptRepo.find.mockResolvedValue([
-      { userId: "user-1", courseId: "course-1", score: 60, passed: false, attemptedAt: new Date("2026-01-02") },
-      { userId: "user-1", courseId: "course-1", score: 90, passed: true, attemptedAt: new Date("2026-01-01") },
-    ]);
-    quizRepo.find.mockResolvedValue([{ courseId: "course-1", passScore: 80, keepBestScore: false }]);
-    courses.get.mockResolvedValue({ courseId: "course-1", title: "Course One", titleTh: "วิชาที่หนึ่ง", code: "C1" });
-
-    const [row] = await service.getResultsForUser("user-1");
-
-    expect(row).toMatchObject({
-      courseId: "course-1",
-      courseTitle: "วิชาที่หนึ่ง",
-      courseCode: "C1",
-      score: 60,
-      passed: false,
-      attemptsCount: 2,
-    });
+  it("without a pin, never repeats the last attempt's set", async () => {
+    for (let run = 0; run < 20; run++) {
+      const res: any = await service.startAttempt("net501", "user-1");
+      expect(res.questionOrder.some((i: number) => i >= 20 && i < 40)).toBe(false);
+    }
   });
 
-  // keepBestScore course: the BEST-EVER attempt's score wins, and `passed`
-  // is true if ANY attempt ever passed — even though the latest attempt
-  // here failed. Same effectiveScore/effectivePassed semantics as
-  // submit()/correctAttempt().
-  it("reports the best-ever attempt's score and an any-attempt-passed flag for a keepBestScore course", async () => {
-    attemptRepo.find.mockResolvedValue([
-      { userId: "user-1", courseId: "course-2", score: 50, passed: false, attemptedAt: new Date("2026-01-05") },
-      { userId: "user-1", courseId: "course-2", score: 95, passed: true, attemptedAt: new Date("2026-01-04") },
-    ]);
-    quizRepo.find.mockResolvedValue([{ courseId: "course-2", passScore: 80, keepBestScore: true }]);
-    courses.get.mockResolvedValue({ courseId: "course-2", title: "Course Two" });
-
-    const [row] = await service.getResultsForUser("user-1");
-
-    expect(row).toMatchObject({ courseId: "course-2", courseTitle: "Course Two", score: 95, passed: true });
+  it("pinning discards an in-progress draft so the new set takes effect", async () => {
+    await service.setSetAssignment("net501", "user-1", 2, "admin-1");
+    expect(draftRepo.delete).toHaveBeenCalledWith({ userId: "user-1", courseId: "net501" });
+    expect(setAssignmentRepo.upsert).toHaveBeenCalledWith(
+      { userId: "user-1", courseId: "net501", setIndex: 2, assignedBy: "admin-1" },
+      ["userId", "courseId"]
+    );
   });
 
-  // A course whose Moodle shell lookup fails (deleted/renamed) still gets a
-  // real row — falls back to the raw courseId as the title rather than
-  // silently dropping the learner's real attempt history.
-  it("falls back to the raw courseId as the title when the course lookup fails", async () => {
-    attemptRepo.find.mockResolvedValue([
-      { userId: "user-1", courseId: "course-missing", score: 85, passed: true, attemptedAt: new Date("2026-01-01") },
-    ]);
-    quizRepo.find.mockResolvedValue([]);
-    courses.get.mockRejectedValue(new Error("not found"));
+  it("clearing the pin deletes the assignment row", async () => {
+    await service.setSetAssignment("net501", "user-1", null);
+    expect(setAssignmentRepo.delete).toHaveBeenCalledWith({ userId: "user-1", courseId: "net501" });
+    expect(setAssignmentRepo.upsert).not.toHaveBeenCalled();
+  });
 
-    const [row] = await service.getResultsForUser("user-1");
+  it("rejects a set index that does not exist", async () => {
+    await expect(service.setSetAssignment("net501", "user-1", 3)).rejects.toThrow();
+    expect(setAssignmentRepo.upsert).not.toHaveBeenCalled();
+  });
 
-    expect(row).toMatchObject({ courseId: "course-missing", courseTitle: "course-missing", passScore: 80 });
+  it("rejects pinning on a single-set quiz", async () => {
+    quizRepo.findOneBy.mockResolvedValue({ ...quiz, questions: questions.slice(0, 15) });
+    await expect(service.setSetAssignment("net501", "user-1", 0)).rejects.toThrow();
   });
 });

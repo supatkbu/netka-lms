@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ClipboardList } from "lucide-react";
 import { api, Course, EnrollmentRequest } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
+import { courseLabel as formatCourseLabel } from "@/lib/course-name";
 
 // Org-wide approval queue — approval authority for enrollment requests moved
 // from manager to admin-only at the user's explicit request (see
@@ -47,7 +48,7 @@ export default function AdminEnrollmentRequestsPage() {
 
   const courseLabel = (courseId: string) => {
     const c = courses.find((c) => c.courseId === courseId);
-    return c ? `${c.code} — ${c.title}` : courseId;
+    return c ? formatCourseLabel(c) : courseId;
   };
 
   const handleApprove = async (requestId: string) => {
@@ -83,8 +84,7 @@ export default function AdminEnrollmentRequestsPage() {
     <div className="p-8 max-w-3xl mx-auto">
       <h1 className="font-bold text-2xl text-ink mb-1">อนุมัติคำขอลงทะเบียน</h1>
       <p className="text-[13px] text-muted mb-6">
-        คำขอลงทะเบียนเรียนที่ต้องอนุมัติ ทั้งองค์กร (ทุกทีม) — เดิมหัวหน้างานเป็นผู้อนุมัติของทีมตัวเอง
-        ตอนนี้เปลี่ยนมาเป็น admin อนุมัติทั้งหมดแทน
+        คำขอลงทะเบียนเรียนที่รออนุมัติ ของทั้งองค์กร (ทุกทีม)
       </p>
 
       <div className="rounded-2xl border border-gray-200 bg-white p-5">
@@ -100,7 +100,7 @@ export default function AdminEnrollmentRequestsPage() {
                 key={s || "all"}
                 onClick={() => setStatusFilter(s)}
                 className={`rounded-full px-3 py-1 text-[11.5px] font-semibold ${
-                  statusFilter === s ? "bg-ink text-white" : "bg-gray-100 text-gray-600"
+                  statusFilter === s ? "bg-ink text-page" : "bg-gray-100 text-gray-600"
                 }`}
               >
                 {s ? STATUS_LABEL[s] : "ทั้งหมด"}
@@ -119,7 +119,7 @@ export default function AdminEnrollmentRequestsPage() {
         ) : (
           <div className="flex flex-col gap-3">
             {requests.map((r) => (
-              <div key={r.requestId} className="rounded-lg px-4 py-3 bg-[#F5F6F8]">
+              <div key={r.requestId} className="rounded-lg px-4 py-3 bg-surface">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <div>
                     <span className="text-[13px] font-semibold text-ink">{r.userDisplayName ?? r.userId}</span>

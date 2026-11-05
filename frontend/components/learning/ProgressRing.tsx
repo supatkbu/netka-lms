@@ -11,8 +11,8 @@ export function ProgressRing({
   percent,
   size = 40,
   strokeWidth = 4,
-  trackColor = "#E7F5F3",
-  color = "#0F766E",
+  trackColor = "rgb(var(--c-okbg))",
+  color = "rgb(var(--c-ok))",
 }: {
   percent: number;
   size?: number;

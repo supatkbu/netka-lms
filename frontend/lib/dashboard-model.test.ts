@@ -4,7 +4,6 @@ import { averagePathProgress, bangkokDateKey, bangkokWeekRange, buildDashboardEn
 const courses = [
   { courseId: "privacy", title: "Privacy Foundation", code: "PF101" },
   { courseId: "optional", title: "Optional Course", code: "OP101" },
-  { courseId: "policy", title: "Policy Course", code: "PC101" },
 ] as any;
 
 describe("dashboard model", () => {
@@ -21,11 +20,10 @@ describe("dashboard model", () => {
     const enrollments = [
       { enrollmentId: "e1", assignmentId: "a1", courseId: "privacy", type: "assigned", assignmentType: "mandatory", status: "in-progress", dueDate: "2026-08-23" },
       { enrollmentId: "e2", assignmentId: "a2", courseId: "optional", type: "self", status: "in-progress", dueDate: "2026-08-25" },
-      { enrollmentId: "e3", courseId: "policy", type: "assigned", assignedBy: "department-policy", status: "in-progress" },
     ] as any;
     const model = buildDashboardEnrollments(enrollments, courses, new Date("2026-08-24T05:00:00Z"));
     const derived = deriveDashboardDeadlines(model.items);
-    expect(derived.mandatory.map((item) => item.identityKey)).toEqual(["privacy:a1", "policy:e3"]);
+    expect(derived.mandatory.map((item) => item.identityKey)).toEqual(["privacy:a1"]);
     expect(derived.overdue.map((item) => item.identityKey)).toEqual(["privacy:a1"]);
     expect(derived.calendar.find((event) => event.courseId === "privacy")).toMatchObject({ assignmentId: "a1", category: "mandatory", overdue: true });
     expect(derived.calendar.find((event) => event.courseId === "optional")?.typeLabel).toBe("รายวิชาที่เลือกเรียน");

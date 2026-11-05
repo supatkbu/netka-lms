@@ -9,6 +9,8 @@ import { EnrollmentsModule } from "./enrollments/enrollments.module";
 import { SkillGapModule } from "./skill-gap/skill-gap.module";
 import { DashboardModule } from "./dashboard/dashboard.module";
 import { LearningReportModule } from "./learning-report/learning-report.module";
+import { AdminAnalyticsModule } from "./admin-analytics/admin-analytics.module";
+import { AdminOverviewModule } from "./admin-overview/admin-overview.module";
 import { HealthModule } from "./health.module";
 import { CertificatesModule } from "./certificates/certificates.module";
 import { QuizModule } from "./quiz/quiz.module";
@@ -75,6 +77,8 @@ import {
     SkillGapModule,
     DashboardModule,
     LearningReportModule,
+    AdminAnalyticsModule,
+    AdminOverviewModule,
     HealthModule,
     CertificatesModule,
     QuizModule,

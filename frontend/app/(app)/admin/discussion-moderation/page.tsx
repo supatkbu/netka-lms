@@ -1,5 +1,6 @@
 "use client";
 
+import { SectionTabs, COMMUNITY_TABS } from "@/components/v2/SectionTabs";
 import { FormEvent, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { Ban, FolderPlus, Flag, ScrollText, Sliders } from "lucide-react";
@@ -223,6 +224,7 @@ export default function AdminDiscussionModerationPage() {
 
   return (
     <div className="p-8 max-w-6xl mx-auto">
+      <SectionTabs tabs={COMMUNITY_TABS} />
       <h1 className="font-bold text-2xl text-ink mb-1">จัดการกระดานสนทนา</h1>
       <p className="text-[13px] text-muted mb-6">หมวดหมู่ กระทู้ที่ถูกรายงาน การระงับสิทธิ์ และ Audit Log</p>
 
@@ -258,7 +260,7 @@ export default function AdminDiscussionModerationPage() {
               <input value={catName} onChange={(e) => setCatName(e.target.value)} placeholder="ชื่อหมวดหมู่" className="rounded-lg border border-gray-200 px-3 py-1.5 text-[12px]" />
             </div>
             <input value={catDescription} onChange={(e) => setCatDescription(e.target.value)} placeholder="คำอธิบาย (ถ้ามี)" className="rounded-lg border border-gray-200 px-3 py-1.5 text-[12px]" />
-            <button type="submit" disabled={catSaving || !catKey.trim() || !catName.trim()} className="self-start rounded-lg px-3 py-1.5 bg-ink text-white text-[12px] font-semibold disabled:opacity-50">
+            <button type="submit" disabled={catSaving || !catKey.trim() || !catName.trim()} className="self-start rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-[12px] font-semibold disabled:opacity-50">
               {catSaving ? "กำลังเพิ่ม..." : "เพิ่มหมวดหมู่"}
             </button>
             {catError && <div className="text-[11.5px] text-red">{catError}</div>}
@@ -278,7 +280,8 @@ export default function AdminDiscussionModerationPage() {
               ))}
             </select>
             <input value={suspendReason} onChange={(e) => setSuspendReason(e.target.value)} placeholder="เหตุผลในการระงับสิทธิ์" className="rounded-lg border border-gray-200 px-3 py-1.5 text-[12px]" />
-            <input type="number" min={1} value={suspendDays} onChange={(e) => setSuspendDays(e.target.value)} placeholder="จำนวนวัน (เว้นว่าง = ไม่มีกำหนด)" className="rounded-lg border border-gray-200 px-3 py-1.5 text-[12px]" />
+            <label htmlFor="suspend-days" className="text-[11.5px] font-semibold text-ink">จำนวนวันที่ระงับ (เว้นว่าง = ไม่มีกำหนด)</label>
+            <input id="suspend-days" type="number" min={1} value={suspendDays} onChange={(e) => setSuspendDays(e.target.value)} placeholder="เช่น 7" className="rounded-lg border border-gray-200 px-3 py-1.5 text-[12px]" />
             <button type="submit" disabled={suspendSaving || !suspendUserId || !suspendReason.trim()} className="self-start rounded-lg px-3 py-1.5 bg-red text-white text-[12px] font-semibold disabled:opacity-50">
               {suspendSaving ? "กำลังระงับ..." : "ระงับสิทธิ์"}
             </button>
@@ -432,7 +435,7 @@ export default function AdminDiscussionModerationPage() {
               <button
                 onClick={saveAlertSettings}
                 disabled={alertSettingsSaving}
-                className="rounded-lg px-4 py-2 bg-ink text-white text-[12.5px] font-semibold disabled:opacity-50"
+                className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
               >
                 {alertSettingsSaving ? "กำลังบันทึก..." : "บันทึก"}
               </button>
@@ -509,7 +512,7 @@ export default function AdminDiscussionModerationPage() {
               <button
                 onClick={saveScoringSettings}
                 disabled={scoringSettingsSaving}
-                className="rounded-lg px-4 py-2 bg-ink text-white text-[12.5px] font-semibold disabled:opacity-50"
+                className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
               >
                 {scoringSettingsSaving ? "กำลังบันทึก..." : "บันทึก"}
               </button>

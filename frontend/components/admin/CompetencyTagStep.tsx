@@ -8,14 +8,14 @@ import { api, Competency, CompetencySkill } from "@/lib/api";
 // category map can't work for an open-ended list anymore; a positional cycle
 // keeps categories visually distinct without hardcoding per-name colors.
 const PALETTE = [
-  { text: "#4F46E5", bg: "#EEF2FF" },
-  { text: "#0F766E", bg: "#E6F4F2" },
+  { text: "#4F46E5", bg: "rgb(var(--c-blue-50))" },
+  { text: "rgb(var(--c-ok))", bg: "rgb(var(--c-okbg))" },
   { text: "#7C3AED", bg: "#F3E8FF" },
-  { text: "#C88A00", bg: "#FBF1DC" },
-  { text: "#2563EB", bg: "#EFF6FF" },
+  { text: "rgb(var(--c-amber))", bg: "rgb(var(--c-amberbg))" },
+  { text: "rgb(var(--c-accent))", bg: "rgb(var(--c-blue-50))" },
   { text: "#DB2777", bg: "#FCE7F3" },
-  { text: "#EA580C", bg: "#FFEDD5" },
-  { text: "#0D9488", bg: "#CCFBF1" },
+  { text: "#EA580C", bg: "rgb(var(--c-amberbg))" },
+  { text: "#0D9488", bg: "rgb(var(--c-okbg))" },
 ];
 
 export function CompetencyTagStep({
@@ -109,7 +109,7 @@ export function CompetencyTagStep({
         ))}
         <button
           onClick={addSkill}
-          className="text-[11.5px] font-bold px-3 py-1 rounded-full bg-[#EEF0F3] text-[#4B5563]"
+          className="text-[11.5px] font-bold px-3 py-1 rounded-full bg-line text-muted"
         >
           + เพิ่มทักษะ
         </button>

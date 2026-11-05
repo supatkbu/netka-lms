@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Eye, FileCheck2, History, MessageSquare, Send, ShieldCheck } from "lucide-react";
 import { api, Course, CONTENT_REVIEW_CHECKLIST, ContentFile, ContentReview, ReviewStatus, REVIEW_STATUS_META } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
+import { courseLabel } from "@/lib/course-name";
 
 // "ผล Review" ที่กดส่งได้จริง — ต่างจาก STATUS_OPTIONS เดิมที่รวม "pending"
 // ด้วย (pending คือค่าตั้งต้นของรอบใหม่ ไม่ใช่ผลตรวจที่เลือกส่งได้)
@@ -83,6 +84,11 @@ export function ContentReviewStep({
 
   const latestReview = history[0] ?? null;
   const pendingReview = latestReview?.status === "pending" ? latestReview : null;
+  const isSelfReview = (review: ContentReview) => {
+    const actorId = review.status === "pending" ? review.reviewerId : review.reviewedBy;
+    return !!actorId && (actorId === review.submittedBy || actorId === course?.ownerUserId);
+  };
+  const selectedSelfReview = !!reviewerId.trim() && reviewerId.trim() === course?.ownerUserId;
 
   // Workflow 30 ขั้นตอน "ส่ง Review" (รอบแรก) / "ส่ง Review ใหม่" (หลังแก้ไข
   // จาก Revision Required) — ปุ่มเดียวกัน สร้างรอบใหม่เสมอ
@@ -152,7 +158,7 @@ export function ContentReviewStep({
           <option value="">— เลือกรายวิชา —</option>
           {existingCourses.map((c) => (
             <option key={c.courseId} value={c.courseId}>
-              {c.code} — {c.title}
+              {courseLabel(c)}
             </option>
           ))}
         </select>
@@ -216,7 +222,7 @@ export function ContentReviewStep({
                     <input
                       value={reviewerId}
                       onChange={(e) => setReviewerId(e.target.value)}
-                      placeholder="Manager / Admin"
+                      placeholder="Admin (Keycloak user id)"
                       className="rounded-lg border border-gray-200 px-3 py-2 text-[13px]"
                       style={{ width: 260 }}
                     />
@@ -229,6 +235,7 @@ export function ContentReviewStep({
                     {submittingReview ? "กำลังส่ง..." : history.length === 0 ? "ส่ง Review" : "ส่ง Review ใหม่"}
                   </button>
                 </div>
+                {selectedSelfReview && <div role="alert" className="text-[11px] text-amber mt-2">ตรวจงานตนเอง: Admin ต้องเป็นผู้ตรวจที่มอบหมายและตรวจหลักฐานครบทุกข้อ ระบบจะบันทึกบัญชีผู้อนุมัติจริง</div>}
                 {submitError && <div className="text-[11px] text-red mt-1.5">{submitError}</div>}
               </>
             )}
@@ -237,6 +244,7 @@ export function ContentReviewStep({
           {/* Workflow 30 ขั้นตอน "ตรวจเนื้อหา" -> "ผล Review" — ต่อรอบที่ pending เท่านั้น */}
           {pendingReview && (
             <>
+              {isSelfReview(pendingReview) && <div role="alert" className="text-[11px] text-amber">ตรวจงานตนเอง: ผู้ตรวจที่มอบหมายเป็นเจ้าของวิชาหรือผู้ส่งตรวจ ต้องตรวจหลักฐานจริงครบทุกข้อ</div>}
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <div className="text-[12.5px] font-bold text-ink">Checklist ตรวจสอบเนื้อหา (รอบที่ {pendingReview.roundNumber})</div>
@@ -321,7 +329,7 @@ export function ContentReviewStep({
                   <button
                     onClick={handleSubmitResult}
                     disabled={savingResult}
-                    className="rounded-lg px-4 py-2 bg-ink text-white text-[12.5px] font-semibold disabled:opacity-50"
+                    className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
                   >
                     {savingResult ? "กำลังบันทึก..." : "ส่งผลประเมิน"}
                   </button>
@@ -340,9 +348,10 @@ export function ContentReviewStep({
               </div>
               <div className="flex flex-col gap-2">
                 {history.map((r) => (
-                  <div key={r.reviewId} className="rounded-lg bg-[#F5F6F8] px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+                  <div key={r.reviewId} className="rounded-lg bg-surface px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap">
                     <div className="text-[12px]">
                       <span className="font-semibold text-ink">รอบที่ {r.roundNumber}</span>
+                      {isSelfReview(r) && <span className="ml-2 text-amber">ตรวจงานตนเอง (Admin self-review)</span>}
                       <span className="text-muted"> — ส่งโดย {r.submittedByDisplayName ?? r.submittedBy} เมื่อ {formatDate(r.submittedAt)}</span>
                       {r.reviewerDisplayName && <span className="text-muted"> · Reviewer: {r.reviewerDisplayName}</span>}
                       {r.reviewedAt && (
@@ -360,8 +369,8 @@ export function ContentReviewStep({
           )}
 
           <div className="flex items-center gap-3 rounded-xl p-4 bg-amberbg">
-            <ShieldCheck size={20} className="text-amber" />
-            <span className="text-[13px]" style={{ color: "#7A4A12" }}>
+            <ShieldCheck size={20} className="text-muted" />
+            <span className="text-[13px]" style={{ color: "rgb(var(--c-amberfg))" }}>
               ต้องตรวจสอบเนื้อหา วิดีโอ เอกสาร แบบทดสอบ และเงื่อนไขการเรียนให้ครบถ้วนก่อน Approve
             </span>
           </div>

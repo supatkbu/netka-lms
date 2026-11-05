@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { Course, DevelopmentPlanGoalType } from "@/lib/api";
 import { safeDisplayName } from "@/lib/displayName";
+import { courseLabel } from "@/lib/course-name";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 const GOAL_TYPE_META: Record<DevelopmentPlanGoalType, { label: string; description: string }> = {
   COURSE_COMPLETION: { label: "เรียนให้จบรายวิชา", description: "ผูกกับรายวิชาหนึ่งวิชา ระบบช่วยร่างข้อความเป้าหมายให้" },
@@ -142,7 +144,7 @@ export function CreateGoalWizard({
 
         <div className="flex gap-1.5 px-5 pt-3">
           {[1, 2, 3].map((s) => (
-            <div key={s} className={`flex-1 h-1 rounded-full ${s <= step ? "bg-teal" : "bg-gray-100"}`} />
+            <div key={s} className={`flex-1 h-1 rounded-full ${s <= step ? "bg-ink" : "bg-gray-100"}`} />
           ))}
         </div>
 
@@ -212,7 +214,7 @@ export function CreateGoalWizard({
                     <option value="">เลือกรายวิชา...</option>
                     {availableCourses.map((c) => (
                       <option key={c.courseId} value={c.courseId}>
-                        {c.code} — {c.title}
+                        {courseLabel(c)}
                       </option>
                     ))}
                   </select>
@@ -228,7 +230,7 @@ export function CreateGoalWizard({
                     <option value="">— ไม่ผูกกับรายวิชา —</option>
                     {availableCourses.map((c) => (
                       <option key={c.courseId} value={c.courseId}>
-                        {c.code} — {c.title}
+                        {courseLabel(c)}
                       </option>
                     ))}
                   </select>
@@ -257,8 +259,7 @@ export function CreateGoalWizard({
             <div className="flex flex-col gap-4">
               <div>
                 <label className="text-[11px] font-semibold text-ink block mb-1">กำหนดเวลา</label>
-                <input
-                  type="date"
+                <ThaiDateInput
                   value={deadline}
                   onChange={(e) => setDeadline(e.target.value)}
                   className="w-full rounded-lg border border-gray-200 px-3 py-2 text-[12.5px]"
@@ -278,7 +279,7 @@ export function CreateGoalWizard({
                   ))}
                 </select>
               </div>
-              <div className="rounded-lg bg-[#F5F6F8] p-3 text-[11.5px] text-muted">
+              <div className="rounded-lg bg-surface p-3 text-[11.5px] text-muted">
                 <div>
                   <span className="font-semibold text-ink">{safeDisplayName(target?.userDisplayName)}</span> ·{" "}
                   {goalType && GOAL_TYPE_META[goalType].label}
@@ -302,7 +303,7 @@ export function CreateGoalWizard({
             <button
               onClick={() => setStep((s) => Math.min(3, s + 1))}
               disabled={(step === 1 && !canGoStep2) || (step === 2 && !canGoStep3)}
-              className="rounded-lg px-4 py-2 bg-ink text-white text-[12.5px] font-semibold disabled:opacity-50"
+              className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
             >
               ถัดไป
             </button>

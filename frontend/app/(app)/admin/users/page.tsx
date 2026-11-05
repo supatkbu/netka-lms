@@ -1,5 +1,6 @@
 "use client";
 
+import { useUiV2 } from "@/lib/ui-v2";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Building2, GraduationCap, ListChecks, Search, Trash2, UserPlus } from "lucide-react";
@@ -13,7 +14,10 @@ import { EmployeeGoalPanel } from "@/components/admin/EmployeeGoalPanel";
 import { EmployeeIdpPanel } from "@/components/admin/EmployeeIdpPanel";
 import { EmployeeFeedbackPanel } from "@/components/admin/EmployeeFeedbackPanel";
 import { QuizAttemptCorrectionPanel } from "@/components/admin/QuizAttemptCorrectionPanel";
+import { QuizSetAssignmentPanel } from "@/components/admin/QuizSetAssignmentPanel";
 import { Pill } from "@/components/ui/Pill";
+import { KebabMenu, KebabMenuItem } from "@/components/ui/KebabMenu";
+import { useConfirm } from "@/components/ui/ConfirmDialog";
 
 const TABS = [
   { key: "create", icon: UserPlus, label: "สร้างผู้ใช้ใหม่", desc: "เพิ่มพนักงานคนใหม่ทีละคน" },
@@ -35,6 +39,7 @@ interface DirectoryRow {
   userId: string;
   userDisplayName: string;
   roleTier: RoleTier;
+  roles?: RoleTier[];
   department?: string;
   position?: string;
   enabled: boolean;
@@ -58,9 +63,16 @@ const DIRECTORY_REFRESH_INTERVAL_MS = 30 * 1000;
 // users at this app's real scale).
 function UserDirectory({ refreshKey }: { refreshKey: number }) {
   const { data: session } = useSession();
+  const { confirm, confirmDialog } = useConfirm();
   const [rows, setRows] = useState<DirectoryRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  // ?q= comes from the admin command palette (Ctrl+K). Read once on mount, without
+  // useSearchParams, which would force this page out of static prerendering.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("q");
+    if (q) setSearch(q);
+  }, []);
   const [deletionActionUserId, setDeletionActionUserId] = useState<string | null>(null);
   const [deletionResult, setDeletionResult] = useState<string | null>(null);
 
@@ -89,6 +101,7 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
                 userId: u.userId,
                 userDisplayName: u.userDisplayName,
                 roleTier: u.roleTier,
+                roles: u.roles,
                 department: dept?.department,
                 position: dept?.position ?? membership?.position,
                 enabled: u.enabled,
@@ -131,7 +144,14 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
   }, [rows, search]);
 
   const scheduleDeletion = async (row: DirectoryRow) => {
-    if (!window.confirm(`ยืนยันลบผู้ใช้ ${row.userDisplayName}? บัญชีจะถูกปิดทันทีและลบถาวรจาก Keycloak หลัง 15 วัน`)) return;
+    const ok = await confirm({
+      title: `ลบผู้ใช้ ${row.userDisplayName}?`,
+      message: "บัญชีจะถูกปิดทันทีและลบถาวรจาก Keycloak หลัง 15 วัน (ยกเลิกได้ก่อนครบกำหนด)",
+      confirmLabel: "ตั้งเวลาลบ",
+      destructive: true,
+      requireText: row.userDisplayName,
+    });
+    if (!ok) return;
     setDeletionActionUserId(row.userId);
     setDeletionResult(null);
     try {
@@ -205,7 +225,7 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
           </thead>
           <tbody>
             {filtered.map((r) => (
-              <tr key={r.userId} className="border-b border-[#F0F0EC] last:border-0">
+              <tr key={r.userId} className="border-b border-line last:border-0">
                 <td className="px-5 py-2.5 font-semibold text-ink">
                   {r.userDisplayName}
                   {r.deletionStatus ? (
@@ -220,13 +240,13 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
                     </span>
                   )}
                 </td>
-                <td className="py-2.5"><Pill tone="neutral">{ROLE_LABEL[r.roleTier]}</Pill></td>
+                <td className="py-2.5" title={r.roles && r.roles.length > 1 ? `มีหลายบทบาท: ${r.roles.map((x) => ROLE_LABEL[x]).join(", ")}` : undefined}><Pill tone="neutral">{ROLE_LABEL[r.roleTier]}</Pill>{r.roles && r.roles.length > 1 && <span className="ml-1 text-[10.5px] text-muted">+{r.roles.length - 1}</span>}</td>
                 <td className="py-2.5 text-muted">{r.department ?? "-"}</td>
                 <td className="py-2.5 text-muted">{r.position ?? "-"}</td>
                 <td className="py-2.5">
                   <span className="inline-flex items-center gap-1.5">
                     <span
-                      className={`inline-block w-2 h-2 rounded-full ${r.online ? "bg-teal" : "bg-gray-300"}`}
+                      className={`inline-block w-2 h-2 rounded-full ${r.online ? "bg-ok" : "bg-gray-300"}`}
                       aria-hidden="true"
                     />
                     <span className={r.online ? "text-teal font-semibold" : "text-muted"}>
@@ -248,13 +268,11 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
                         {r.deletionStatus === "processing" ? "กำลังลบ" : "ยกเลิกการลบ"}
                       </button>
                     ) : (
-                      <button
-                        onClick={() => void scheduleDeletion(r)}
-                        disabled={deletionActionUserId === r.userId}
-                        className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-red disabled:opacity-50"
-                      >
-                        <Trash2 size={12} /> ลบ
-                      </button>
+                      <KebabMenu label={`เมนูเพิ่มเติมของ ${r.userDisplayName}`}>
+                        <KebabMenuItem tone="danger" onClick={() => void scheduleDeletion(r)} disabled={deletionActionUserId === r.userId}>
+                          <Trash2 size={12} /> ลบผู้ใช้
+                        </KebabMenuItem>
+                      </KebabMenu>
                     )}
                   </div>
                 </td>
@@ -268,6 +286,7 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
           </tbody>
         </table>
       )}
+      {confirmDialog}
     </div>
   );
 }
@@ -277,6 +296,17 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
 // course-creation wizard; they're HR/people-management tools an admin uses
 // for an existing employee, not a step of publishing a course. See
 // jaunty-sauteeing-crescent.md plan item 1.
+// Bulk CSV import used to be its own sidebar entry; under ui_v2 it is a button here.
+function BulkImportLink() {
+  const uiV2 = useUiV2();
+  if (!uiV2) return null;
+  return (
+    <Link href="/admin/users/bulk-import" className="mb-4 inline-flex min-h-[40px] items-center gap-2 rounded-[10px] bg-v2-muted px-4 text-[14px] font-medium hover:bg-v2-border">
+      นำเข้าผู้ใช้ (CSV)
+    </Link>
+  );
+}
+
 export default function AdminUsersPage() {
   const [tab, setTab] = useState<TabKey>("create");
   const [courses, setCourses] = useState<Course[]>([]);
@@ -288,9 +318,10 @@ export default function AdminUsersPage() {
   return (
     <div className="p-8 max-w-5xl mx-auto">
       <h1 className="font-bold text-2xl text-ink mb-1">จัดการผู้ใช้/องค์กร</h1>
-      <p className="text-[13px] text-muted mb-6">
+      <p className="text-[13px] text-muted mb-4">
         สร้างผู้ใช้ใหม่ และเครื่องมือ HR สำหรับพนักงานที่มีอยู่แล้วในระบบ — แยกจากการสร้างรายวิชาใหม่
       </p>
+      <BulkImportLink />
 
       <PendingSsoUsersPanel onResolved={() => setDirectoryRefreshKey((k) => k + 1)} />
 
@@ -302,9 +333,9 @@ export default function AdminUsersPage() {
             key={t.key}
             onClick={() => setTab(t.key)}
             className="flex-1 rounded-2xl border p-4 text-center transition-colors"
-            style={{ borderColor: tab === t.key ? "#C88A00" : "#E5E7EB", background: tab === t.key ? "#FBF1DC" : "#fff" }}
+            style={{ borderColor: tab === t.key ? "rgb(var(--c-amber))" : "rgb(var(--c-line))", background: tab === t.key ? "rgb(var(--c-amberbg))" : "rgb(var(--c-card))" }}
           >
-            <t.icon size={19} className="mx-auto mb-2" color={tab === t.key ? "#C88A00" : "#0F766E"} />
+            <t.icon size={19} className="mx-auto mb-2" color={tab === t.key ? "rgb(var(--c-amber))" : "rgb(var(--c-ok))"} />
             <div className="text-[11.5px] font-bold text-ink">{t.label}</div>
             <div className="text-[9.5px] text-muted mt-0.5">{t.desc}</div>
           </button>
@@ -328,7 +359,12 @@ export default function AdminUsersPage() {
         </div>
       )}
 
-      {tab === "quiz" && <QuizAttemptCorrectionPanel courses={courses} />}
+      {tab === "quiz" && (
+        <>
+          <QuizSetAssignmentPanel courses={courses} />
+          <QuizAttemptCorrectionPanel courses={courses} />
+        </>
+      )}
     </div>
   );
 }

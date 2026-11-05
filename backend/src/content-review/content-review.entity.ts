@@ -33,10 +33,9 @@ export class ContentReview {
   @CreateDateColumn()
   submittedAt: Date;
 
-  // "เลือก Reviewer" (ขั้นตอน 4) — เป็นเป้าหมายการแจ้งเตือน/label เท่านั้น
-  // ไม่ได้บังคับสิทธิ์: admin คนไหนก็ยังกดผลตรวจแทนกันได้ (ตามที่ยืนยันกับ
-  // ผู้ใช้แล้ว) เดียวกับ convention ของ LearningAssignment.assignedBy ที่
-  // capture "ใครควรทำ" โดยไม่ enforce ว่าต้องเป็นคนนั้นทำจริง
+  // Assigned reviewer is enforced against the authenticated Admin actor.
+  // User-confirmed policy permits assignment to the submitter/course owner;
+  // completed rounds remain immutable and record the real approving actor.
   @Column({ nullable: true })
   reviewerId?: string;
 

@@ -13,9 +13,13 @@ import { DepartmentModule } from "../department/department.module";
 import { DepartmentService } from "../department/department.service";
 import { DEPARTMENTS } from "../department/user-department.entity";
 import { TeamMembership } from "../team/team-membership.entity";
+import { LessonProgress } from "../content/lesson-progress.entity";
+import { LearningTimeDaily } from "../content/learning-time-daily.entity";
 import { KeycloakAdminModule } from "../common/keycloak/keycloak-admin.module";
 import { KeycloakAdminClient, KeycloakUser, displayName } from "../common/keycloak/keycloak-admin.client";
 import { EXCLUDED_ANALYTICS_USER_IDS } from "../common/excluded-analytics-users";
+import { attemptPassRate, firstAttemptPassRate } from "../common/exam-metrics";
+import { activeLearnerIds } from "../common/active-learners";
 import { ExecutiveAlertSettings } from "./alert-settings.entity";
 import { TeamScoringSettingsModule } from "../team-scoring/team-scoring-settings.module";
 import { TeamScoringSettingsService } from "../team-scoring/team-scoring-settings.service";
@@ -72,7 +76,22 @@ export interface ExecutiveSummary {
   activeLearners: { active: number; total: number };
   mandatoryCompliance: { rate: number; notPassed: number };
   assessmentPassRate: number;
+  firstAttemptPassRate: number;
   overdueLearners: number;
+  overdueLearnerList: {
+    userId: string;
+    name: string;
+    department?: string;
+    managerName?: string;
+    // The Keycloak account no longer exists — name comes from the last
+    // display name the system recorded for this userId.
+    accountDeleted?: boolean;
+    // The account is on EXCLUDED_ANALYTICS_USER_IDS: listed here (so no real
+    // overdue record is hidden) but not counted by /executive/reports, which
+    // is why that page can show one fewer person.
+    excludedFromReports?: boolean;
+    courses: { courseId: string; title: string; dueDate: string; daysOverdue: number }[];
+  }[];
   certification: { active: number; expiring: number; expired: number };
   departmentPerformance: {
     department: string;
@@ -169,6 +188,8 @@ export class DashboardService {
     @InjectRepository(CourseMeta) private courseMetaRepo: Repository<CourseMeta>,
     @InjectRepository(ExecutiveAlertSettings) private alertSettingsRepo: Repository<ExecutiveAlertSettings>,
     @InjectRepository(TeamMembership) private teamMembershipRepo: Repository<TeamMembership>,
+    @InjectRepository(LessonProgress) private lessonProgressRepo: Repository<LessonProgress>,
+    @InjectRepository(LearningTimeDaily) private learningTimeRepo: Repository<LearningTimeDaily>,
     private courses: CoursesService,
     private departments: DepartmentService,
     private keycloakAdmin: KeycloakAdminClient,
@@ -223,6 +244,8 @@ export class DashboardService {
       keycloakUsers,
       keycloakManagers,
       scoringSettings,
+      rawLessonProgress,
+      rawLearningTime,
     ] = await Promise.all([
       this.enrollmentRepo.find(),
       this.attemptRepo.find(),
@@ -234,6 +257,8 @@ export class DashboardService {
       this.keycloakAdmin.listAllUsers().catch(() => []),
       this.keycloakAdmin.listUsersWithRole("manager").catch(() => []),
       this.teamScoringSettings.get(),
+      this.lessonProgressRepo.find(),
+      this.learningTimeRepo.find(),
     ]);
     // Filtered at the source, before any aggregate below touches them, so
     // every KPI/completion-rate/roster computation in this summary is
@@ -248,6 +273,7 @@ export class DashboardService {
     const managerIdByEmployee = new Map(allTeamMemberships.map((m) => [m.userId, m.managerId]));
 
     const deptByUser = new Map(allUserDepts.map((u) => [u.userId, u.department]));
+    const rawDeptByUser = new Map(rawUserDepts.map((u) => [u.userId, u.department]));
     // Previously `!department || ...` — when no department filter was
     // selected ("ทั้งหมด"), this let through EVERY enrollment/attempt/
     // certificate row unconditionally, including ones belonging to userIds
@@ -332,19 +358,13 @@ export class DashboardService {
       const passed = enr.filter((e) => e.status === "passed");
       const assigned = enr.filter((e) => e.type === "assigned");
       const assignedPassed = assigned.filter((e) => e.status === "passed");
-      const firstAtt = new Map<string, QuizAttempt>();
-      for (const a of att) {
-        const key = `${a.userId}::${a.courseId}`;
-        const ex = firstAtt.get(key);
-        if (!ex || a.attemptedAt < ex.attemptedAt) firstAtt.set(key, a);
-      }
-      const fa = [...firstAtt.values()];
       return {
         completionRate: pct(passed.length, enr.length),
         learningHours: passed.reduce((s, e) => s + (courseById.get(e.courseId)?.hours ?? 0), 0),
         activeLearners: new Set(enr.map((e) => e.userId)).size,
         mandatoryComplianceRate: pct(assignedPassed.length, assigned.length),
-        assessmentPassRate: pct(fa.filter((a) => a.passed).length, fa.length),
+        assessmentPassRate: attemptPassRate(att) ?? 0,
+        firstAttemptPassRate: firstAttemptPassRate(att) ?? 0,
       };
     };
 
@@ -404,7 +424,20 @@ export class DashboardService {
     const totalKnownUsers = department
       ? allUserDepts.filter((u) => u.department === department).length
       : allUserDepts.length;
-    const activeLearners = { active: enrolledUserIds.size, total: Math.max(totalKnownUsers, enrolledUserIds.size) };
+    // "Active" = had learning activity in the selected window (exam attempt, lesson completed,
+    // learning time) — the same definition as the reports (common/active-learners.ts). Having an
+    // enrolment alone no longer counts. Learning time has no course, so it is left out when a
+    // Program/category filter is on (the other two are scoped by course).
+    const activityIds = activeLearnerIds(
+      {
+        attempts: allAttempts.filter((a) => inScope(a.userId) && courseInScope(a.courseId)),
+        lessonCompletions: rawLessonProgress.filter((p) => !EXCLUDED_ANALYTICS_USER_IDS.has(p.userId) && inScope(p.userId) && courseInScope(p.courseId)),
+        learningTime: product || category ? [] : rawLearningTime.filter((t) => !EXCLUDED_ANALYTICS_USER_IDS.has(t.userId) && inScope(t.userId)),
+      },
+      cutoff,
+      new Date(),
+    );
+    const activeLearners = { active: activityIds.size, total: Math.max(totalKnownUsers, activityIds.size) };
 
     const assignedEnrollments = enrollments.filter((e) => e.type === "assigned");
     const assignedPassed = assignedEnrollments.filter((e) => e.status === "passed");
@@ -418,17 +451,83 @@ export class DashboardService {
       notPassed: notPassedUserIds.size,
     };
 
-    // Matches "ผู้ผ่านแบบทดสอบครั้งแรก" — first attempt per (userId, courseId).
+    // Headline = passed attempts / all attempts (failed retakes count); the
+    // first-attempt share is reported separately. See common/exam-metrics.ts.
     const assessmentPassRate = current.assessmentPassRate;
+    const firstAttemptPassRateValue = current.firstAttemptPassRate;
 
-    const overdueLearners = (
+    const overdueEnrollments = (
       await this.enrollmentRepo
         .createQueryBuilder("e")
         .where("e.type = :type", { type: "assigned" })
         .andWhere("e.status != :status", { status: "passed" })
         .andWhere("e.dueDate < :today", { today: new Date().toISOString().slice(0, 10) })
         .getMany()
-    ).filter((e) => inScope(e.userId) && courseInScope(e.courseId)).length;
+    ).filter(
+      (e) =>
+        courseInScope(e.courseId) &&
+        // Overdue is counted in PEOPLE and never includes accounts kept out of the reports
+        // (test accounts), so this card, the alert, the click-through list and the
+        // reports page all agree (decision 2026-10-20). People with no department row yet
+        // and since-deleted accounts are still listed. A department filter narrows to that
+        // department.
+        !EXCLUDED_ANALYTICS_USER_IDS.has(e.userId) &&
+        (!department || rawDeptByUser.get(e.userId) === department)
+    );
+    // Display name for userIds Keycloak no longer knows: the newest non-empty
+    // name recorded anywhere for that id (enrollment row, team membership,
+    // org audit log), never the raw UUID.
+    const missingNameIds = [...new Set(overdueEnrollments.map((e) => e.userId))].filter((id) => !keycloakUserById.has(id));
+    const recordedNameById = new Map<string, string>();
+    for (const e of overdueEnrollments) if (e.userDisplayName && !recordedNameById.has(e.userId)) recordedNameById.set(e.userId, e.userDisplayName);
+    for (const m of rawTeamMemberships) if (m.userDisplayName && !recordedNameById.has(m.userId)) recordedNameById.set(m.userId, m.userDisplayName);
+    const stillMissing = missingNameIds.filter((id) => !recordedNameById.has(id));
+    if (stillMissing.length > 0) {
+      const auditRows: { userId: string; name: string }[] = await this.enrollmentRepo.manager
+        .query(
+          `SELECT DISTINCT ON ("targetUserId") "targetUserId"::text AS "userId", "targetUserDisplayName" AS name
+             FROM org_audit_logs
+            WHERE "targetUserId"::text = ANY($1) AND COALESCE("targetUserDisplayName", '') <> ''
+            ORDER BY "targetUserId", "createdAt" DESC`,
+          [stillMissing]
+        )
+        .catch(() => []);
+      for (const r of auditRows) recordedNameById.set(r.userId, r.name);
+    }
+    // The card reads "N คน" — count distinct people, not enrollment rows
+    // (previously one person with 2 overdue courses showed as "2 คน").
+    // overdueLearnerList is the exact roster behind that number, so the
+    // card's click-through list can never disagree with the count.
+    const todayMs = new Date(new Date().toISOString().slice(0, 10)).getTime();
+    const overdueByUser = new Map<string, typeof overdueEnrollments>();
+    for (const e of overdueEnrollments) {
+      if (!overdueByUser.has(e.userId)) overdueByUser.set(e.userId, []);
+      overdueByUser.get(e.userId)!.push(e);
+    }
+    const overdueLearnerList = [...overdueByUser.entries()]
+      .map(([userId, rows]) => {
+        const kcUser = keycloakUserById.get(userId);
+        const managerId = rawTeamMemberships.find((m) => m.userId === userId)?.managerId;
+        const managerKcUser = managerId ? keycloakUserById.get(managerId) : undefined;
+        return {
+          userId,
+          name: kcUser ? displayName(kcUser) : recordedNameById.get(userId) ?? "ไม่ทราบชื่อ",
+          accountDeleted: !kcUser,
+          excludedFromReports: EXCLUDED_ANALYTICS_USER_IDS.has(userId),
+          department: rawDeptByUser.get(userId),
+          managerName: managerKcUser ? displayName(managerKcUser) : undefined,
+          courses: rows
+            .map((e) => ({
+              courseId: e.courseId,
+              title: courseById.get(e.courseId)?.title ?? `รายวิชา #${e.courseId}`,
+              dueDate: String(e.dueDate).slice(0, 10),
+              daysOverdue: Math.max(1, Math.round((todayMs - new Date(String(e.dueDate).slice(0, 10)).getTime()) / 86_400_000)),
+            }))
+            .sort((a, b) => b.daysOverdue - a.daysOverdue),
+        };
+      })
+      .sort((a, b) => b.courses[0].daysOverdue - a.courses[0].daysOverdue || a.name.localeCompare(b.name));
+    const overdueLearners = overdueLearnerList.length;
 
     // Certification expiry — same 3-month validity rule as the certificates page.
     const now = Date.now();
@@ -686,7 +785,9 @@ export class DashboardService {
       activeLearners,
       mandatoryCompliance,
       assessmentPassRate,
+      firstAttemptPassRate: firstAttemptPassRateValue,
       overdueLearners,
+      overdueLearnerList,
       certification: { active: certActive, expiring: certExpiring, expired: certExpired },
       departmentPerformance,
       employeeResults,
@@ -753,7 +854,7 @@ export class DashboardController {
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Enrollment, QuizAttempt, Certificate, CourseMeta, ExecutiveAlertSettings, TeamMembership]),
+    TypeOrmModule.forFeature([Enrollment, QuizAttempt, Certificate, CourseMeta, ExecutiveAlertSettings, TeamMembership, LessonProgress, LearningTimeDaily]),
     CoursesModule,
     DepartmentModule,
     KeycloakAdminModule,

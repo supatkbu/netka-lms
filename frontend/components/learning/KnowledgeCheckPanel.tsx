@@ -50,7 +50,7 @@ export function KnowledgeCheckPanel({ lessonId }: { lessonId: string }) {
   return (
     <div className="rounded-2xl border border-gray-200 p-5 mb-4">
       <div className="flex items-center gap-2 mb-1">
-        <Lightbulb size={16} className="text-amber" />
+        <Lightbulb size={16} className="text-muted" />
         <span className="text-[13.5px] font-bold text-ink">{kc.title || "ตรวจสอบความเข้าใจระหว่างบทเรียน"}</span>
       </div>
       <p className="text-[12px] text-muted mb-3">

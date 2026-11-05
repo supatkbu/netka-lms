@@ -18,8 +18,6 @@
     "migration:revert:prod": "typeorm -d dist/migrations/data-source.js migration:revert",
     "backfill:certificate-approvals": "ts-node src/scripts/backfill-certificate-approvals.script.ts",
     "backfill:certificate-approvals:prod": "node dist/scripts/backfill-certificate-approvals.script.js",
-    "backfill:display-names": "ts-node src/scripts/backfill-display-names.script.ts",
-    "backfill:display-names:prod": "node dist/scripts/backfill-display-names.script.js",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc -p tsconfig.build.json --noEmit --incremental false",
     "test": "jest --runInBand",

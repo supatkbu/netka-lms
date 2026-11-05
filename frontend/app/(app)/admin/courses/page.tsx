@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api, Course, CourseStatus } from "@/lib/api";
 import { STATUS_ORDER, STATUS_META } from "@/lib/courseStatus";
 import { CourseStatusBadge } from "@/components/ui/CourseStatusBadge";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 type CourseEditDraft = {
   fullname: string;
@@ -65,13 +66,20 @@ export default function AdminCoursesPage() {
   // this page out of static prerendering unless wrapped in <Suspense>, which
   // broke the production build. This page is fully client-rendered anyway,
   // so reading window.location once on mount avoids the build-time cost.
+  // ?status=draft (from the admin home's production pipeline) limits the list to one stage.
+  const [statusFilter, setStatusFilter] = useState<CourseStatus | "">("");
   useEffect(() => {
-    const q = new URLSearchParams(window.location.search).get("q");
+    const params = new URLSearchParams(window.location.search);
+    const q = params.get("q");
     if (q) setSearch(q);
+    const st = params.get("status");
+    if (st && (STATUS_ORDER as string[]).includes(st)) setStatusFilter(st as CourseStatus);
   }, []);
 
   const filteredCourses = courses.filter(
-    (c) => !search || c.code.toLowerCase().includes(search.toLowerCase()) || c.title.toLowerCase().includes(search.toLowerCase())
+    (c) =>
+      (!statusFilter || c.status === statusFilter) &&
+      (!search || c.code.toLowerCase().includes(search.toLowerCase()) || c.title.toLowerCase().includes(search.toLowerCase()))
   );
 
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -168,11 +176,11 @@ export default function AdminCoursesPage() {
           <div className="text-[13px] font-bold text-ink mb-3">สถานะรายวิชาโดยรวม</div>
           <div className="grid grid-cols-5 gap-3">
             {statusCounts.map(({ status, count }) => (
-              <div key={status} className="rounded-xl p-3 text-center" style={{ background: STATUS_META[status].bg }}>
-                <div className="text-2xl font-bold" style={{ color: STATUS_META[status].text }}>
+              <div key={status} className="rounded-xl p-3 text-center" style={{ background: "rgb(var(--c-surface))" }}>
+                <div className="text-2xl font-bold text-ink">
                   {count}
                 </div>
-                <div className="text-[11px] font-semibold mt-0.5" style={{ color: STATUS_META[status].text }}>
+                <div className="text-[11px] font-semibold mt-0.5 text-muted">
                   {STATUS_META[status].label}
                 </div>
               </div>
@@ -181,6 +189,12 @@ export default function AdminCoursesPage() {
         </div>
       )}
 
+      {statusFilter && (
+        <div className="text-[12.5px] text-muted mb-3">
+          กำลังแสดงเฉพาะสถานะ &quot;{STATUS_META[statusFilter].label}&quot; ({filteredCourses.length} รายวิชา) —{" "}
+          <button type="button" onClick={() => setStatusFilter("")} className="underline font-semibold text-ink">ล้างตัวกรอง</button>
+        </div>
+      )}
       {statusError && <div className="text-[12.5px] text-red mb-3">{statusError}</div>}
 
       {loading ? (
@@ -312,10 +326,10 @@ export default function AdminCoursesPage() {
 
             <div className="mt-5 grid grid-cols-1 gap-4 rounded-xl bg-gray-50 p-4 sm:grid-cols-2">
               <label className="text-[12px] font-semibold text-ink">วันเริ่มเรียน
-                <input type="date" value={editDraft.startDate} disabled={savingEdit} onChange={(e) => setEditDraft({ ...editDraft, startDate: e.target.value })} className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-normal" />
+                <ThaiDateInput value={editDraft.startDate} disabled={savingEdit} onChange={(e) => setEditDraft({ ...editDraft, startDate: e.target.value })} className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-normal" />
               </label>
               <label className="text-[12px] font-semibold text-ink">วันสิ้นสุด / ขยายเวลาเรียนถึง
-                <input type="date" value={editDraft.endDate} min={editDraft.startDate || undefined} disabled={savingEdit} onChange={(e) => setEditDraft({ ...editDraft, endDate: e.target.value })} className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-normal" />
+                <ThaiDateInput value={editDraft.endDate} min={editDraft.startDate || undefined} disabled={savingEdit} onChange={(e) => setEditDraft({ ...editDraft, endDate: e.target.value })} className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-normal" />
               </label>
             </div>
 

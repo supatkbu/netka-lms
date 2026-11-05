@@ -7,11 +7,11 @@ import { CourseStatus } from "@/lib/api";
 // dashboard summary (app/(app)/admin) and the full course list
 // (app/(app)/admin/courses) so the two never drift out of sync.
 export const STATUS_META: Record<CourseStatus, { label: string; text: string; bg: string }> = {
-  draft: { label: "ร่าง", text: "#4B5563", bg: "#EEF0F3" },
-  review: { label: "รอตรวจสอบ", text: "#C88A00", bg: "#FBF1DC" },
-  ready: { label: "พร้อมเผยแพร่", text: "#0F766E", bg: "#E6F4F2" },
-  published: { label: "เผยแพร่แล้ว", text: "#15803D", bg: "#DCFCE7" },
-  needs_revision: { label: "ต้องแก้ไข", text: "#B3261E", bg: "#FBEAE9" },
+  draft: { label: "ร่าง", text: "rgb(var(--c-ink))", bg: "rgb(var(--c-line))" },
+  review: { label: "รอตรวจสอบ", text: "rgb(var(--c-amber))", bg: "rgb(var(--c-amberbg))" },
+  ready: { label: "พร้อมเผยแพร่", text: "rgb(var(--c-ok))", bg: "rgb(var(--c-okbg))" },
+  published: { label: "เผยแพร่แล้ว", text: "rgb(var(--c-ok))", bg: "rgb(var(--c-okbg))" },
+  needs_revision: { label: "ต้องแก้ไข", text: "rgb(var(--c-red))", bg: "rgb(var(--c-redbg))" },
 };
 
 export const STATUS_ORDER: CourseStatus[] = ["draft", "review", "ready", "published", "needs_revision"];

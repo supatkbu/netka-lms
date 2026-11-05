@@ -143,7 +143,7 @@ export function DepartmentAssignmentPanel() {
             <button
               onClick={handleSaveDepartment}
               disabled={deptSaving}
-              className="rounded-lg px-4 py-2 bg-ink text-white text-[13px] font-semibold disabled:opacity-50"
+              className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[13px] font-semibold disabled:opacity-50"
             >
               {deptSaving ? "กำลังบันทึก..." : "บันทึก"}
             </button>

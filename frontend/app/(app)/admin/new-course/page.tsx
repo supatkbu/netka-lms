@@ -14,6 +14,7 @@ import { CompetencyTagStep } from "@/components/admin/CompetencyTagStep";
 import { MandatoryRuleStep } from "@/components/admin/MandatoryRuleStep";
 import { ContentReviewStep } from "@/components/admin/ContentReviewStep";
 import { PublishCourseStep } from "@/components/admin/PublishCourseStep";
+import { courseLabel } from "@/lib/course-name";
 
 const LEVELS: { value: CourseLevel; label: string }[] = [
   { value: "101", label: "101 (Foundation)" },
@@ -36,7 +37,7 @@ const FORMATS: LearningFormat[] = ["Video", "Document", "Workshop", "Quiz", "Pro
 const STEPS = [
   { icon: Plus, label: "สร้างรายวิชาใหม่", desc: "รหัส เช่น NDPP103" },
   { icon: UploadCloud, label: "อัปโหลดเนื้อหา", desc: "วิดีโอ/เอกสาร/H5P" },
-  { icon: ClipboardCheck, label: "ตั้งแบบทดสอบ", desc: "เกณฑ์ผ่าน 70%" },
+  { icon: ClipboardCheck, label: "ตั้งแบบทดสอบ", desc: "เกณฑ์ผ่าน 80%" },
   { icon: FlaskConical, label: "Lab/Assignment + แท็กทักษะ", desc: "งานปฏิบัติ + Rubric + Competency" },
   { icon: Settings2, label: "ตั้งกฎบังคับเรียน", desc: "ระบุแผนก" },
   { icon: ShieldCheck, label: "ตรวจสอบเนื้อหา", desc: "Content Review" },
@@ -72,7 +73,7 @@ export default function AdminPage() {
   const [description, setDescription] = useState("");
   const [objectives, setObjectives] = useState("");
   const [learningOutcome, setLearningOutcome] = useState("");
-  const [passScore, setPassScore] = useState(70);
+  const [passScore, setPassScore] = useState(80);
 
   // Course Metadata (Section 2 of the plan) — who owns this course, who
   // it's for, and how it's delivered. All optional: courses created before
@@ -221,9 +222,9 @@ export default function AdminPage() {
             key={i}
             onClick={() => void handleStepSelect(i)}
             className="flex-1 rounded-2xl border p-4 text-center transition-colors"
-            style={{ borderColor: active === i ? "#C88A00" : "#E5E7EB", background: active === i ? "#FBF1DC" : "#fff" }}
+            style={{ borderColor: active === i ? "rgb(var(--c-amber))" : "rgb(var(--c-line))", background: active === i ? "rgb(var(--c-amberbg))" : "rgb(var(--c-card))" }}
           >
-            <s.icon size={19} className="mx-auto mb-2" color={active === i ? "#C88A00" : "#0F766E"} />
+            <s.icon size={19} className="mx-auto mb-2" color={active === i ? "rgb(var(--c-amber))" : "rgb(var(--c-ok))"} />
             <div className="text-[11.5px] font-bold text-ink">{s.label}</div>
             <div className="text-[9.5px] text-muted mt-0.5">{s.desc}</div>
           </button>
@@ -310,12 +311,12 @@ export default function AdminPage() {
               <option value="">— ไม่มี —</option>
               {existingCourses.map((c) => (
                 <option key={c.courseId} value={c.courseId}>
-                  {c.code} — {c.title}
+                  {courseLabel(c)}
                 </option>
               ))}
             </select>
             <div className="text-[11px] text-muted">
-              ผู้เรียนต้องผ่านรายวิชานี้ก่อนจึงจะลงทะเบียนรายวิชาใหม่ได้ (บังคับจริงที่ backend)
+              ผู้เรียนต้องผ่านรายวิชานี้ก่อนจึงจะลงทะเบียนรายวิชาใหม่ได้
             </div>
 
             <label className="text-xs font-semibold text-ink mt-2">คำอธิบายรายวิชา</label>
@@ -498,7 +499,7 @@ export default function AdminPage() {
               ? creatingCourse || !shortname.trim() || !fullname.trim()
               : active === 5 && !contentReviewed
           }
-          className="rounded-xl px-6 py-3 bg-ink text-white text-[13.5px] font-bold disabled:opacity-50"
+          className="rounded-xl px-6 py-3 bg-primary text-primary-fg text-[13.5px] font-bold disabled:opacity-50"
         >
           {active === 6
             ? "เสร็จสิ้น — ไปหน้ารายการวิชา"

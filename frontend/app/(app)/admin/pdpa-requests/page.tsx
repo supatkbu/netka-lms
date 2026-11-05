@@ -214,7 +214,7 @@ export default function AdminPdpaRequestsPage() {
             key={f.value}
             onClick={() => setFilter(f.value)}
             className={`rounded-lg px-3 py-1.5 text-[11.5px] font-semibold ${
-              filter === f.value ? "bg-ink text-white" : "border border-gray-200 text-ink hover:bg-gray-50"
+              filter === f.value ? "bg-ink text-page" : "border border-gray-200 text-ink hover:bg-gray-50"
             }`}
           >
             {f.label}

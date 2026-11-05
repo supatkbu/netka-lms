@@ -10,6 +10,7 @@ import { CoursesService } from "../courses/courses.module";
 import { ContentService } from "../content/content.service";
 import { displayName, KeycloakAdminClient } from "../common/keycloak/keycloak-admin.client";
 import { EXCLUDED_ANALYTICS_USER_IDS } from "../common/excluded-analytics-users";
+import { courseProgressPercent } from "../common/course-progress";
 import { AuditService } from "../audit/audit.service";
 import { DepartmentService } from "../department/department.service";
 import { ProgressService } from "../progress/progress.service";
@@ -38,6 +39,23 @@ interface Alert {
 // Score and must not drift into a second implementation).
 export type { MemberHealth };
 
+export interface WatchListEntry {
+  userId: string;
+  userDisplayName?: string;
+  position?: string;
+  health: MemberHealth;
+  courses: {
+    courseId: string;
+    courseCode: string;
+    courseTitle: string;
+    health: MemberHealth;
+    progressPercent: number;
+    failedAttempts: number;
+    dueDate?: string;
+    daysOverdue?: number;
+  }[];
+}
+
 export interface TeamDashboardSummary {
   teamSize: number;
   members: { userId: string; userDisplayName?: string; position?: string }[];
@@ -60,6 +78,7 @@ export interface TeamDashboardSummary {
   productReadiness: { tag: string; passedCount: number; completionRate: number }[];
   learningFunnel: { assigned: number; attempted: number; passed: number };
   healthSummary: Record<MemberHealth, number>;
+  watchList: WatchListEntry[];
   // Group Score (TEAM_GROUP_SCORING_DESIGN.md) — same formula/settings the
   // executive sees for this manager's team in managerSummary[], so the two
   // dashboards can never disagree on this team's number. null when nobody on
@@ -85,6 +104,7 @@ export interface TeamDashboardSummary {
     progressPercent: number;
     weightedOverallProgress: number;
     latestScore?: number;
+    bestScore?: number;
     passScore?: number;
     dueDate?: string;
     type: "self" | "assigned";
@@ -115,6 +135,8 @@ export interface TeamDashboardSummary {
   }[];
 }
 
+// Every learner role tier (tiers are exclusive, see listEmployees); admin is not a learner tier.
+const EMPLOYEE_TIERS = ["employee", "manager", "executive"] as const;
 const MONTH_NAMES_TH = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 const RANGE_DAYS: Record<string, number> = { "last-month": 30, "last-quarter": 90, "last-year": 365 };
 
@@ -404,19 +426,26 @@ export class TeamService {
   // something else gave it a manager first. Now sourced from every real
   // Keycloak user holding the real employee realm role, enriched with whichever position is on file (same
   // UserDepartment-wins-over-TeamMembership priority as withDeptPosition).
+  //
+  // Role tiers are exclusive — promoting someone to manager/executive swaps
+  // their `employee` realm role out (see KeycloakAdminClient's tier update),
+  // so reading the `employee` role alone made every promoted person vanish
+  // from the "view as" picker and every admin employee picker. Every learner
+  // tier is read and de-duplicated; admin-only accounts stay excluded.
   async listEmployees(): Promise<{ userId: string; userDisplayName?: string; position?: string }[]> {
-    const [users, memberships, depts] = await Promise.all([
-      this.keycloakAdmin.listUsersWithRole("employee"),
+    const [tierUsers, memberships, depts] = await Promise.all([
+      Promise.all(EMPLOYEE_TIERS.map((tier) => this.keycloakAdmin.listUsersWithRole(tier))),
       this.membershipRepo.find(),
       this.departments.listAllUserDepartments(),
     ]);
+    const users = Array.from(new Map(tierUsers.flat().map((u) => [u.id, u])).values());
     const membershipByUser = new Map(memberships.map((m) => [m.userId, m]));
     const deptByUser = new Map(depts.map((d) => [d.userId, d]));
     return users.map((u) => ({
       userId: u.id,
       userDisplayName: displayName(u),
       position: deptByUser.get(u.id)?.position || membershipByUser.get(u.id)?.position,
-    }));
+    })).sort((a, b) => (a.userDisplayName ?? "").localeCompare(b.userDisplayName ?? "", "th"));
   }
 
   // --- Enrollment requests (real approve/reject workflow) ---
@@ -787,9 +816,10 @@ export class TeamService {
             courseId: e.courseId,
             courseCode: course?.code ?? e.courseId,
             courseTitle: course?.title ?? "-",
-            progressPercent: e.progressPercent ?? (e.status === "passed" ? 100 : 0),
+            progressPercent: courseProgressPercent(e.status, e.progressPercent, weighted.lesson.percent),
             weightedOverallProgress: weighted.overallPercent,
             latestScore: latest?.score,
+            bestScore: memberAttempts.length ? Math.max(...memberAttempts.map((a) => a.score)) : undefined,
             passScore: course?.passScore,
             dueDate: e.dueDate,
             type: e.type,
@@ -829,6 +859,44 @@ export class TeamService {
     for (const userId of memberIds) {
       healthSummary[worstHealthByMember.get(userId) ?? "normal"]++;
     }
+    // Exact roster behind the "พนักงานต้องติดตาม" card (watch + at-risk +
+    // urgent) — built from the same healthSourceEnrollments as
+    // healthSummary, so the list can never disagree with the count. Each
+    // member lists only the courses that are themselves non-normal.
+    const watchList = memberIds
+      .filter((userId) => (worstHealthByMember.get(userId) ?? "normal") !== "normal")
+      .map((userId) => {
+        const m = memberById.get(userId);
+        const courses = healthSourceEnrollments
+          .filter((e) => e.userId === userId)
+          .map((e) => ({ e, health: classifyHealth(e) }))
+          .filter(({ health }) => health !== "normal")
+          .map(({ e, health }) => {
+            const course = courseById.get(e.courseId);
+            return {
+              courseId: e.courseId,
+              courseCode: course?.code ?? e.courseId,
+              courseTitle: course?.title ?? "-",
+              health,
+              progressPercent: e.progressPercent ?? 0,
+              failedAttempts: failedAttemptsByKey.get(`${e.userId}::${e.courseId}`) ?? 0,
+              dueDate: e.dueDate,
+              daysOverdue:
+                health === "urgent" && e.dueDate
+                  ? Math.max(1, Math.floor((new Date(today).getTime() - new Date(e.dueDate).getTime()) / (24 * 60 * 60 * 1000)))
+                  : undefined,
+            };
+          })
+          .sort((a, b) => HEALTH_RANK[b.health] - HEALTH_RANK[a.health]);
+        return {
+          userId,
+          userDisplayName: m?.userDisplayName,
+          position: m?.position,
+          health: worstHealthByMember.get(userId)!,
+          courses,
+        };
+      })
+      .sort((a, b) => HEALTH_RANK[b.health] - HEALTH_RANK[a.health]);
 
     const alerts: Alert[] = [];
     if (overdueEnrollments.length > 0) {
@@ -876,6 +944,7 @@ export class TeamService {
       productReadiness,
       learningFunnel,
       healthSummary,
+      watchList,
       groupScore: groupScoreResult?.groupScore ?? null,
       groupScoreModel: "hybrid",
       passedMemberCount: groupScoreResult?.passedMemberCount ?? 0,

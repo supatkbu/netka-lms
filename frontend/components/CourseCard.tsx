@@ -2,6 +2,8 @@ import Link from "next/link";
 import { Clock, Lock, Sparkles } from "lucide-react";
 import { Pill } from "@/components/ui/Pill";
 import type { Course, CourseLevel } from "@/lib/api";
+import { totalDurationLabel } from "@/lib/course-summary";
+import { courseNameParts } from "@/lib/course-name";
 
 // Beginner / Intermediate / Advanced — matches the color scheme in the NDPP
 // curriculum design document (teal-green / amber / crimson).
@@ -14,19 +16,22 @@ export const LEVEL_TONE: Record<CourseLevel, "teal" | "amber" | "red"> = {
 };
 
 export const LEVEL_COLOR: Record<CourseLevel, string> = {
-  "101": "#0F766E",
-  "201": "#C88A00",
-  "301": "#B91C1C",
-  "401": "#B91C1C",
-  "501": "#B91C1C",
+  // One neutral ramp (darker = harder) so level colours never read as status.
+  "101": "rgb(var(--c-gray-400))",
+  "201": "rgb(var(--c-gray-500))",
+  "301": "rgb(var(--c-gray-600))",
+  "401": "rgb(var(--c-gray-700))",
+  "501": "rgb(var(--c-ink))",
 };
 
 export const LEVEL_LABEL: Record<CourseLevel, string> = {
   "101": "ระดับเริ่มต้น",
   "201": "ระดับกลาง",
-  "301": "ระดับขั้นสูง",
-  "401": "ระดับขั้นสูง",
-  "501": "ระดับขั้นสูง",
+  // Names follow the level list in /admin/new-course (Specialist / Professional /
+  // Expert); they must stay distinct or the catalog filter shows identical buttons.
+  "301": "ระดับสูง (Specialist)",
+  "401": "ระดับมืออาชีพ (Professional)",
+  "501": "ระดับผู้เชี่ยวชาญ (Expert)",
 };
 
 export function getOverviewDueLabel(dueDate: string | null | undefined, today: string | Date = new Date()): string {
@@ -88,6 +93,8 @@ export default function CourseCard({
     status: passed ? "passed" : statusLabel === "เกินกำหนด" ? "overdue" : statusLabel === "กำลังเรียน" ? "in-progress" : "not-started",
   });
 
+  const nameParts = courseNameParts(course);
+
   const body = (
     <>
       {thumbnailUrl && (
@@ -107,13 +114,14 @@ export default function CourseCard({
         </div>
       )}
 
-      <div className="text-[15px] font-semibold text-ink mb-1.5" style={{ minHeight: 44 }}>
-        {course.title}
+      <div className="mb-1.5" style={{ minHeight: 44 }} title={nameParts.full}>
+        <div className={`text-[15px] font-semibold text-ink leading-snug break-words ${nameParts.sub ? "line-clamp-2" : "line-clamp-3"}`}>{nameParts.main}</div>
+        {nameParts.sub && <div className="text-[12px] text-muted leading-snug line-clamp-2 break-words mt-0.5">{nameParts.sub}</div>}
       </div>
 
       <div className="flex items-center gap-3 text-[11.5px] text-muted mb-3">
         <span className="flex items-center gap-1">
-          <Clock size={12} /> {course.hours} ชม.
+          <Clock size={12} /> {totalDurationLabel(course.lessonMinutes ?? 0, course.hours, course.durationUnit)}
         </span>
         <span>{course.tag}</span>
       </div>
@@ -133,10 +141,10 @@ export default function CourseCard({
       ) : progress > 0 ? (
         <div className="mb-2">
           <div className="flex items-center justify-between gap-2 mb-1">
-            <div className="rounded-full h-1.5 flex-1" style={{ background: "#EEF0F3" }}>
+            <div className="rounded-full h-1.5 flex-1" style={{ background: "rgb(var(--c-line))" }}>
               <div
                 className="rounded-full h-1.5"
-                style={{ width: `${progress}%`, background: progress === 100 ? "#0F766E" : "#C88A00" }}
+                style={{ width: `${progress}%`, background: progress === 100 ? "rgb(var(--c-ok))" : "rgb(var(--c-ink))" }}
               />
             </div>
             <span className="text-[11px] font-semibold text-muted">{progress}%</span>
@@ -155,7 +163,7 @@ export default function CourseCard({
             {ctaLabel}
           </div>
         ) : (
-          <div className="mt-2 w-full text-center rounded-lg bg-ink text-white text-[13px] font-semibold py-2">{ctaLabel}</div>
+          <div className="mt-2 w-full text-center rounded-lg bg-primary text-primary-fg text-[13px] font-semibold py-2">{ctaLabel}</div>
         ))}
     </>
   );

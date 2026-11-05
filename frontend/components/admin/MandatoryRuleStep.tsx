@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { api, CompetencySkill, Course, DEPARTMENTS, Department } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
+import { courseLabel } from "@/lib/course-name";
 
 const REMINDER_OPTIONS = ["7", "1"];
 const STATUS_LEGEND = [
@@ -137,7 +138,7 @@ export function MandatoryRuleStep({ existingCourses }: { existingCourses: Course
               <div key={c.courseId} className="flex items-center justify-between rounded-lg border border-gray-200 px-3 py-2">
                 <div>
                   <div className="text-[12.5px] font-semibold text-ink">
-                    {c.code} — {c.title}
+                    {courseLabel(c)}
                   </div>
                   {primaryCategory(c) && <div className="text-[10.5px] text-muted">หมวดทักษะ: {primaryCategory(c)}</div>}
                 </div>
@@ -165,7 +166,7 @@ export function MandatoryRuleStep({ existingCourses }: { existingCourses: Course
               </option>
               {remainingCourses.map((c) => (
                 <option key={c.courseId} value={c.courseId}>
-                  {c.code} — {c.title}
+                  {courseLabel(c)}
                 </option>
               ))}
             </select>
@@ -285,7 +286,7 @@ function ToggleRow({ label, value, onChange }: { label: string; value: boolean; 
       <button
         onClick={() => onChange(!value)}
         className="rounded-full transition-colors"
-        style={{ width: 34, height: 19, background: value ? "#0F766E" : "#D1D5DB", position: "relative" }}
+        style={{ width: 34, height: 19, background: value ? "rgb(var(--c-ok))" : "rgb(var(--c-gray-300))", position: "relative" }}
       >
         <span
           className="block rounded-full bg-white transition-transform"

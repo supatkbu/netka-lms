@@ -117,7 +117,7 @@ export function EmployeeGoalPanel() {
           <button
             onClick={save}
             disabled={saving}
-            className="rounded-lg px-4 py-2 bg-ink text-white text-[13px] font-semibold disabled:opacity-50"
+            className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[13px] font-semibold disabled:opacity-50"
           >
             {saving ? "กำลังบันทึก..." : "บันทึก"}
           </button>

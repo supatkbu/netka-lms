@@ -15,6 +15,8 @@ import {
   REVIEW_STATUS_META,
 } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
+import { courseLabel } from "@/lib/course-name";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 function toggleInArray<T>(arr: T[], value: T): T[] {
   return arr.includes(value) ? arr.filter((v) => v !== value) : [...arr, value];
@@ -215,7 +217,7 @@ export function PublishCourseStep({
           <option value="">— เลือกรายวิชา —</option>
           {existingCourses.map((c) => (
             <option key={c.courseId} value={c.courseId}>
-              {c.code} — {c.title}
+              {courseLabel(c)}
             </option>
           ))}
         </select>
@@ -237,7 +239,7 @@ export function PublishCourseStep({
         >
           {existingCourses.map((c) => (
             <option key={c.courseId} value={c.courseId}>
-              {c.code} — {c.title}
+              {courseLabel(c)}
             </option>
           ))}
         </select>
@@ -287,7 +289,7 @@ export function PublishCourseStep({
         </div>
         <div className="rounded-xl border border-gray-200 p-3 flex flex-col gap-1.5">
           {readiness?.checks.map((c) => (
-            <div key={c.key} className="flex items-center gap-2 text-[12px]" style={{ color: c.ok ? "#0F766E" : "#B3261E" }}>
+            <div key={c.key} className="flex items-center gap-2 text-[12px]" style={{ color: c.ok ? "rgb(var(--c-ok))" : "rgb(var(--c-red))" }}>
               {c.ok ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
               {c.label}
             </div>
@@ -313,8 +315,8 @@ export function PublishCourseStep({
         </div>
       ) : (
         <div className="flex items-center gap-3 rounded-xl p-4 bg-amberbg">
-          <ShieldAlert size={20} className="text-amber" />
-          <span className="text-[13px]" style={{ color: "#7A4A12" }}>
+          <ShieldAlert size={20} className="text-muted" />
+          <span className="text-[13px]" style={{ color: "rgb(var(--c-amberfg))" }}>
             ยังไม่พร้อมเผยแพร่ — เหลืออีก {readiness ? readiness.checks.filter((c) => !c.ok).length : "-"} ข้อในเช็คลิสต์ด้านบน
           </span>
         </div>
@@ -330,7 +332,7 @@ export function PublishCourseStep({
           </div>
           <div className="flex flex-col gap-2">
             {history.map((p) => (
-              <div key={p.publicationId} className="rounded-lg bg-[#F5F6F8] px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+              <div key={p.publicationId} className="rounded-lg bg-surface px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap">
                 <div className="text-[12px]">
                   <span className="font-semibold text-ink">เวอร์ชัน {p.version}</span>
                   <span className="text-muted"> — เผยแพร่โดย {p.publishedByDisplayName ?? p.publishedBy ?? "-"} เมื่อ {formatDateTime(p.publishedAt)}</span>
@@ -359,7 +361,7 @@ export function PublishCourseStep({
                   <button
                     onClick={startRevision}
                     disabled={creatingRevision}
-                    className="rounded-lg px-4 py-2 bg-ink text-white text-[12.5px] font-semibold disabled:opacity-50"
+                    className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
                   >
                     {creatingRevision ? "กำลังสร้าง..." : "สร้าง Revision ใหม่"}
                   </button>
@@ -417,8 +419,7 @@ export function PublishCourseStep({
                   <div className="flex items-end gap-2 flex-wrap">
                     <div>
                       <label className="text-[10.5px] text-muted block mb-1">Effective Date (วันปัจจุบัน/ย้อนหลังเท่านั้น)</label>
-                      <input
-                        type="date"
+                      <ThaiDateInput
                         value={revEffectiveDate}
                         max={new Date().toISOString().slice(0, 10)}
                         onChange={(e) => setRevEffectiveDate(e.target.value)}
@@ -514,7 +515,7 @@ export function PublishCourseStep({
           <button
             onClick={saveVisibility}
             disabled={savingVisibility || (visibility === "department" && visibleDepartments.length === 0)}
-            className="rounded-lg px-4 py-2 bg-ink text-white text-[12.5px] font-semibold disabled:opacity-50"
+            className="rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold disabled:opacity-50"
           >
             {savingVisibility ? "กำลังบันทึก..." : "บันทึกการมองเห็น"}
           </button>
@@ -546,7 +547,7 @@ export function PublishCourseStep({
       {/* Send back for revision */}
       <div className="rounded-xl border border-gray-200 p-3 flex items-center justify-between">
         <div className="flex items-center gap-2 text-[12.5px] text-ink">
-          <ShieldAlert size={16} className="text-amber" />
+          <ShieldAlert size={16} className="text-muted" />
           พบปัญหา ต้องการส่งรายวิชานี้กลับไปแก้ไขก่อนเผยแพร่?
         </div>
         <button

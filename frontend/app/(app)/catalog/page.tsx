@@ -3,11 +3,22 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { Skeleton, SkeletonCards, SkeletonRows } from "@/components/ui/Skeleton";
 import { Award, Play, Sparkles } from "lucide-react";
 import { api, Course, CourseLevel, Enrollment, ProfileSummary, RecommendedCourse } from "@/lib/api";
 import CourseCard, { LEVEL_COLOR, LEVEL_LABEL, getCourseCardCtaLabel, getOverviewDueLabel } from "@/components/CourseCard";
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
 import { buildCatalogIndex, filterAndSortCatalog } from "@/lib/catalog-model";
+import {
+  CatalogItemProps,
+  CatalogViewMode,
+  CatalogViewToggle,
+  CourseListItem,
+  CourseTable,
+  loadCatalogViewMode,
+  saveCatalogViewMode,
+} from "@/components/CourseCatalogViews";
+import { courseName } from "@/lib/course-name";
 
 const QUICK_FILTERS = ["ทั้งหมด", "แนะนำสำหรับคุณ", "ต้องเรียน", "กำลังเรียน", "จบแล้ว"] as const;
 type QuickFilter = (typeof QUICK_FILTERS)[number];
@@ -59,6 +70,12 @@ function CatalogContent() {
 
   // "รายวิชาทั้งหมด" pagination — 20 per page, page 2+ for the rest.
   const [page, setPage] = useState(1);
+  const [viewMode, setViewMode] = useState<CatalogViewMode>("grid");
+  useEffect(() => setViewMode(loadCatalogViewMode()), []);
+  const changeViewMode = (mode: CatalogViewMode) => {
+    setViewMode(mode);
+    saveCatalogViewMode(mode);
+  };
   const PAGE_SIZE = 20;
   useEffect(() => {
     setPage(1);
@@ -171,11 +188,19 @@ function CatalogContent() {
     sortBy,
   });
 
-  if (loading || employeeListLoading) return <div className="p-8 text-sm text-muted" role="status">กำลังโหลดข้อมูลรายวิชาของผู้ใช้...</div>;
+  if (loading || employeeListLoading) return (
+    <div className="p-4 lg:p-8 max-w-6xl mx-auto min-w-0" aria-busy="true">
+      <Skeleton className="h-8 w-48 mb-2" />
+      <Skeleton className="h-4 w-72 mb-6" />
+      <SkeletonCards count={4} className="mb-6" />
+      <Skeleton className="h-11 w-full mb-4" />
+      <SkeletonRows count={5} />
+    </div>
+  );
   if (loadError || employeeListError) return (
     <div className="p-8" role="alert">
       <p className="text-sm text-red-700">โหลด Course Catalog ไม่สำเร็จ: {loadError ?? employeeListError}</p>
-      <button className="mt-3 rounded-lg bg-ink px-3 py-2 text-sm font-semibold text-white" onClick={() => { retryEmployeeList(); setRetryToken((value) => value + 1); }}>ลองใหม่</button>
+      <button className="mt-3 rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-white" onClick={() => { retryEmployeeList(); setRetryToken((value) => value + 1); }}>ลองใหม่</button>
     </div>
   );
   if (!userId) return <div className="p-8 text-sm text-muted">ไม่มีผู้ใช้สำหรับแสดง Course Catalog</div>;
@@ -192,7 +217,7 @@ function CatalogContent() {
     : 0;
 
   return (
-    <div className="p-4 md:p-8 max-w-7xl mx-auto grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-6 items-start">
+    <div className="p-4 md:p-8 max-w-7xl mx-auto grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_300px] gap-6 items-start">
       <div>
         <h1 className="font-bold text-2xl text-ink mb-1">เลือกรายวิชา</h1>
         <p className="text-[13px] text-muted mb-5">ค้นหารายวิชาและลงทะเบียนเรียนที่เหมาะกับคุณ</p>
@@ -242,7 +267,7 @@ function CatalogContent() {
               onClick={() => setQuickFilter(f)}
               aria-pressed={quickFilter === f}
               className={`rounded-full px-4 py-1.5 text-[12.5px] font-semibold border ${
-                quickFilter === f ? "bg-ink text-white border-ink" : "bg-white text-gray-600 border-gray-200"
+                quickFilter === f ? "bg-ink text-page border-ink" : "bg-white text-gray-600 border-gray-200"
               }`}
             >
               {f}
@@ -271,7 +296,7 @@ function CatalogContent() {
                   >
                     <div>
                       <div className="text-[11px] font-bold text-teal">{c.code}</div>
-                      <div className="text-[13px] font-semibold text-ink">{c.title}</div>
+                      <div className="text-[13px] font-semibold text-ink">{courseName(c)}</div>
                     </div>
                     <span className="text-[11.5px] text-amber-700 font-medium">
                       {getOverviewDueLabel(e.dueDate)}
@@ -293,12 +318,12 @@ function CatalogContent() {
                 <div className="text-[11px] font-bold text-teal">{continueLearningCourse.code}</div>
                 <div className="text-[14px] font-semibold text-ink mt-0.5">{continueLearningCourse.title}</div>
                 <div className="mt-2 flex items-center justify-between gap-3">
-                  <div className="rounded-full h-1.5 flex-1" style={{ background: "#EEF0F3" }}>
+                  <div className="rounded-full h-1.5 flex-1" style={{ background: "rgb(var(--c-line))" }}>
                     <div
                       className="rounded-full h-1.5"
                       style={{
                         width: `${continueLearning.status === "passed" ? 100 : inProgressPercents[continueLearning.courseId] ?? 0}%`,
-                        background: continueLearning.status === "overdue" ? "#B83B3B" : "#C88A00",
+                        background: continueLearning.status === "overdue" ? "rgb(var(--c-red))" : "rgb(var(--c-ink))",
                       }}
                     />
                   </div>
@@ -314,9 +339,9 @@ function CatalogContent() {
           </Section>
         )}
 
-        <Section title={`รายวิชาทั้งหมด (${sorted.length})`}>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {sorted.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((c) => {
+        <Section title={`รายวิชาทั้งหมด (${sorted.length})`} right={<CatalogViewToggle value={viewMode} onChange={changeViewMode} />}>
+          {(() => {
+            const items: CatalogItemProps[] = sorted.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((c) => {
               const enrollment = enrollmentByCourse[c.courseId];
               const progress = !enrollment
                 ? 0
@@ -336,24 +361,37 @@ function CatalogContent() {
                   ? "มอบหมายให้เรียน"
                   : "กำลังเรียน"
                 : "ยังไม่ได้ลงทะเบียน";
-              const locked = isLocked(c);
-              const recommended = recommendedCourseIds.has(c.courseId);
-
+              return {
+                course: c,
+                href: `/course/${c.courseId}`,
+                locked: isLocked(c),
+                recommended: recommendedCourseIds.has(c.courseId),
+                progress,
+                statusLabel,
+                dueDate: enrollment?.dueDate,
+              };
+            });
+            if (sorted.length === 0) {
+              return <div className="text-[13px] text-muted py-8 text-center">ไม่พบรายวิชาที่ตรงกับตัวกรอง</div>;
+            }
+            if (viewMode === "table") return <CourseTable items={items} />;
+            if (viewMode === "list") {
               return (
-                <CourseCard
-                  key={c.courseId}
-                  course={c}
-                  href={`/course/${c.courseId}`}
-                  locked={locked}
-                  recommended={recommended}
-                  progress={progress}
-                  statusLabel={statusLabel}
-                  dueDate={enrollment?.dueDate}
-                />
+                <div className="flex flex-col gap-2.5">
+                  {items.map((item) => (
+                    <CourseListItem key={item.course.courseId} {...item} />
+                  ))}
+                </div>
               );
-            })}
-            {sorted.length === 0 && <div className="col-span-3 text-[13px] text-muted py-8 text-center">ไม่พบรายวิชาที่ตรงกับตัวกรอง</div>}
-          </div>
+            }
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                {items.map((item) => (
+                  <CourseCard key={item.course.courseId} {...item} />
+                ))}
+              </div>
+            );
+          })()}
           {sorted.length > PAGE_SIZE && (
             <div className="flex items-center justify-center gap-2 mt-5">
               <button
@@ -369,8 +407,8 @@ function CatalogContent() {
                   onClick={() => setPage(p)}
                   className="rounded-lg px-3 py-1.5 text-[12.5px] font-semibold"
                   style={{
-                    background: p === page ? "#14213D" : "transparent",
-                    color: p === page ? "#fff" : "#6B7280",
+                    background: p === page ? "rgb(var(--c-primary))" : "transparent",
+                    color: p === page ? "#fff" : "rgb(var(--c-muted))",
                   }}
                 >
                   {p}
@@ -398,8 +436,8 @@ function CatalogContent() {
                     <span className="text-ink font-medium">{name}</span>
                     <span className="text-muted">ช่องว่าง {gap}%</span>
                   </div>
-                  <div className="rounded-full h-1.5" style={{ background: "#EEF0F3" }}>
-                    <div className="rounded-full h-1.5" style={{ width: `${gap}%`, background: "#C88A00" }} />
+                  <div className="rounded-full h-1.5" style={{ background: "rgb(var(--c-line))" }}>
+                    <div className="rounded-full h-1.5" style={{ width: `${gap}%`, background: "rgb(var(--c-ink))" }} />
                   </div>
                 </div>
               ))}
@@ -412,8 +450,8 @@ function CatalogContent() {
             <div className="text-[12.5px] text-muted mb-1">
               เลเวล {profile.level} · {profile.points} คะแนน
             </div>
-            <div className="rounded-full h-1.5 mb-3" style={{ background: "#EEF0F3" }}>
-              <div className="rounded-full h-1.5" style={{ width: `${levelPct}%`, background: "#0F766E" }} />
+            <div className="rounded-full h-1.5 mb-3" style={{ background: "rgb(var(--c-line))" }}>
+              <div className="rounded-full h-1.5" style={{ width: `${levelPct}%`, background: "rgb(var(--c-ok))" }} />
             </div>
             <div className="text-[12.5px] text-ink">
               ปลดล็อกเหรียญตราแล้ว {badgesEarned}/{badgesTotal}
@@ -437,10 +475,11 @@ function CatalogContent() {
 
 function StatCard({ label, value, tone }: { label: string; value: number; tone: "teal" | "amber" | "blue" | "green" }) {
   const colors: Record<string, string> = {
-    teal: "text-teal bg-tealbg",
-    amber: "text-amber-700 bg-amber-50",
-    blue: "text-blue-700 bg-blue-50",
-    green: "text-green-700 bg-green-50",
+    // One neutral tile style; the tone prop is kept so call sites don't change.
+    teal: "text-ink bg-surface",
+    amber: "text-ink bg-surface",
+    blue: "text-ink bg-surface",
+    green: "text-ink bg-surface",
   };
   return (
     <div className={`rounded-xl p-3.5 ${colors[tone]}`}>
@@ -465,7 +504,7 @@ function LevelSegment({
         onClick={() => onChange("ทั้งหมด")}
         aria-label="ทุกระดับ"
         className={`px-3.5 py-1.5 text-[12.5px] font-semibold border-r border-gray-200 ${
-          value === "ทั้งหมด" ? "bg-ink text-white" : "bg-white text-gray-600"
+          value === "ทั้งหมด" ? "bg-ink text-page" : "bg-white text-gray-600"
         }`}
       >
         ทุกระดับ
@@ -478,7 +517,7 @@ function LevelSegment({
             onClick={() => onChange(lv)}
             aria-label={LEVEL_LABEL[lv]}
             className={`px-3.5 py-1.5 text-[12.5px] font-semibold ${i < levels.length - 1 ? "border-r border-gray-200" : ""}`}
-            style={{ background: active ? LEVEL_COLOR[lv] : "#fff", color: active ? "#fff" : "#4B5563" }}
+            style={{ background: active ? LEVEL_COLOR[lv] : "rgb(var(--c-card))", color: active ? "#fff" : "rgb(var(--c-muted))" }}
           >
             {LEVEL_LABEL[lv]}
           </button>

@@ -7,17 +7,20 @@ import {
   AlertTriangle, CalendarClock, ClipboardList, Download, FileBarChart, MessageSquare, Search, ShieldAlert, ThumbsUp, TrendingDown, TrendingUp, X,
 } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, Cell, LabelList, CartesianGrid, XAxis, YAxis, Tooltip } from "recharts";
-import { api, MemberHealth, ProfileSummary, TeamDashboardSummary } from "@/lib/api";
+import { api, MemberHealth, ProfileSummary, TeamDashboardSummary, TeamSkillRow } from "@/lib/api";
 import { AtRiskMembersList, GroupScoreDisplay } from "@/components/ui/GroupScorePanel";
 import { Pill } from "@/components/ui/Pill";
 import { ManagerPreviewBanner } from "@/components/ui/ManagerPreviewBanner";
 import { KebabMenu, KebabMenuItem } from "@/components/ui/KebabMenu";
 import { Combobox } from "@/components/ui/Combobox";
 import { useEffectiveManagerId } from "@/lib/useEffectiveManagerId";
-import { statusMeta } from "@/lib/progressStatus";
+import { scoreLabel, statusMeta } from "@/lib/progressStatus";
 import { safeDisplayName } from "@/lib/displayName";
 import { useAsyncData } from "@/hooks/useAsyncData";
 import { SkeletonCards, SkeletonRows } from "@/components/ui/Skeleton";
+import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
+import { useUiV2 } from "@/lib/ui-v2";
+import { ManagerDashboardV2 } from "@/components/v2/ManagerDashboardV2";
 
 const DATE_RANGES = [
   { value: "last-month", label: "เดือนล่าสุด" },
@@ -33,10 +36,10 @@ const STATUSES = [
 ];
 
 const HEALTH_META: Record<MemberHealth, { label: string; tone: "teal" | "amber" | "red" | "neutral"; color: string }> = {
-  normal: { label: "ปกติ", tone: "teal", color: "#0F766E" },
-  watch: { label: "ต้องติดตาม", tone: "amber", color: "#C88A00" },
-  "at-risk": { label: "เสี่ยง", tone: "amber", color: "#B3261E" },
-  urgent: { label: "เร่งด่วน", tone: "red", color: "#B3261E" },
+  normal: { label: "ปกติ", tone: "teal", color: "rgb(var(--c-ok))" },
+  watch: { label: "ต้องติดตาม", tone: "amber", color: "rgb(var(--c-amber))" },
+  "at-risk": { label: "เสี่ยง", tone: "amber", color: "rgb(var(--c-red))" },
+  urgent: { label: "เร่งด่วน", tone: "red", color: "rgb(var(--c-red))" },
 };
 
 // Real "เทียบช่วงก่อน" delta from the backend (see team.service.ts's
@@ -66,8 +69,39 @@ function downloadCsv(filename: string, rows: (string | number)[][]) {
   URL.revokeObjectURL(url);
 }
 
+// Why a course put this member on the "ต้องติดตาม" list — same thresholds as
+// backend common/member-health.ts classifyHealth.
+function watchReason(c: { health: MemberHealth; daysOverdue?: number; dueDate?: string; failedAttempts: number; progressPercent: number }): string {
+  if (c.health === "urgent") return `เกินกำหนด ${c.daysOverdue ?? "-"} วัน${c.dueDate ? ` (ครบ ${c.dueDate})` : ""}`;
+  if (c.health === "at-risk") return `สอบไม่ผ่าน ${c.failedAttempts} ครั้ง`;
+  if (c.health === "watch") return `เรียนช้า — เริ่มเกิน 14 วัน ความคืบหน้า ${c.progressPercent}%`;
+  return "ปกติ";
+}
+
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-label={title}
+        className="rounded-xl bg-white p-5 w-[680px] max-w-[calc(100vw-32px)] max-h-[80vh] flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-3 gap-3">
+          <div className="text-[14px] font-bold text-ink">{title}</div>
+          <button onClick={onClose} aria-label={`ปิด ${title}`} className="text-muted shrink-0">
+            <X size={16} />
+          </button>
+        </div>
+        <div className="overflow-y-auto">{children}</div>
+      </div>
+    </div>
+  );
+}
+
 export default function ManagerPage() {
   const { data: session } = useSession();
+  const uiV2 = useUiV2();
   const { managerId, isPreviewing, managers, selected, setSelected } = useEffectiveManagerId();
 
   const [dateRange, setDateRange] = useState("last-quarter");
@@ -79,6 +113,10 @@ export default function ManagerPage() {
 
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const [rosterSelectedId, setRosterSelectedId] = useState("");
+  const [showWatchList, setShowWatchList] = useState(false);
+  const [showMandatoryList, setShowMandatoryList] = useState(false);
+  const [showSkillMatrix, setShowSkillMatrix] = useState(false);
+  const [detailUserId, setDetailUserId] = useState<string | null>(null);
 
   const [extendingId, setExtendingId] = useState<string | null>(null);
   const [extendDate, setExtendDate] = useState("");
@@ -110,26 +148,23 @@ export default function ManagerPage() {
     reload: reloadTeam,
   } = useAsyncData<{
     summary: TeamDashboardSummary;
-    highGapCount: number;
-    unverifiedGapCount: number;
+    skillRows: TeamSkillRow[] | null;
     managerProfile: ProfileSummary;
   } | null>(async () => {
     if (!managerId) return null;
-    const [s, gaps, profile] = await Promise.all([
+    // Skill readiness comes from Skill Workspace (real L0–L5 levels vs the
+    // position's target) — the old skillGap.teamSummary endpoint returns
+    // UNVERIFIED for everyone by design, so it could never show anything.
+    // null = the request itself failed (shown as "โหลดไม่สำเร็จ", not as a gap).
+    const [s, skillRows, profile] = await Promise.all([
       api.team.getDashboard(managerId, dateRange, product || undefined, status || undefined),
-      api.skillGap.teamSummary(managerId).catch(() => []),
+      api.skillWorkspace.team(managerId).catch(() => null),
       api.profile.getSummary(managerId),
     ]);
-    return {
-      summary: s,
-      highGapCount: gaps.filter((g) => g.bucket === "สูง").length,
-      unverifiedGapCount: gaps.filter((g) => g.verificationStatus === "UNVERIFIED").length,
-      managerProfile: profile,
-    };
+    return { summary: s, skillRows, managerProfile: profile };
   }, [managerId, dateRange, product, status]);
   const summary = teamLoad?.summary ?? null;
-  const highGapCount = teamLoad?.highGapCount ?? 0;
-  const unverifiedGapCount = teamLoad?.unverifiedGapCount ?? 0;
+  const skillRows = teamLoad?.skillRows ?? null;
   const managerProfile = teamLoad?.managerProfile ?? null;
   // Real "อัปเดตล่าสุด" timestamp — set only when a real load actually
   // completed (teamLoad is null while managerId isn't ready yet), same as
@@ -211,7 +246,7 @@ export default function ManagerPage() {
       ["ชั่วโมงการเรียน", summary.learningHours],
       ...summary.individualProgress.map((r) => [
         `${safeDisplayName(r.userDisplayName)} — ${r.courseCode}`,
-        `${r.progressPercent}% (${r.status})`,
+        `${r.progressPercent}% (${statusMeta(r).label})`,
       ]),
     ]);
   };
@@ -243,32 +278,139 @@ export default function ManagerPage() {
   const rateTone = (rate: number): "teal" | "amber" | "red" =>
     rate >= TARGET ? "teal" : rate >= TARGET * 0.6 ? "amber" : "red";
 
-  // notPassed === 0 together with rate === 0 can only mean "nothing assigned
-  // yet" (if any assigned enrollment existed and wasn't passed, notPassed
-  // would be > 0) — same "0% because no data" vs "0% because it was failed"
-  // distinction just fixed on Department Insights, derived here from fields
-  // already on hand instead of a red pill implying a compliance problem
-  // that doesn't actually exist yet.
-  const mandatoryHasData = !(summary.mandatoryCompliance.rate === 0 && summary.mandatoryCompliance.notPassed === 0);
+  // --- KPI cards ---------------------------------------------------------
+  // Everything below is derived from summary.individualProgress — the same
+  // enrollment set completionRate/mandatoryCompliance are computed from on
+  // the backend — so the X/Y counts can never disagree with the percentages.
+  const progressRows = summary.individualProgress;
+  const passedRowCount = progressRows.filter((r) => r.status === "passed").length;
 
-  const cards = [
-    { label: "สมาชิกในทีม", v: `${summary.teamSize} คน`, sub: `ใช้งานอยู่ ${summary.activeLearners} คน`, trend: summary.trends?.activeLearners, unit: "" as const },
-    { label: "อัตราเรียนจบ", v: `${summary.completionRate}%`, trend: summary.trends?.completionRate, tone: rateTone(summary.completionRate) },
+  // รายวิชาบังคับ: counted per PERSON for the headline (a manager acts on
+  // people), with the per-course % kept as the secondary line.
+  const assignedByUser = new Map<string, typeof progressRows>();
+  for (const r of progressRows) {
+    if (r.type !== "assigned") continue;
+    assignedByUser.set(r.userId, [...(assignedByUser.get(r.userId) ?? []), r]);
+  }
+  const mandatoryNotPassed = Array.from(assignedByUser.entries())
+    .map(([userId, rows]) => ({ userId, name: safeDisplayName(rows[0].userDisplayName), position: rows[0].position, rows: rows.filter((r) => r.status !== "passed") }))
+    .filter((m) => m.rows.length > 0)
+    .sort((a, b) => b.rows.length - a.rows.length);
+  const mandatoryPeople = assignedByUser.size;
+  const mandatoryPeoplePassed = mandatoryPeople - mandatoryNotPassed.length;
+
+  // ต้องติดตาม: tone follows the worst level present, not just "any > 0".
+  const hs = summary.healthSummary;
+  const watchTone: "red" | "amber" | "teal" = hs.urgent + hs["at-risk"] > 0 ? "red" : hs.watch > 0 ? "amber" : "teal";
+  const watchBreakdown = [
+    hs.urgent > 0 ? `เร่งด่วน ${hs.urgent}` : null,
+    hs["at-risk"] > 0 ? `เสี่ยง ${hs["at-risk"]}` : null,
+    hs.watch > 0 ? `ต้องติดตาม ${hs.watch}` : null,
+  ].filter(Boolean).join(" · ");
+
+  // ความพร้อมทักษะ (Skill Workspace): ready=null means the member's
+  // department has no approved skill policy yet — shown grey as "ไม่มีข้อมูล",
+  // never red, because it is a setup gap, not the employee's shortfall.
+  const skillState = (row: TeamSkillRow): "ready" | "gap1" | "gap2" | "none" => {
+    if (row.ready === null) return "none";
+    if (row.ready) return "ready";
+    const missing = row.skills.filter((sk) => sk.targetLevel !== null && !sk.passed).length;
+    return missing >= 2 ? "gap2" : "gap1";
+  };
+  const skillCounts = { ready: 0, gap1: 0, gap2: 0, none: 0 };
+  const missingBySkill = new Map<string, number>();
+  let staleMembers = 0;
+  for (const row of skillRows ?? []) {
+    skillCounts[skillState(row)]++;
+    if (row.skills.some((sk) => sk.stale)) staleMembers++;
+    for (const sk of row.skills) {
+      if (sk.targetLevel !== null && !sk.passed) missingBySkill.set(sk.skillName, (missingBySkill.get(sk.skillName) ?? 0) + 1);
+    }
+  }
+  const skillRated = (skillRows?.length ?? 0) - skillCounts.none;
+  const topMissing = Array.from(missingBySkill.entries()).sort((a, b) => b[1] - a[1])[0];
+  const skillTone: "teal" | "amber" | "red" | undefined =
+    skillRated === 0 ? undefined : skillCounts.gap2 > 0 ? "red" : skillCounts.gap1 > 0 ? "amber" : "teal";
+
+  type Card = {
+    label: string;
+    v: string;
+    tone?: "teal" | "amber" | "red";
+    subs?: string[];
+    bar?: { color: string; count: number; label: string }[];
+    onClick?: () => void;
+    linkText?: string;
+    trend?: number;
+    unit?: "%" | "";
+  };
+  const cards: Card[] = [
     {
-      label: "การปฏิบัติตามรายวิชาบังคับ",
-      v: mandatoryHasData ? `${summary.mandatoryCompliance.rate}%` : "ยังไม่มีวิชาบังคับ",
-      sub: mandatoryHasData ? `เหลือ ${summary.mandatoryCompliance.notPassed} คนยังไม่ผ่าน` : undefined,
-      trend: summary.trends?.mandatoryComplianceRate,
-      tone: mandatoryHasData ? rateTone(summary.mandatoryCompliance.rate) : undefined,
+      label: "พนักงานต้องติดตาม",
+      v: `${watchAndUp} คน`,
+      tone: watchTone,
+      subs: watchBreakdown ? [watchBreakdown] : ["ทุกคนอยู่ในเกณฑ์ปกติ"],
+      onClick: watchAndUp > 0 ? () => setShowWatchList(true) : undefined,
+      linkText: watchAndUp > 0 ? "กดเพื่อดูรายชื่อ" : undefined,
+    },
+    mandatoryPeople === 0
+      ? { label: "รายวิชาบังคับ", v: "ยังไม่มีวิชาบังคับ", subs: ["ยังไม่ได้มอบหมายรายวิชาบังคับในช่วงนี้"] }
+      : {
+          label: "รายวิชาบังคับ",
+          v: `ผ่านครบ ${mandatoryPeoplePassed}/${mandatoryPeople} คน`,
+          tone: rateTone(summary.mandatoryCompliance.rate),
+          subs: [`${summary.mandatoryCompliance.rate}% ของรายวิชาบังคับ`],
+          trend: summary.trends?.mandatoryComplianceRate,
+          onClick: mandatoryNotPassed.length > 0 ? () => setShowMandatoryList(true) : undefined,
+          linkText: mandatoryNotPassed.length > 0 ? "กดเพื่อดูคนที่ยังไม่ผ่าน" : undefined,
+        },
+    skillRows === null
+      ? { label: "ความพร้อมทักษะ", v: "โหลดไม่สำเร็จ", subs: ["ลองรีเฟรชหน้าอีกครั้ง"] }
+      : skillRated === 0
+        ? {
+            label: "ความพร้อมทักษะ",
+            v: "ยังไม่ได้ตั้งเป้าทักษะ",
+            subs: ["แจ้งแอดมินตั้งนโยบายทักษะแผนก หรือ Target Level ตามตำแหน่ง"],
+            linkText: skillRows.length > 0 ? "ดูรายละเอียด" : undefined,
+            onClick: skillRows.length > 0 ? () => setShowSkillMatrix(true) : undefined,
+          }
+        : {
+            label: "ความพร้อมทักษะ",
+            v: `ถึงเป้า ${skillCounts.ready}/${skillRows.length} คน`,
+            tone: skillTone,
+            bar: [
+              { color: "rgb(var(--c-ok))", count: skillCounts.ready, label: "ถึงเป้า" },
+              { color: "rgb(var(--c-amber))", count: skillCounts.gap1, label: "ยังไม่ถึงเป้า 1 ทักษะ" },
+              { color: "rgb(var(--c-red))", count: skillCounts.gap2, label: "ยังไม่ถึงเป้า 2 ทักษะขึ้นไป" },
+              { color: "rgb(var(--c-gray-300))", count: skillCounts.none, label: "ยังไม่มีข้อมูล" },
+            ],
+            subs: [
+              topMissing ? `ยังไม่ถึงเป้ามากสุด: ${topMissing[0]} (${topMissing[1]} คน)` : "",
+              staleMembers > 0 ? `ต้องประเมินใหม่ ${staleMembers} คน` : "",
+            ].filter(Boolean),
+            onClick: () => setShowSkillMatrix(true),
+            linkText: "กดเพื่อดูรายละเอียด",
+          },
+    {
+      label: "อัตราเรียนจบ",
+      v: `${summary.completionRate}%`,
+      tone: rateTone(summary.completionRate),
+      subs: [`ผ่าน ${passedRowCount} จาก ${progressRows.length} รายวิชา · เป้า ${TARGET}%`],
+      trend: summary.trends?.completionRate,
     },
     {
-      label: "สถานะ Skill Gap",
-      v: unverifiedGapCount > 0 ? "ยังไม่มีข้อมูลยืนยัน" : `${highGapCount} คนมี Gap สูง`,
-      sub: unverifiedGapCount > 0 ? `${unverifiedGapCount} คนไม่มีหลักฐานทักษะที่ผ่านการรับรอง` : undefined,
-      tone: unverifiedGapCount > 0 ? undefined : highGapCount > 0 ? "red" : "teal",
+      label: "ชั่วโมงหลักสูตรที่เรียนจบ",
+      v: `${summary.learningHours.toLocaleString()} ชม.`,
+      subs: summary.teamSize > 0 ? [`เฉลี่ย ${(summary.learningHours / summary.teamSize).toFixed(1)} ชม./คน`] : undefined,
+      trend: summary.trends?.learningHours,
+      unit: "",
     },
-    { label: "พนักงานต้องติดตาม", v: `${watchAndUp} คน`, tone: watchAndUp > 0 ? "red" : "teal" },
-    { label: "ชั่วโมงการเรียน", v: summary.learningHours.toLocaleString(), trend: summary.trends?.learningHours, unit: "" as const },
+    {
+      label: "สมาชิกในทีม",
+      v: `${summary.teamSize} คน`,
+      subs: [`มีรายวิชาในช่วงนี้ ${summary.activeLearners} คน`],
+      trend: summary.trends?.activeLearners,
+      unit: "",
+    },
   ];
 
   const filteredProgress = summary.individualProgress
@@ -298,13 +440,33 @@ export default function ManagerPage() {
     }
   }
 
+  if (uiV2) {
+    return (
+      <ManagerDashboardV2
+        summary={summary}
+        skillRows={skillRows}
+        managerName={(isPreviewing ? managers.find((m) => m.managerId === managerId)?.managerDisplayName : session?.user?.name) ?? "-"}
+        position={managerProfile?.teamInfo?.position}
+        loadedAt={loadedAt}
+        dateRange={dateRange}
+        onDateRange={setDateRange}
+        onExport={exportReport}
+        onExtend={async (enrollmentId, date) => { await api.enrollments.updateDueDate(enrollmentId, date); reloadTeam(); }}
+      />
+    );
+  }
+
   return (
     <div className="p-4 lg:p-8 max-w-6xl mx-auto min-w-0">
       {isPreviewing && <ManagerPreviewBanner managers={managers} selected={selected} onChange={setSelected} />}
       <div className="flex items-center justify-between mb-1 flex-wrap gap-3">
         <div>
           <h1 className="font-bold text-2xl text-ink">แดชบอร์ดทีม</h1>
-          <div className="text-[14px] font-semibold text-ink mt-1 break-words">{session?.user?.name ?? "-"}</div>
+          {/* While an admin previews a manager, the header names that manager
+              (whose team and position are shown), not the admin's session. */}
+          <div className="text-[14px] font-semibold text-ink mt-1 break-words">
+            {(isPreviewing ? managers.find((m) => m.managerId === managerId)?.managerDisplayName : session?.user?.name) ?? "-"}
+          </div>
           <div className="text-[12px] text-muted">{managerProfile?.teamInfo?.position ?? "-"}</div>
           <p className="text-[13px] text-muted mt-1">
             {summary.teamSize === 0
@@ -342,27 +504,34 @@ export default function ManagerPage() {
               <Combobox
                 items={summary.members.map((m) => ({ key: m.userId, label: safeDisplayName(m.userDisplayName), subLabel: m.position }))}
                 value={rosterSelectedId}
-                onChange={setRosterSelectedId}
+                onChange={(id) => {
+                  setRosterSelectedId(id);
+                  if (id) setDetailUserId(id);
+                }}
                 ariaLabel="ค้นหาพนักงานเพื่อดูรายละเอียด"
                 placeholder="ค้นหาพนักงานเพื่อดูรายละเอียด..."
                 clearLabel="— เลือกพนักงานเพื่อดูรายละเอียด —"
               />
             </div>
-            {rosterSelectedId &&
-              (() => {
-                const m = summary.members.find((x) => x.userId === rosterSelectedId);
-                if (!m) return null;
-                const lastUpdate = lastActivityByUser[m.userId];
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+              {summary.members.map((m) => {
+                const health: MemberHealth = summary.watchList?.find((w) => w.userId === m.userId)?.health ?? "normal";
                 return (
-                  <div className="rounded-xl border border-gray-100 px-3 py-2.5">
-                    <div className="text-[12.5px] font-semibold text-ink">{safeDisplayName(m.userDisplayName)}</div>
-                    <div className="text-[11px] text-muted">{m.position ?? "-"}</div>
-                    <div className="text-[10.5px] text-muted mt-1">
-                      อัปเดตล่าสุด: {lastUpdate ? new Date(lastUpdate).toLocaleDateString("th-TH") : "ยังไม่มีข้อมูล"}
+                  <button
+                    key={m.userId}
+                    type="button"
+                    onClick={() => setDetailUserId(m.userId)}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-gray-100 px-3 py-2 text-left hover:border-teal transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-semibold text-ink truncate">{safeDisplayName(m.userDisplayName)}</div>
+                      <div className="text-[10.5px] text-muted truncate">{m.position ?? "-"}</div>
                     </div>
-                  </div>
+                    {health !== "normal" && <Pill tone={HEALTH_META[health].tone}>{HEALTH_META[health].label}</Pill>}
+                  </button>
                 );
-              })()}
+              })}
+            </div>
           </>
         )}
       </div>
@@ -387,20 +556,262 @@ export default function ManagerPage() {
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4 mb-6">
-        {cards.map((c) => (
-          <div key={c.label} className="rounded-2xl p-5 border border-gray-200 bg-white">
-            <div className="text-[11.5px] text-muted">{c.label}</div>
-            <div
-              className="text-2xl font-bold mt-1"
-              style={{ color: c.tone === "red" ? "#B3261E" : c.tone === "amber" ? "#B45309" : c.tone === "teal" ? "#0F766E" : "#14213D" }}
+        {cards.map((c) => {
+          // Pure figures ("3 คน", "39.3%", "57 ชม.") get the big size; values that
+          // mix words and numbers ("ผ่านครบ 1/7 คน") a medium size; text-only
+          // states ("ยังไม่ได้ตั้งเป้าทักษะ") a small one — so nothing wraps into a
+          // tall block. The label reserves two lines so every value sits on the
+          // same row, and the link is pinned to the bottom of the card.
+          const valueSize = /^[\d.,]+\s*(%|คน|ชม\.)?$/.test(c.v)
+            ? "text-2xl leading-tight"
+            : /\d/.test(c.v)
+              ? "text-[19px] leading-tight"
+              : "text-[15px] leading-snug";
+          const body = (
+            <>
+              <div className="text-[11.5px] leading-snug text-muted min-h-[2.6em]">{c.label}</div>
+              <div
+                className={`font-bold mt-1 ${valueSize}`}
+                style={{ color: c.tone === "red" ? "rgb(var(--c-red))" : c.tone === "amber" ? "rgb(var(--c-amber))" : c.tone === "teal" ? "rgb(var(--c-ok))" : "rgb(var(--c-ink))" }}
+              >
+                {c.v}
+              </div>
+              {c.bar && (
+                <div className="flex h-2 w-full rounded-full overflow-hidden mt-2 gap-px" aria-hidden="true">
+                  {c.bar.filter((seg) => seg.count > 0).map((seg) => (
+                    <div key={seg.label} title={`${seg.label} ${seg.count} คน`} style={{ flexGrow: seg.count, background: seg.color }} />
+                  ))}
+                </div>
+              )}
+              {c.subs?.map((line) => (
+                <div key={line} className="text-[11px] leading-snug text-muted mt-1.5">{line}</div>
+              ))}
+              <Trend value={c.trend} unit={c.unit ?? "%"} />
+              {c.linkText && <div className="text-[11px] leading-snug mt-auto pt-2 text-red font-semibold underline">{c.linkText}</div>}
+            </>
+          );
+          return c.onClick ? (
+            <button
+              key={c.label}
+              type="button"
+              onClick={c.onClick}
+              className="flex flex-col justify-start h-full rounded-2xl p-5 border border-gray-200 bg-white text-left hover:border-red hover:shadow-sm transition"
             >
-              {c.v}
+              {body}
+            </button>
+          ) : (
+            <div key={c.label} className="flex flex-col h-full rounded-2xl p-5 border border-gray-200 bg-white">
+              {body}
             </div>
-            {c.sub && <div className="text-[11px] text-muted mt-1">{c.sub}</div>}
-            <Trend value={c.trend} unit={c.unit ?? "%"} />
-          </div>
-        ))}
+          );
+        })}
       </div>
+
+      {showMandatoryList && (
+        <Modal title={`รายวิชาบังคับที่ยังไม่ผ่าน (${mandatoryNotPassed.length} คน)`} onClose={() => setShowMandatoryList(false)}>
+          <table className="w-full text-[12px]">
+            <thead className="sticky top-0 bg-white">
+              <tr className="text-left text-muted border-b border-gray-100">
+                <th className="pb-2">พนักงาน</th>
+                <th className="pb-2">รายวิชาบังคับที่ยังไม่ผ่าน</th>
+              </tr>
+            </thead>
+            <tbody>
+              {mandatoryNotPassed.map((m) => (
+                <tr key={m.userId} className="border-b border-gray-50 last:border-0 align-top">
+                  <td className="py-2">
+                    <button
+                      type="button"
+                      onClick={() => { setShowMandatoryList(false); setDetailUserId(m.userId); }}
+                      className="font-semibold text-ink underline decoration-dotted text-left"
+                    >
+                      {m.name}
+                    </button>
+                    {m.position && <div className="text-[10.5px] text-muted">{m.position}</div>}
+                  </td>
+                  <td className="py-2">
+                    {m.rows.map((r) => {
+                      const meta = statusMeta(r);
+                      return (
+                        <div key={r.enrollmentId} className="mb-1 last:mb-0 flex items-center gap-2 flex-wrap">
+                          <span className="text-ink">{r.courseCode} · {r.courseTitle}</span>
+                          <span className="text-[11px] text-muted">{r.progressPercent}%{r.dueDate ? ` · ครบ ${r.dueDate}` : ""}</span>
+                          <Pill tone={meta.tone}>{meta.label}</Pill>
+                        </div>
+                      );
+                    })}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Modal>
+      )}
+
+      {showSkillMatrix && skillRows && (
+        <Modal title="ความพร้อมทักษะของทีม" onClose={() => setShowSkillMatrix(false)}>
+          <div className="flex items-center gap-3 flex-wrap mb-3 text-[11px] text-muted">
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: "rgb(var(--c-ok))" }} /> ถึงเป้า</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: "rgb(var(--c-amber))" }} /> ต่ำกว่าเป้า</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: "rgb(var(--c-gray-300))" }} /> ยังไม่มีข้อมูล</span>
+            <span>⏱ ต้องประเมินใหม่ · ตัวเลข = ระดับปัจจุบัน/เป้า (L0–L5)</span>
+          </div>
+          <table className="w-full text-[12px]">
+            <thead className="sticky top-0 bg-white">
+              <tr className="text-left text-muted border-b border-gray-100">
+                <th className="pb-2">พนักงาน</th>
+                <th className="pb-2">ทักษะ (ปัจจุบัน/เป้า)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {skillRows.map((row) => {
+                const state = skillState(row);
+                const stateMeta = {
+                  ready: { label: "ถึงเป้า", tone: "teal" as const },
+                  gap1: { label: "ยังไม่ถึงเป้า 1 ทักษะ", tone: "amber" as const },
+                  gap2: { label: "ยังไม่ถึงเป้า 2 ทักษะขึ้นไป", tone: "red" as const },
+                  none: { label: "ยังไม่มีข้อมูล", tone: "neutral" as const },
+                }[state];
+                const targeted = row.skills.filter((sk) => sk.targetLevel !== null);
+                return (
+                  <tr key={row.userId} className="border-b border-gray-50 last:border-0 align-top">
+                    <td className="py-2 pr-3 w-[38%]">
+                      <div className="font-semibold text-ink">{safeDisplayName(row.userDisplayName)}</div>
+                      {row.position && <div className="text-[10.5px] text-muted">{row.position}</div>}
+                      <div className="mt-1"><Pill tone={stateMeta.tone}>{stateMeta.label}</Pill></div>
+                    </td>
+                    <td className="py-2">
+                      {state === "none" || targeted.length === 0 ? (
+                        <div className="text-[11px] text-muted">ยังไม่มีนโยบายทักษะแผนกหรือ Target Level ตามตำแหน่ง</div>
+                      ) : (
+                        <div className="flex flex-wrap gap-1">
+                          {targeted.map((sk) => (
+                            <span
+                              key={sk.skillName}
+                              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px]"
+                              style={{ background: sk.passed ? "rgb(var(--c-okbg))" : "rgb(var(--c-amberbg))", color: sk.passed ? "rgb(var(--c-ok))" : "#8A5A00" }}
+                            >
+                              {sk.skillName} <b>L{sk.level}/L{sk.targetLevel}</b>{sk.stale && " ⏱"}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <div className="mt-3 text-right">
+            <Link href="/manager/skills" className="text-[12px] font-semibold text-teal underline">ไปที่หน้าทักษะของทีม →</Link>
+          </div>
+        </Modal>
+      )}
+
+      {showWatchList && (
+        <Modal title={`พนักงานต้องติดตาม (${watchAndUp} คน)`} onClose={() => setShowWatchList(false)}>
+          {(summary.watchList ?? []).length === 0 ? (
+            <div className="text-[12px] text-muted py-6 text-center">ไม่พบรายชื่อ</div>
+          ) : (
+            <table className="w-full text-[12px]">
+              <thead className="sticky top-0 bg-white">
+                <tr className="text-left text-muted border-b border-gray-100">
+                  <th className="pb-2">พนักงาน</th>
+                  <th className="pb-2">สถานะ</th>
+                  <th className="pb-2">รายวิชาที่ต้องติดตาม</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(summary.watchList ?? []).map((p) => (
+                  <tr key={p.userId} className="border-b border-gray-50 last:border-0 align-top">
+                    <td className="py-2">
+                      <button
+                        type="button"
+                        onClick={() => { setShowWatchList(false); setDetailUserId(p.userId); }}
+                        className="font-semibold text-ink underline decoration-dotted text-left"
+                      >
+                        {safeDisplayName(p.userDisplayName)}
+                      </button>
+                      {p.position && <div className="text-[10.5px] text-muted">{p.position}</div>}
+                    </td>
+                    <td className="py-2"><Pill tone={HEALTH_META[p.health].tone}>{HEALTH_META[p.health].label}</Pill></td>
+                    <td className="py-2">
+                      {p.courses.map((c) => (
+                        <div key={c.courseId} className="mb-1 last:mb-0">
+                          <div className="text-ink">{c.courseCode} · {c.courseTitle}</div>
+                          <div className="text-[11px]" style={{ color: HEALTH_META[c.health].color }}>{watchReason(c)}</div>
+                        </div>
+                      ))}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Modal>
+      )}
+
+      {detailUserId && (() => {
+        const m = summary.members.find((x) => x.userId === detailUserId);
+        if (!m) return null;
+        const watch = summary.watchList?.find((w) => w.userId === m.userId);
+        const health: MemberHealth = watch?.health ?? "normal";
+        const rows = summary.individualProgress.filter((r) => r.userId === m.userId);
+        const lastUpdate = lastActivityByUser[m.userId];
+        return (
+          <Modal title={safeDisplayName(m.userDisplayName)} onClose={() => setDetailUserId(null)}>
+            <div className="flex items-center gap-2 flex-wrap mb-3 text-[12px]">
+              <span className="text-muted">{m.position ?? "-"}</span>
+              <Pill tone={HEALTH_META[health].tone}>{HEALTH_META[health].label}</Pill>
+              <span className="text-[11px] text-muted">
+                อัปเดตล่าสุด: {lastUpdate ? new Date(lastUpdate).toLocaleDateString("th-TH") : "ยังไม่มีข้อมูล"}
+              </span>
+            </div>
+            {watch && watch.courses.length > 0 && (
+              <div className="rounded-lg bg-redbg px-3 py-2 mb-3 text-[11.5px]">
+                <div className="font-semibold text-red mb-1">เรื่องที่ต้องติดตาม</div>
+                {watch.courses.map((c) => (
+                  <div key={c.courseId}>{c.courseCode} · {c.courseTitle} — {watchReason(c)}</div>
+                ))}
+              </div>
+            )}
+            <div className="text-[12.5px] font-semibold text-ink mb-1.5">รายวิชาที่ลงทะเบียน ({rows.length})</div>
+            {rows.length === 0 ? (
+              <div className="text-[12px] text-muted py-4 text-center">ไม่มีรายวิชาในช่วงเวลา/ตัวกรองที่เลือก</div>
+            ) : (
+              <table className="w-full text-[12px]">
+                <thead className="sticky top-0 bg-white">
+                  <tr className="text-left text-muted border-b border-gray-100">
+                    <th className="pb-2">รายวิชา</th>
+                    <th className="pb-2">ความคืบหน้า</th>
+                    <th className="pb-2">คะแนนล่าสุด</th>
+                    <th className="pb-2">กำหนดส่ง</th>
+                    <th className="pb-2">สถานะ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => {
+                    const meta = statusMeta(r);
+                    return (
+                      <tr key={r.enrollmentId} className="border-b border-gray-50 last:border-0">
+                        <td className="py-1.5">
+                          <div className="font-semibold text-ink">{r.courseCode}</div>
+                          <div className="text-[11px] text-muted">{r.courseTitle}</div>
+                        </td>
+                        <td className="py-1.5">{r.progressPercent}%</td>
+                        <td className="py-1.5">{scoreLabel(r)}{r.totalAttempts > 0 && <span className="text-[10.5px] text-muted"> (ทำ {r.totalAttempts} ครั้ง)</span>}</td>
+                        <td className="py-1.5">{r.dueDate ?? "-"}</td>
+                        <td className="py-1.5"><Pill tone={meta.tone}>{meta.label}</Pill></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+            <div className="text-[10.5px] text-muted mt-2">รายวิชาแสดงตามช่วงเวลา/Product/สถานะที่เลือกไว้ด้านบน</div>
+          </Modal>
+        );
+      })()}
 
       {/* Group Score (TEAM_GROUP_SCORING_DESIGN.md §5.3) — same shared
           formula/settings the executive sees for this same team in
@@ -425,7 +836,7 @@ export default function ManagerPage() {
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 mb-6">
         <div className="rounded-2xl border border-gray-200 bg-white p-5">
           <div className="flex items-center gap-2 mb-3">
-            <ShieldAlert size={16} className="text-amber" />
+            <ShieldAlert size={16} className="text-muted" />
             <span className="text-[13.5px] font-bold text-ink">การแจ้งเตือนของทีม</span>
             {summary.alerts.length > 0 && <Pill tone="red">{summary.alerts.length}</Pill>}
           </div>
@@ -437,7 +848,7 @@ export default function ManagerPage() {
                 <div
                   key={i}
                   className="flex items-center gap-2 rounded-lg px-3 py-2 text-[12px]"
-                  style={{ background: a.severity === "critical" ? "#FDECEA" : "#FBF1DC", color: a.severity === "critical" ? "#B3261E" : "#7A4A12" }}
+                  style={{ background: a.severity === "critical" ? "rgb(var(--c-redbg))" : "rgb(var(--c-amberbg))", color: a.severity === "critical" ? "rgb(var(--c-red))" : "rgb(var(--c-amberfg))" }}
                 >
                   <AlertTriangle size={13} className="shrink-0" /> {a.message}
                 </div>
@@ -455,7 +866,7 @@ export default function ManagerPage() {
                 onClick={() => setHealthFilter(healthFilter === h ? null : h)}
                 className="rounded-xl p-3 text-center border"
                 style={{
-                  borderColor: healthFilter === h ? HEALTH_META[h].color : "#E5E7EB",
+                  borderColor: healthFilter === h ? HEALTH_META[h].color : "rgb(var(--c-line))",
                   background: healthFilter === h ? `${HEALTH_META[h].color}15` : "#fff",
                 }}
               >
@@ -495,8 +906,8 @@ export default function ManagerPage() {
           </div>
           {summary.monthlyCompletion.some((point) => point.completionRate !== null) ? (
             <ResponsiveContainer width="100%" height={190}>
-              <BarChart data={summary.monthlyCompletion.map((p) => ({ ...p, barValue: p.completionRate ?? 0 }))} margin={{ top: 18, right: 4, left: -20, bottom: 0 }}>
-                <CartesianGrid stroke="#F0F0EC" vertical={false} />
+              <BarChart data={summary.monthlyCompletion.map((p) => ({ ...p, barValue: p.completionRate ?? 0 }))} margin={{ top: 18, right: 4, left: 0, bottom: 0 }}>
+                <CartesianGrid stroke="rgb(var(--c-line))" vertical={false} />
                 <XAxis dataKey="month" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
                 <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} axisLine={false} tickLine={false} width={34} unit="%" />
                 <Tooltip
@@ -509,7 +920,7 @@ export default function ManagerPage() {
                 />
                 <Bar dataKey="barValue" radius={[4, 4, 0, 0]} maxBarSize={36}>
                   {summary.monthlyCompletion.map((p, i) => (
-                    <Cell key={i} fill={p.completionRate === null ? "#F0F0EC" : "#C88A00"} />
+                    <Cell key={i} fill={p.completionRate === null ? "rgb(var(--c-line))" : "rgb(var(--c-amber))"} />
                   ))}
                   {/* Explicit "ไม่มีข้อมูล" label for null months instead of a
                       silent gap/zero-height bar — a real 0% and "no one
@@ -522,13 +933,13 @@ export default function ManagerPage() {
                       const { x, y, width, value } = props;
                       if (value === null || value === undefined) {
                         return (
-                          <text x={x + width / 2} y={y - 4} textAnchor="middle" fontSize={9} fill="#9CA3AF">
+                          <text x={x + width / 2} y={y - 4} textAnchor="middle" fontSize={9} fill="rgb(var(--c-gray-400))">
                             ไม่มีข้อมูล
                           </text>
                         );
                       }
                       return (
-                        <text x={x + width / 2} y={y - 6} textAnchor="middle" fontSize={10} fontWeight={600} fill="#7A4A12">
+                        <text x={x + width / 2} y={y - 6} textAnchor="middle" fontSize={10} fontWeight={600} fill="rgb(var(--c-amberfg))">
                           {value}%
                         </text>
                       );
@@ -554,7 +965,7 @@ export default function ManagerPage() {
                 <div className="w-32 text-[11.5px] text-muted shrink-0">{s.label}</div>
                 <div className="flex-1 h-6 rounded-md bg-gray-100 overflow-hidden">
                   <div
-                    className="h-full bg-amber rounded-md"
+                    className="h-full bg-ink rounded-md"
                     style={{ width: `${Math.max(2, (s.value / funnelMax) * 100)}%` }}
                   />
                 </div>
@@ -581,7 +992,7 @@ export default function ManagerPage() {
                   <div className="h-2 rounded-full bg-gray-100 overflow-hidden">
                     <div
                       className="h-full rounded-full"
-                      style={{ width: `${s.coveragePct}%`, background: s.coveragePct < 40 ? "#B3261E" : s.coveragePct < 70 ? "#C88A00" : "#0F766E" }}
+                      style={{ width: `${s.coveragePct}%`, background: s.coveragePct < 40 ? "rgb(var(--c-red))" : s.coveragePct < 70 ? "rgb(var(--c-amber))" : "rgb(var(--c-ok))" }}
                     />
                   </div>
                 </div>
@@ -603,7 +1014,7 @@ export default function ManagerPage() {
                     <span className="text-muted">{p.passedCount} คนผ่าน · {p.completionRate}%</span>
                   </div>
                   <div className="h-2 rounded-full bg-gray-100 overflow-hidden">
-                    <div className="h-full bg-teal rounded-full" style={{ width: `${p.completionRate}%` }} />
+                    <div className="h-full bg-ink rounded-full" style={{ width: `${p.completionRate}%` }} />
                   </div>
                 </div>
               ))}
@@ -622,9 +1033,9 @@ export default function ManagerPage() {
               onClick={() => setOverdueOnly((v) => !v)}
               className="rounded-lg px-3 py-1.5 text-[11.5px] font-semibold border"
               style={{
-                borderColor: overdueOnly ? "#B3261E" : "#E5E7EB",
-                background: overdueOnly ? "#FDECEA" : "#fff",
-                color: overdueOnly ? "#B3261E" : "#6B7280",
+                borderColor: overdueOnly ? "rgb(var(--c-red))" : "rgb(var(--c-line))",
+                background: overdueOnly ? "rgb(var(--c-redbg))" : "#fff",
+                color: overdueOnly ? "rgb(var(--c-red))" : "rgb(var(--c-muted))",
               }}
             >
               เกินกำหนด ({overdueCount})
@@ -651,7 +1062,7 @@ export default function ManagerPage() {
         ) : (
           <div className="overflow-y-auto" style={{ maxHeight: 480 }}>
           {filteredProgress.map((r, i) => (
-            <div key={r.enrollmentId} className={`px-5 py-3 ${i > 0 ? "border-t border-[#F0F0EC]" : ""}`} style={{ background: r.health === "urgent" ? "#FDECEA" : "transparent" }}>
+            <div key={r.enrollmentId} className={`px-5 py-3 ${i > 0 ? "border-t border-line" : ""}`} style={{ background: r.health === "urgent" ? "rgb(var(--c-redbg))" : "transparent" }}>
               <div className="flex flex-wrap items-center gap-3 xl:gap-4">
                 <div className="w-full sm:w-40">
                   <div className="text-[13px] font-semibold text-ink">{safeDisplayName(r.userDisplayName)}</div>
@@ -659,20 +1070,20 @@ export default function ManagerPage() {
                 </div>
                 <div className="w-20 text-[11.5px] text-muted">{r.courseCode}</div>
                 <div className="min-w-[140px] flex-1">
-                  <div className="rounded-full h-1.5" style={{ background: "#EEF0F3" }}>
+                  <div className="rounded-full h-1.5" style={{ background: "rgb(var(--c-line))" }}>
                     <div
                       className="rounded-full h-1.5"
-                      style={{ width: `${r.progressPercent}%`, background: r.status === "overdue" ? "#B83B3B" : r.progressPercent === 100 ? "#0F766E" : "#C88A00" }}
+                      style={{ width: `${r.progressPercent}%`, background: r.status === "overdue" ? "rgb(var(--c-red))" : r.progressPercent === 100 ? "rgb(var(--c-ok))" : "rgb(var(--c-ink))" }}
                     />
                   </div>
                   {/* Workflow 27 ("Course Progress") — Overall Progress ถ่วงน้ำหนัก
                       (Lesson/Assessment/Lab/Manager Assessment), แสดงคู่กับแถบด้านบน
                       ไม่ได้แทนที่: เกณฑ์ผ่านวิชาจริงยังอิงจาก progressPercent/status เดิม */}
                   <div className="text-[10px] text-muted mt-0.5" title="Overall Progress ถ่วงน้ำหนัก: Lesson/Assessment/Lab/ผลประเมินหัวหน้า">
-                    Overall {r.weightedOverallProgress}%
+                    ถ่วงน้ำหนัก {r.weightedOverallProgress}%
                   </div>
                 </div>
-                <div className="w-12 text-[11.5px] text-muted">{r.latestScore != null ? `${r.latestScore}%` : "-"}</div>
+                <div className="w-24 text-[11.5px] text-muted" title="คะแนนล่าสุด · คะแนนสูงสุด">{scoreLabel(r)}</div>
                 <div className="w-16 text-[11.5px] text-muted" title="จำนวนครั้งที่ทำแบบทดสอบทั้งหมด">
                   ทำ {r.totalAttempts} ครั้ง
                 </div>
@@ -696,7 +1107,7 @@ export default function ManagerPage() {
                 {r.dueDate && r.status !== "passed" && (
                   extendingId === r.enrollmentId ? (
                     <div className="flex items-center gap-1">
-                      <input aria-label={`วันครบกำหนดใหม่ของ ${safeDisplayName(r.userDisplayName)}`} type="date" value={extendDate} onChange={(e) => setExtendDate(e.target.value)} className="rounded border border-gray-200 px-1.5 py-1 text-[11px]" />
+                      <ThaiDateInput aria-label={`วันครบกำหนดใหม่ของ ${safeDisplayName(r.userDisplayName)}`} value={extendDate} onChange={(e) => setExtendDate(e.target.value)} className="rounded border border-gray-200 px-1.5 py-1 text-[11px]" />
                       <button onClick={() => handleExtend(r.enrollmentId)} className="text-[11px] font-semibold text-teal">บันทึก</button>
                       <button onClick={() => setExtendingId(null)} aria-label="ยกเลิกการขยายกำหนด"><X size={13} className="text-muted" /></button>
                     </div>
@@ -716,7 +1127,7 @@ export default function ManagerPage() {
                 </KebabMenu>
               </div>
               {evaluatingKey === r.enrollmentId && (
-                <div className="mt-2 rounded-lg bg-[#F5F6F8] px-4 py-3">
+                <div className="mt-2 rounded-lg bg-surface px-4 py-3">
                   <div className="flex items-center justify-between mb-2.5">
                     <span className="text-[12.5px] font-semibold text-ink">
                       Manager Assessment — {safeDisplayName(r.userDisplayName)} · {r.courseCode}

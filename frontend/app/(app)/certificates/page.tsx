@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Award, AlertTriangle, ArrowRight, ClipboardCheck, Download } from "lucide-react";
-import { api, Certificate, QuizResultRow } from "@/lib/api";
+import { Award, AlertTriangle, ArrowRight } from "lucide-react";
+import { api, Certificate } from "@/lib/api";
 import { CertificateGapReasons, computeCertificateGap } from "@/lib/certificateGap";
 import CertificateCard from "@/components/CertificateCard";
-import { Pill } from "@/components/ui/Pill";
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
+import { courseLabel } from "@/lib/course-name";
 
 type ViewMode = "grid" | "list";
 
@@ -35,17 +35,6 @@ export default function CertificatesPage() {
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [passedNoCert, setPassedNoCert] = useState<PassedNoCertCourse[]>([]);
 
-  // "ผลการสอบ" — one row per course this learner has ANY quiz attempt in
-  // (see api.quizAttempts.results / backend QuizService.getResultsForUser).
-  // Self-or-admin on the backend; when an admin is previewing another
-  // employee (isPreviewing, see useEffectiveUserId), `userId` below is
-  // that employee's real id and the backend's admin check lets it through
-  // the exact same way api.certificates.forPreview already does.
-  const [quizResults, setQuizResults] = useState<QuizResultRow[]>([]);
-  const [quizResultsError, setQuizResultsError] = useState<string | null>(null);
-  const [downloadingResultsPdf, setDownloadingResultsPdf] = useState(false);
-  const [resultsPdfError, setResultsPdfError] = useState<string | null>(null);
-
   // Wrapped in its own try/catch (rather than the previous bare
   // Promise.all(...).then().finally() with no .catch at all) for two
   // reasons: (1) a rejected api.certificates.mine()/forPreview() call used
@@ -60,15 +49,12 @@ export default function CertificatesPage() {
     setLoading(true);
     setLoadError(null);
     try {
-      const [certs, enrollments, courses, quizResultRows] = await Promise.all([
+      const [certs, enrollments, courses] = await Promise.all([
         isPreviewing ? api.certificates.forPreview(userId) : api.certificates.mine(),
         api.enrollments.mine(userId).catch(() => []),
         api.courses.list().catch(() => []),
-        api.quizAttempts.results(userId).catch(() => null),
       ]);
       setCertificates(certs);
-      setQuizResults(quizResultRows ?? []);
-      setQuizResultsError(quizResultRows === null ? "ไม่สามารถโหลดผลการสอบได้ กรุณาลองใหม่" : null);
 
       // "รายวิชาที่เรียนจบแล้วแต่ยังไม่ได้ใบประกาศนียบัตร" — same real gate
       // order as backend's maybeIssueCertificate()/submit() (see
@@ -93,8 +79,6 @@ export default function CertificatesPage() {
     } catch (err: any) {
       setCertificates([]);
       setPassedNoCert([]);
-      setQuizResults([]);
-      setQuizResultsError(null);
       setLoadError(err?.message || "ไม่สามารถโหลดข้อมูลใบประกาศนียบัตรได้ กรุณาลองใหม่");
     } finally {
       setLoading(false);
@@ -136,24 +120,6 @@ export default function CertificatesPage() {
     }
   };
 
-  // Same authenticated-blob pattern as openPdf above — used by the
-  // "ผลการสอบ" section's Export PDF button below.
-  const downloadResultsPdf = async () => {
-    if (!userId) return;
-    setResultsPdfError(null);
-    setDownloadingResultsPdf(true);
-    try {
-      const blob = await api.quizAttempts.downloadResultsPdf(userId);
-      const blobUrl = URL.createObjectURL(blob);
-      window.open(blobUrl, "_blank");
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
-    } catch (err: any) {
-      setResultsPdfError(err.message);
-    } finally {
-      setDownloadingResultsPdf(false);
-    }
-  };
-
   if (loading) return <div className="p-8 text-sm text-muted">กำลังโหลด...</div>;
 
   return (
@@ -173,7 +139,7 @@ export default function CertificatesPage() {
           <div>
             <div className="flex items-center gap-2 mb-1.5">
               <div className="flex items-center justify-center rounded-full bg-amber/15" style={{ width: 30, height: 30 }}>
-                <Award size={16} className="text-amber" />
+                <Award size={16} className="text-muted" />
               </div>
               <h1 className="font-bold text-2xl text-white">{subjectName ? `ใบประกาศนียบัตรของ ${subjectName}` : "ใบประกาศนียบัตรของฉัน"}</h1>
             </div>
@@ -235,8 +201,7 @@ export default function CertificatesPage() {
               <div key={c.courseId} className="rounded-lg bg-white/70 p-3">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-[13px] font-semibold text-ink">
-                    {c.courseCode ? `${c.courseCode} — ` : ""}
-                    {c.courseTitle}
+                    {courseLabel({ code: c.courseCode, title: c.courseTitle })}
                   </span>
                   <a
                     href={`/course/${c.courseId}`}
@@ -268,60 +233,6 @@ export default function CertificatesPage() {
         </div>
       )}
 
-      {/* "ผลการสอบ" — one row per course this learner has ANY quiz attempt
-          in (see api.quizAttempts.results), same "score / pass-fail /
-          attempt date" info the admin employee-profile page shows, but
-          self-service here. Shown even when the learner has zero
-          certificates yet (e.g. still in-progress or failed so far),
-          which is exactly when this section is most useful. */}
-      <div className="rounded-2xl border border-gray-200 bg-white p-6 mb-4">
-        <div className="flex items-center justify-between gap-3 mb-2 flex-wrap">
-          <div className="flex items-center gap-2">
-            <ClipboardCheck size={18} className="text-teal" />
-            <span className="text-[14px] font-bold text-ink">
-              {subjectName ? `ผลการสอบของ ${subjectName}` : "ผลการสอบของฉัน"}
-            </span>
-          </div>
-          <button
-            onClick={downloadResultsPdf}
-            disabled={downloadingResultsPdf || quizResults.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 border border-gray-200 text-[12px] font-semibold text-ink disabled:opacity-50"
-          >
-            <Download size={13} />
-            {downloadingResultsPdf ? "กำลังสร้าง PDF..." : "Export PDF"}
-          </button>
-        </div>
-        <p className="text-[12px] text-muted mb-4">คะแนนและผลสอบ (ผ่าน/ไม่ผ่าน) ทุกรายวิชาที่ทำแบบทดสอบแล้ว</p>
-        {resultsPdfError && <p className="text-[12px] text-red mb-3">ดาวน์โหลด PDF ไม่สำเร็จ: {resultsPdfError}</p>}
-        {quizResultsError ? (
-          <div className="text-[12px] text-red">{quizResultsError}</div>
-        ) : quizResults.length === 0 ? (
-          <div className="text-[12px] text-muted">
-            {subjectName ? `${subjectName} ยังไม่มีประวัติการทำแบบทดสอบ` : "ยังไม่มีประวัติการทำแบบทดสอบ"}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {quizResults.map((r) => (
-              <div
-                key={r.courseId}
-                className="rounded-lg bg-[#F5F6F8] px-3 py-2.5 flex items-center justify-between gap-3 flex-wrap"
-              >
-                <div className="text-[12.5px] text-ink">
-                  <strong>{r.courseCode ? `${r.courseCode} — ${r.courseTitle}` : r.courseTitle}</strong>
-                  <div className="text-[11px] text-muted mt-0.5">
-                    ทำล่าสุดเมื่อ {new Date(r.attemptedAt).toLocaleString("th-TH")} · ทำไปแล้ว {r.attemptsCount} ครั้ง
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-[12.5px] font-semibold text-ink">{r.score} / 100</span>
-                  <Pill tone={r.passed ? "teal" : "red"}>{r.passed ? "ผ่าน" : "ไม่ผ่าน"}</Pill>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
       {certificates.length > 0 && (
         <div className="flex items-center justify-between gap-3 flex-wrap mb-3.5">
           <input
@@ -333,13 +244,13 @@ export default function CertificatesPage() {
           <div className="flex border border-gray-300 rounded-lg overflow-hidden">
             <button
               onClick={() => setViewMode("grid")}
-              className={`px-3 py-1.5 text-[13px] transition-colors ${viewMode === "grid" ? "bg-ink text-white" : "bg-white text-gray-700 hover:bg-gray-50"}`}
+              className={`px-3 py-1.5 text-[13px] transition-colors ${viewMode === "grid" ? "bg-ink text-page" : "bg-white text-gray-700 hover:bg-gray-50"}`}
             >
               ▦ กริด
             </button>
             <button
               onClick={() => setViewMode("list")}
-              className={`px-3 py-1.5 text-[13px] transition-colors ${viewMode === "list" ? "bg-ink text-white" : "bg-white text-gray-700 hover:bg-gray-50"}`}
+              className={`px-3 py-1.5 text-[13px] transition-colors ${viewMode === "list" ? "bg-ink text-page" : "bg-white text-gray-700 hover:bg-gray-50"}`}
             >
               ☰ ลิสต์
             </button>
@@ -357,7 +268,7 @@ export default function CertificatesPage() {
           <div className="mt-3">
             <button
               onClick={() => load()}
-              className="rounded-lg bg-ink text-white text-[13px] font-semibold px-4 py-2 transition-colors hover:bg-[#1c2d54]"
+              className="rounded-lg bg-primary text-primary-fg text-[13px] font-semibold px-4 py-2 transition-colors hover:bg-primary-dark"
             >
               ลองใหม่
             </button>
@@ -365,7 +276,7 @@ export default function CertificatesPage() {
         </div>
       ) : filtered.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-gray-300 bg-white text-center text-muted text-[13px] py-16">
-          <Award size={28} className="mx-auto mb-3 text-gray-300" />
+          <Award size={28} className="mx-auto mb-3 text-gray-500" />
           {certificates.length === 0 ? (
             <>
               {subjectName ? `${subjectName} ยังไม่มีใบประกาศนียบัตร` : "ยังไม่มีใบประกาศนียบัตร"} — ผู้เรียนต้องผ่านเงื่อนไขของรายวิชาให้ครบ (แบบทดสอบท้ายบท
@@ -395,7 +306,7 @@ export default function CertificatesPage() {
 
       <div className="rounded-2xl border border-dashed border-gray-300 text-center p-4 mt-4.5">
         <div className="text-[13px] text-muted mb-2">{subjectName ? `ดูรายวิชาของ ${subjectName} เพื่อวางแผนการเรียนต่อ` : "อยากได้ใบประกาศนียบัตรเพิ่ม? เลือกเรียนรายวิชาใหม่ได้เลย"}</div>
-        <Link href="/catalog" className="inline-block rounded-xl bg-ink text-white text-[14.5px] font-semibold px-7 py-3 transition-colors hover:bg-[#1c2d54]">
+        <Link href="/catalog" className="inline-block rounded-xl bg-primary text-primary-fg text-[14.5px] font-semibold px-7 py-3 transition-colors hover:bg-primary-dark">
           {subjectName ? "ดูรายวิชาของผู้ใช้นี้" : "ไปเลือกรายวิชา →"}
         </Link>
       </div>

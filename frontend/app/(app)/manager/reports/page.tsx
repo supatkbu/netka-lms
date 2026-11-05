@@ -1,16 +1,17 @@
 "use client";
 
+import { useUiV2 } from "@/lib/ui-v2";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, AlertTriangle, Download, TrendingUp, User } from "lucide-react";
-import { LineChart, Line, ResponsiveContainer, Tooltip } from "recharts";
+import { LineChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid } from "recharts";
 import { api, MemberHealth, TeamDashboardSummary } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
 import { GroupScoreDisplay } from "@/components/ui/GroupScorePanel";
 import { ManagerPreviewBanner } from "@/components/ui/ManagerPreviewBanner";
 import { Combobox } from "@/components/ui/Combobox";
 import { useEffectiveManagerId } from "@/lib/useEffectiveManagerId";
-import { statusMeta } from "@/lib/progressStatus";
+import { scoreLabel, statusMeta } from "@/lib/progressStatus";
 import { safeDisplayName } from "@/lib/displayName";
 
 const HEALTH_META: Record<MemberHealth, { label: string; tone: "teal" | "amber" | "red" | "neutral" }> = {
@@ -37,6 +38,7 @@ function downloadCsv(filename: string, rows: (string | number)[][]) {
 // productReadiness) — a dedicated, larger view of the same real numbers,
 // not a second data source.
 export default function ManagerReportsPage() {
+  const uiV2 = useUiV2();
   const { managerId, isPreviewing, managers: managerOptions, selected: selectedManager, setSelected: setSelectedManager } = useEffectiveManagerId();
   const [summary, setSummary] = useState<TeamDashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -90,13 +92,14 @@ export default function ManagerReportsPage() {
       ["จำนวนครั้งที่ทำแบบทดสอบรวม", memberTotalAttempts],
       ["จำนวนครั้งที่ถูกรีเซ็ตรวม", memberTotalResets],
       [],
-      ["รหัสวิชา", "ชื่อรายวิชา", "สถานะ", "ความคืบหน้า %", "คะแนนล่าสุด", "จำนวนครั้งที่ทำ", "จำนวนครั้งที่รีเซ็ต", "กำหนดส่ง", "อัปเดตล่าสุด"],
+      ["รหัสวิชา", "ชื่อรายวิชา", "สถานะ", "ความคืบหน้า %", "คะแนนล่าสุด", "คะแนนสูงสุด", "จำนวนครั้งที่ทำ", "จำนวนครั้งที่รีเซ็ต", "กำหนดส่ง", "อัปเดตล่าสุด"],
       ...memberRows.map((r) => [
         r.courseCode,
         r.courseTitle,
         statusMeta(r).label,
         r.progressPercent,
         r.latestScore ?? "-",
+        r.bestScore ?? "-",
         r.totalAttempts,
         r.resetCount,
         r.dueDate ?? "-",
@@ -114,7 +117,7 @@ export default function ManagerReportsPage() {
       ["เกินกำหนด", summary.overdueCount],
       ["การปฏิบัติตามรายวิชาบังคับ", `${summary.mandatoryCompliance.rate}%`],
       ["Group Score", summary.groupScore ?? "ยังไม่มีวิชาบังคับ"],
-      ["X/Y คนผ่านครบ", `${summary.passedMemberCount}/${summary.mandatoryMemberCount}`],
+      ["X/Y คนสถานะปกติ (ไม่เกินกำหนด/ไม่สอบตกซ้ำ)", `${summary.passedMemberCount}/${summary.mandatoryMemberCount}`],
       ["คะแนนเฉลี่ย", summary.avgScore],
       ["ชั่วโมงการเรียน", summary.learningHours],
       [],
@@ -153,7 +156,7 @@ export default function ManagerReportsPage() {
         <div className="col-span-2 rounded-2xl border border-gray-200 bg-white p-5">
           <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
             <div className="flex items-center gap-2">
-              <AlertTriangle size={16} className="text-amber" />
+              <AlertTriangle size={16} className="text-muted" />
               <span className="text-[13.5px] font-bold text-ink">ทีมของฉัน — เรียงตามความเสี่ยง</span>
             </div>
             {/* Group Score (TEAM_GROUP_SCORING_DESIGN.md §5.3) — same
@@ -189,7 +192,9 @@ export default function ManagerReportsPage() {
         </div>
 
         {/* แนวโน้มอัตราเรียนจบ 6 เดือน — same monthlyCompletion data /manager
-            already computes, no new backend query. */}
+            already computes, no new backend query. Under ui_v2 the team dashboard owns this
+            chart, so this page keeps only the individual report and the export. */}
+        {!uiV2 && (
         <div className="rounded-2xl border border-gray-200 bg-white p-5">
           <div className="flex items-center gap-2 mb-3">
             <TrendingUp size={16} className="text-teal" />
@@ -198,14 +203,18 @@ export default function ManagerReportsPage() {
           {summary.monthlyCompletion.every((m) => m.completionRate === null) ? (
             <div className="text-[12px] text-muted text-center py-6">ยังไม่มีข้อมูลย้อนหลังพอ</div>
           ) : (
-            <ResponsiveContainer width="100%" height={90}>
-              <LineChart data={summary.monthlyCompletion}>
-                <Tooltip formatter={(v) => `${v ?? 0}%`} />
-                <Line type="monotone" dataKey="completionRate" stroke="#0F766E" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
+            <ResponsiveContainer width="100%" height={190}>
+              <LineChart data={summary.monthlyCompletion} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                <CartesianGrid stroke="rgb(var(--c-line))" vertical={false} />
+                <XAxis dataKey="month" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
+                <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} axisLine={false} tickLine={false} width={40} unit="%" />
+                <Tooltip formatter={(v) => `${v ?? 0}%`} labelFormatter={(label) => `เดือน ${label}`} />
+                <Line type="monotone" dataKey="completionRate" stroke="rgb(var(--c-ok))" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
               </LineChart>
             </ResponsiveContainer>
           )}
         </div>
+        )}
       </div>
 
       <div className="rounded-2xl border border-gray-200 bg-white p-5 mb-6">
@@ -228,20 +237,20 @@ export default function ManagerReportsPage() {
           <>
             <div className="flex items-center justify-between mb-3">
               <div className="grid grid-cols-4 gap-3 flex-1">
-                <div className="rounded-xl bg-[#F5F6F8] px-3 py-2.5 text-center">
+                <div className="rounded-xl bg-surface px-3 py-2.5 text-center">
                   <div className="text-[16px] font-bold text-ink">{memberPassed.length}/{memberRows.length}</div>
                   <div className="text-[10.5px] text-muted mt-0.5">รายวิชาที่ผ่านแล้ว</div>
                 </div>
-                <div className="rounded-xl bg-[#F5F6F8] px-3 py-2.5 text-center">
+                <div className="rounded-xl bg-surface px-3 py-2.5 text-center">
                   <div className="text-[16px] font-bold text-ink">{memberAvgScore}</div>
                   <div className="text-[10.5px] text-muted mt-0.5">คะแนนเฉลี่ย</div>
                 </div>
-                <div className="rounded-xl bg-[#F5F6F8] px-3 py-2.5 text-center">
+                <div className="rounded-xl bg-surface px-3 py-2.5 text-center">
                   <div className="text-[16px] font-bold text-ink">{memberTotalAttempts}</div>
                   <div className="text-[10.5px] text-muted mt-0.5">ครั้งที่ทำแบบทดสอบรวม</div>
                 </div>
-                <div className="rounded-xl bg-[#F5F6F8] px-3 py-2.5 text-center">
-                  <div className="text-[16px] font-bold" style={{ color: memberTotalResets > 0 ? "#B3261E" : "#14213D" }}>
+                <div className="rounded-xl bg-surface px-3 py-2.5 text-center">
+                  <div className="text-[16px] font-bold" style={{ color: memberTotalResets > 0 ? "rgb(var(--c-red))" : "rgb(var(--c-ink))" }}>
                     {memberTotalResets}
                   </div>
                   <div className="text-[10.5px] text-muted mt-0.5">ครั้งที่ถูกรีเซ็ตรวม</div>
@@ -282,7 +291,7 @@ export default function ManagerReportsPage() {
                         <Pill tone={statusMeta(r).tone}>{statusMeta(r).label}</Pill>
                       </td>
                       <td className="py-1.5">{r.progressPercent}%</td>
-                      <td className="py-1.5">{r.latestScore ?? "-"}</td>
+                      <td className="py-1.5">{scoreLabel(r)}</td>
                       <td className="py-1.5">{r.totalAttempts} ครั้ง</td>
                       <td className="py-1.5">
                         {r.resetCount > 0 ? <Pill tone="red">{r.resetCount} ครั้ง</Pill> : "-"}

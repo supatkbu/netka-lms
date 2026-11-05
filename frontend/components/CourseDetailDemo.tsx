@@ -4,11 +4,13 @@ import { AlertCircle, Award, CheckCircle2, ClipboardCheck, Clock, Download, File
 import { Chapter, ContentFile, Course, CourseRating, CourseRatingSummary, Enrollment, EnrollmentRequest, Lesson, PracticalAssessment } from "@/lib/api";
 import { CertificateGapReasons } from "@/lib/certificateGap";
 import { CourseTrainingSessions } from "@/components/learning/CourseTrainingSessions";
+import { countPracticalLessons, totalDurationLabel } from "@/lib/course-summary";
+import { courseName } from "@/lib/course-name";
 
 // ---------- Mock Data ----------
 // Used ONLY as the fallback when no `course` prop is passed — i.e. the
-// original visual-design preview at /course-detail-demo (see that route's
-// page.tsx, which still renders <CourseDetailDemo /> with no props). The
+// original visual-design preview (the /course-detail-demo preview route was removed
+// on 2026-10-20; this component is now rendered only by /course/[id]). The
 // real course-detail route, app/(app)/course/[id]/page.tsx, always passes
 // real props for whatever courseId is in the URL, which switches this
 // component into "real data" mode below and this mock data is never touched.
@@ -53,6 +55,7 @@ type DisplayLesson = {
   // static `preview` boolean above instead.
   lessonId?: string;
   previewFileId?: string;
+  previewFiles?: { contentFileId: string; label: string }[];
 };
 
 type DisplaySection = { title: string; count: number; time?: string; lessons: DisplayLesson[] };
@@ -125,7 +128,7 @@ const mockReviews = [
 // Passed by app/(app)/course/[id]/page.tsx for any real courseId, fetched
 // with the same api.* calls that page owns. When `course` is omitted
 // entirely, the component falls back to the mock design above unchanged
-// (see /course-detail-demo/page.tsx).
+// (the former /course-detail-demo preview page no longer exists).
 export interface CourseDetailDemoProps {
   course?: Course;
   /** Admin preview never mutates the selected employee's enrollments. */
@@ -140,6 +143,8 @@ export interface CourseDetailDemoProps {
   // already fetches (listFilesForCourse / practical.listForCourse), passed
   // through here rather than re-fetched.
   contentFiles?: ContentFile[];
+  /** Admin/reviewer preview may open every course file without changing learner progress. */
+  canPreviewAllContent?: boolean;
   practicalAssessments?: PracticalAssessment[];
   // Real enroll/withdraw wiring — same api.enrollments.create/withdraw calls
   // and state pattern as course/[id]/page.tsx's handleEnroll/handleWithdraw,
@@ -211,6 +216,19 @@ export interface CourseDetailDemoProps {
   onRatingValueChange?: (value: number) => void;
   onRatingCommentChange?: (value: string) => void;
   onSubmitRating?: () => void;
+}
+
+export function selectPreviewFileId(
+  contentFiles: ContentFile[],
+  lessonId: string,
+  canPreviewAllContent = false
+): string | undefined {
+  const lessonFiles = contentFiles.filter((file) => file.lessonId === lessonId);
+  if (canPreviewAllContent) {
+    return (lessonFiles.find((file) => file.contentType === "Video") ?? lessonFiles[0])
+      ?.contentFileId;
+  }
+  return lessonFiles.find((file) => file.isFreePreview)?.contentFileId;
 }
 
 function minutesLabel(totalMinutes: number): string | undefined {
@@ -301,7 +319,20 @@ function SectionAccordion({
               >
                 <div className="flex items-center gap-2.5">
                   📄 <span>{l.name}</span>
-                  {l.previewFileId ? (
+                  {l.previewFiles?.length ? (
+                    <span className="inline-flex flex-wrap gap-2">
+                      {l.previewFiles.map((file) => (
+                        <button
+                          key={file.contentFileId}
+                          onClick={() => onPreviewLesson?.(file.contentFileId)}
+                          disabled={previewLoadingFileId === file.contentFileId}
+                          className="text-teal-700 font-semibold underline text-xs cursor-pointer disabled:opacity-50"
+                        >
+                          {previewLoadingFileId === file.contentFileId ? "กำลังเปิด..." : file.label}
+                        </button>
+                      ))}
+                    </span>
+                  ) : l.previewFileId ? (
                     <button
                       onClick={() => onPreviewLesson?.(l.previewFileId!)}
                       disabled={previewLoadingFileId === l.previewFileId}
@@ -331,9 +362,9 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
   const course = props.course;
 
   // ---- Hero ----
-  const heroTitle = real ? course!.titleTh || course!.title : "NDPP100 — Privacy Foundation: หลักการคุ้มครองข้อมูลส่วนบุคคลฉบับสมบูรณ์";
+  const heroTitle = real ? courseName(course!) : "NDPP100 — Privacy Foundation: หลักการคุ้มครองข้อมูลส่วนบุคคลฉบับสมบูรณ์";
   const heroSubtitle =
-    real && course!.titleTh && course!.titleTh !== course!.title ? `${course!.code} — ${course!.title}` : real ? course!.code : undefined;
+    real && course!.titleTh && course!.titleTh !== course!.title ? `${course!.code} — ${courseName({ code: course!.code, title: course!.title })}` : real ? course!.code : undefined;
   const heroDescription = real
     ? course!.description
     : "คอร์สที่ครอบคลุมตั้งแต่แนวคิดพื้นฐานเรื่องความเป็นส่วนตัว ไปจนถึงกรณีศึกษาจริงและ Workshop ปฏิบัติ เหมาะสำหรับพนักงานทุกระดับที่ต้องทำงานกับข้อมูลส่วนบุคคล";
@@ -359,8 +390,15 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
         name: l.title,
         time: l.durationMinutes ? minutesLabel(l.durationMinutes) : undefined,
         lessonId: l.lessonId,
-        previewFileId: contentFilesForPreview.find((f) => f.lessonId === l.lessonId && f.isFreePreview)
-          ?.contentFileId,
+        previewFileId: selectPreviewFileId(contentFilesForPreview, l.lessonId, !!props.canPreviewAllContent),
+        previewFiles: props.canPreviewAllContent
+          ? contentFilesForPreview
+              .filter((file) => file.lessonId === l.lessonId)
+              .map((file) => ({
+                contentFileId: file.contentFileId,
+                label: file.contentType === "Video" ? "ดูวิดีโอ" : `ดูเอกสาร: ${file.title}`,
+              }))
+          : undefined,
       })),
     };
   });
@@ -382,12 +420,19 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
         .map((l) => ({ lessonId: l.lessonId, title: l.title }))
     : [];
 
+  // One duration for the header stat, the section list and the "includes" list:
+  // the sum of the lessons' own durations (falls back to course.hours).
+  const allLessons = Object.values(props.lessonsByChapter ?? {}).flat();
+  const lessonMinutesTotal = allLessons.reduce((s, l) => s + (l.durationMinutes ?? 0), 0);
+  const durationLabel = real ? totalDurationLabel(lessonMinutesTotal, course!.hours, course!.durationUnit) : "";
+  const practicalCount = countPracticalLessons(allLessons, (props.practicalAssessments ?? []).length);
+
   // ---- Stat row ----
   const stats: [string, string][] = real
     ? [
         [String(sortedChapters.length), "บท"],
         [String(totalRealLessons), "บทเรียน"],
-        [`${course!.hours} ${course!.durationUnit === "days" ? "วัน" : "ชม."}`, "เวลาเรียนรวม"],
+        [durationLabel, "เวลาเรียนโดยประมาณ"],
         ["🏆", "มีใบประกาศนียบัตร"],
       ]
     : [
@@ -418,8 +463,8 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
   const includesItems = real
     ? [
         { icon: Play, text: `วิดีโอบทเรียน ${videoCount} คลิป` },
-        { icon: Clock, text: `เรียนได้ตามเวลาที่สะดวก รวม ${course!.hours} ${course!.durationUnit === "days" ? "วัน" : "ชั่วโมง"}` },
-        { icon: ClipboardCheck, text: `งานปฏิบัติ (Lab/Assignment) ${practicalAssessments.length} ชิ้น` },
+        { icon: Clock, text: `เวลาเรียนโดยประมาณ ${durationLabel} (รวมบทเรียนและกิจกรรม)` },
+        { icon: ClipboardCheck, text: `งานปฏิบัติ (Lab/Assignment) ${practicalCount} ชิ้น` },
         { icon: FileText, text: `เอกสารประกอบการเรียน ${documentCount} ไฟล์` },
         { icon: CheckCircle2, text: `แบบทดสอบท้ายรายวิชา (เกณฑ์ผ่าน ${course!.passScore ?? 70}%)` },
         { icon: Award, text: "ใบประกาศนียบัตรเมื่อเรียนจบและสอบผ่าน" },
@@ -439,9 +484,9 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
         : "ลงทะเบียนเรียน";
 
   return (
-    <div className="max-w-[1100px] mx-auto px-5 py-7 font-sans text-[#14213D]">
+    <div className="max-w-[1100px] mx-auto px-5 py-7 font-sans text-ink">
       {/* Hero */}
-      <div className="bg-[#14213D] text-white rounded-xl p-8 mb-6 flex flex-wrap gap-8">
+      <div className="bg-[#14213D] dark:bg-[#101828] text-white rounded-xl p-8 mb-6 flex flex-wrap gap-8">
         <div className="flex-[2] min-w-[300px]">
           <span className="inline-flex items-center gap-1.5 bg-teal-900 text-teal-300 px-2.5 py-1 rounded-full text-sm mr-2">
             ★ {ratingAvg.toFixed(1)} ({ratingCount} คะแนน)
@@ -462,18 +507,16 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
             ))}
           </div>
         </div>
-        <div className="flex-1 min-w-[220px] bg-[#1e2f57] rounded-lg p-4">
-          {/* ผู้สอน — Course has no instructor field (identity is 100% Keycloak's,
-              there's no course-owner-as-instructor concept exposed here), so
-              this intentionally stays empty rather than inventing a name. */}
-          <div className="text-sm text-slate-400 mb-2">ผู้สอน</div>
-        </div>
+        {/* ผู้สอน — Course has no instructor field (identity is 100% Keycloak's,
+            there's no course-owner-as-instructor concept exposed here), so the
+            block is not rendered at all instead of showing an empty "ผู้สอน"
+            heading or inventing a name. */}
       </div>
 
       {/* มอบหมายโดยหัวหน้างาน — see Enrollment.type === "assigned" */}
       {real && enrollment?.type === "assigned" && (
         <div className="rounded-xl p-4 mb-5 flex items-center gap-3 bg-amber-50">
-          <AlertCircle size={18} className="text-amber-500" />
+          <AlertCircle size={18} className="text-muted-500" />
           <span className="text-sm text-amber-800">
             <b>มอบหมายโดยหัวหน้างาน</b> — รายวิชานี้เป็นรายวิชาบังคับ ต้องเรียนให้ผ่านภายใน {enrollment.dueDate ?? "-"}
           </span>
@@ -487,7 +530,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
             <span className="font-bold">{enrollment.status === "passed" ? 100 : props.courseProgress}%</span>
           </div>
           <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-            <div className="h-full rounded-full bg-teal-500" style={{ width: `${enrollment.status === "passed" ? 100 : props.courseProgress}%` }} />
+            <div className="h-full rounded-full bg-ink-500" style={{ width: `${enrollment.status === "passed" ? 100 : props.courseProgress}%` }} />
           </div>
         </div>
       )}
@@ -618,7 +661,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
             <button
               onClick={props.onEnroll}
               disabled={props.enrolling || (locked && !enrollment)}
-              className="rounded-xl px-6 py-3 bg-[#14213D] text-white text-sm font-bold disabled:opacity-50"
+              className="rounded-xl px-6 py-3 bg-primary text-white text-sm font-bold disabled:opacity-50"
             >
               {primaryLabel}
             </button>
@@ -653,7 +696,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
       {real && enrollment?.status === "passed" && props.hasCertificate === false && (
         <div className="bg-white rounded-xl p-6 mb-5 shadow-sm border border-amber-200">
           <div className="flex items-center gap-2 mb-3">
-            <Award size={18} className="text-amber-500 shrink-0" />
+            <Award size={18} className="text-muted-500 shrink-0" />
             <h2 className="text-base font-semibold">คุณผ่านแบบทดสอบท้ายวิชานี้แล้ว แต่ยังไม่ได้รับใบประกาศนียบัตร</h2>
           </div>
 
@@ -723,7 +766,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
           <button
             onClick={props.onSubmitRating}
             disabled={props.ratingSaving || !props.ratingValue}
-            className="rounded-lg px-4 py-2 bg-[#14213D] text-white text-sm font-semibold disabled:opacity-50"
+            className="rounded-lg px-4 py-2 bg-primary text-white text-sm font-semibold disabled:opacity-50"
           >
             {props.ratingSaving ? "กำลังบันทึก..." : props.myRating ? "แก้ไขคะแนน" : "ส่งคะแนน"}
           </button>
@@ -738,7 +781,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
         <div className="bg-white rounded-xl p-6 mb-5 shadow-sm">
           {props.requestForThisCourse?.status === "pending" && (
             <div className="rounded-xl p-4 bg-amber-50 flex items-center gap-3">
-              <Send size={16} className="text-amber-500" />
+              <Send size={16} className="text-muted-500" />
               <span className="text-sm text-amber-800">ส่งคำขอลงทะเบียนไปยังหัวหน้างานแล้ว — รอการอนุมัติ</span>
             </div>
           )}
@@ -763,7 +806,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
                   <button
                     onClick={props.onRequestEnrollment}
                     disabled={props.requesting}
-                    className="rounded-lg px-4 py-2 bg-[#14213D] text-white text-sm font-semibold disabled:opacity-50"
+                    className="rounded-lg px-4 py-2 bg-primary text-white text-sm font-semibold disabled:opacity-50"
                   >
                     {props.requesting ? "กำลังส่ง..." : "ส่งคำขอ"}
                   </button>
@@ -877,7 +920,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
                 {props.previewFile.title}
                 <span className="rounded-full bg-teal-50 text-teal-700 text-[10px] font-bold px-2 py-0.5">ตัวอย่าง</span>
               </span>
-              <button onClick={props.onClosePreview} className="text-slate-500 hover:text-[#14213D]" aria-label="ปิด">
+              <button onClick={props.onClosePreview} className="text-slate-500 hover:text-ink" aria-label="ปิด">
                 <X size={18} />
               </button>
             </div>

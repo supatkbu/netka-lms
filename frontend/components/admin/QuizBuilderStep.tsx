@@ -667,7 +667,7 @@ export function QuizBuilderStep({
                 <div className="rounded-lg px-3 py-1.5 bg-amberbg text-amber text-[11px] font-bold">
                   คะแนนรวม <span className="text-[14px]">{totalPoints}</span>
                 </div>
-                <div className="rounded-lg px-3 py-1.5" style={{ background: "#DCFCE7", color: "#15803D" }}>
+                <div className="rounded-lg px-3 py-1.5" style={{ background: "rgb(var(--c-okbg))", color: "rgb(var(--c-ok))" }}>
                   <span className="text-[11px] font-bold">พร้อมใช้งาน </span>
                   <span className="text-[14px] font-bold">{readyCount}</span>
                 </div>

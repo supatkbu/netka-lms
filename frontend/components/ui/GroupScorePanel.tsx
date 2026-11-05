@@ -13,11 +13,18 @@ import { AtRiskMember } from "@/lib/api";
 // NOT wired to ExecutiveAlertSettings/TeamScoringSettings (those don't have
 // a Group Score color threshold of their own in Phase 1's confirmed scope,
 // see §8) — a deliberate, documented Phase 1 simplification.
+// Group Score starts at 100 and loses points only for people who are overdue on
+// a mandatory course or have failed it repeatedly. "คนสถานะปกติ" counts the
+// people with no such penalty — NOT the people who finished every mandatory
+// course (that is the separate "รายวิชาบังคับ ผ่านครบ" card).
+export const GROUP_SCORE_HELP =
+  "Group Score เริ่มที่ 100 และหักคะแนนเมื่อมีผู้เกินกำหนดหรือสอบไม่ผ่านซ้ำในรายวิชาบังคับ · คนสถานะปกติ = คนที่ไม่เกินกำหนดและไม่สอบไม่ผ่านซ้ำ ไม่ได้หมายถึงเรียนรายวิชาบังคับจบครบ";
+
 export function groupScoreColor(score: number): string {
-  return score >= 85 ? "#0F766E" : score >= 60 ? "#C88A00" : "#B3261E";
+  return score >= 85 ? "rgb(var(--c-ok))" : score >= 60 ? "rgb(var(--c-amber))" : "rgb(var(--c-red))";
 }
 
-// Headline number + "X/Y คนผ่านครบ" secondary fraction (hybrid display,
+// Headline number + "X/Y คนสถานะปกติ" secondary fraction (hybrid display,
 // design doc §4/§8.1) — null groupScore means nobody in this group has any
 // real mandatory course at all (design doc §7 edge case), shown as
 // "ยังไม่มีวิชาบังคับ" instead of a fake 100.
@@ -46,8 +53,8 @@ export function GroupScoreDisplay({
         <span className={compact ? "text-[14px] font-bold" : "text-2xl font-bold"} style={{ color: groupScoreColor(groupScore) }}>
           {groupScore}
         </span>
-        <span className="text-[11px] text-muted">
-          {passedMemberCount}/{mandatoryMemberCount} คนผ่านครบ
+        <span className="text-[11px] text-muted" title={GROUP_SCORE_HELP}>
+          {passedMemberCount}/{mandatoryMemberCount} คนสถานะปกติ
         </span>
       </div>
       {/* ทีมขนาดเล็ก (mandatoryMemberCount น้อย) — คะแนนแกว่งง่าย เตือนไม่ให้
@@ -75,7 +82,7 @@ export function AtRiskMembersList({ members }: { members: AtRiskMember[] }) {
         ดูรายชื่อ ({members.length}) {open ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
       </button>
       {open && (
-        <div className="mt-1.5 flex flex-col gap-1.5 rounded-lg bg-[#F5F6F8] p-2.5">
+        <div className="mt-1.5 flex flex-col gap-1.5 rounded-lg bg-surface p-2.5">
           {members.map((m) => (
             <div key={`${m.userId}-${m.courseTitle}`} className="text-[11px] leading-snug">
               <span className="font-semibold text-ink">{m.name}</span>{" "}

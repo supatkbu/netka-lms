@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Injectable, Module, Param, Put } from "@nestjs/common";
+import { Body, Controller, Get, Injectable, Module, Param, Put, Req } from "@nestjs/common";
 import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { IsArray, IsInt, IsNotEmpty, IsString, Max, Min, ValidateNested } from "class-validator";
@@ -6,6 +6,11 @@ import { Type } from "class-transformer";
 import { Roles } from "../auth/roles.guard";
 import { CourseSkillWeight } from "./course-skill-weight.entity";
 import { assertSkillSemantic, isKpiSemanticSkill } from "../competency/skill-semantics";
+import { ProductSkillTemplate } from "./product-skill-template.entity";
+import { CourseSkillCatalogService } from "./course-skill-catalog.service";
+import { CourseMeta } from "../courses/course-meta.entity";
+import { Quiz } from "../quiz/quiz.entity";
+import { Product } from "../library/product.entity";
 
 class WeightEntryDto {
   @IsString() @IsNotEmpty() skillName: string;
@@ -98,10 +103,28 @@ export class SkillMappingSkillsController {
   }
 }
 
+// GET /skill-mapping/overview — ทุกคอร์ส (ทุกสถานะ) + สถานะการผูกทักษะ + ชุดทักษะประจำผลิตภัณฑ์
+// PUT /skill-mapping/products/:product/template — แทนที่ชุดทักษะของผลิตภัณฑ์ทั้งชุด
+@Controller("skill-mapping")
+@Roles("admin")
+export class SkillCatalogController {
+  constructor(private readonly catalog: CourseSkillCatalogService) {}
+
+  @Get("overview")
+  overview() {
+    return this.catalog.overview();
+  }
+
+  @Put("products/:product/template")
+  setTemplate(@Param("product") product: string, @Body() dto: SetWeightsDto, @Req() req: any) {
+    return this.catalog.setProductTemplate(product, dto.weights, req.user?.sub);
+  }
+}
+
 @Module({
-  imports: [TypeOrmModule.forFeature([CourseSkillWeight])],
-  controllers: [SkillMappingController, SkillMappingSkillsController],
-  providers: [SkillMappingService],
+  imports: [TypeOrmModule.forFeature([CourseSkillWeight, ProductSkillTemplate, CourseMeta, Quiz, Product])],
+  controllers: [SkillMappingController, SkillMappingSkillsController, SkillCatalogController],
+  providers: [SkillMappingService, CourseSkillCatalogService],
   exports: [SkillMappingService],
 })
 export class SkillMappingModule {}

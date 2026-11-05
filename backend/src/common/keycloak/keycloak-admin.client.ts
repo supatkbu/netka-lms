@@ -85,14 +85,28 @@ export class KeycloakAdminClient {
     return this.tokenCache.token;
   }
 
-  /** All users in the realm — fine at this app's real scale (dozens, not millions). */
-  async listAllUsers(): Promise<KeycloakUser[]> {
+  // Keycloak's list endpoints are paginated (`first`/`max`) — a single
+  // `?max=500` call silently drops everyone past the first page once the
+  // realm grows, so every list read goes through this page-walker instead.
+  private async fetchAllPages(path: string): Promise<KeycloakUser[]> {
     const token = await this.getToken();
-    const res = await fetch(`${this.baseUrl}/admin/realms/${this.realm}/users?max=500`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!res.ok) return [];
-    return (await res.json()) as KeycloakUser[];
+    const pageSize = 200;
+    const all: KeycloakUser[] = [];
+    for (let first = 0; ; first += pageSize) {
+      const sep = path.includes("?") ? "&" : "?";
+      const res = await fetch(`${this.baseUrl}/admin/realms/${this.realm}${path}${sep}first=${first}&max=${pageSize}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return all;
+      const page = (await res.json()) as KeycloakUser[];
+      all.push(...page);
+      if (page.length < pageSize) return all;
+    }
+  }
+
+  /** All users in the realm, every page. */
+  async listAllUsers(): Promise<KeycloakUser[]> {
+    return this.fetchAllPages("/users");
   }
 
   /** Single user by id — used by the PDPA data-subject access export to get real name/email. */
@@ -126,12 +140,7 @@ export class KeycloakAdminClient {
 
   /** Users holding a given realm role (e.g. "manager") — real role membership, not a guess. */
   async listUsersWithRole(role: string): Promise<KeycloakUser[]> {
-    const token = await this.getToken();
-    const res = await fetch(`${this.baseUrl}/admin/realms/${this.realm}/roles/${role}/users?max=500`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!res.ok) return [];
-    return (await res.json()) as KeycloakUser[];
+    return this.fetchAllPages(`/roles/${role}/users`);
   }
 
   /** This user's real realm-role names (excludes the built-in `default-roles-*` mapping). */

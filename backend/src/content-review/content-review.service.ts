@@ -4,7 +4,7 @@ import { Repository } from "typeorm";
 import { ContentReview, ContentReviewStatus } from "./content-review.entity";
 import { CoursesService } from "../courses/courses.module";
 import { NotificationsService } from "../notifications/notifications.service";
-import { isReviewChecklistComplete } from "./content-review.policy";
+import { ASSIGNED_ADMIN_REVIEW_POLICY_MARKER, isReviewChecklistComplete } from "./content-review.policy";
 
 // Workflow 30 ("Content Review") ผลตรวจไหน = Approved (พร้อม Publish) กับ
 // ไหน = Revision Required (ส่งกลับผู้สร้าง) — ใช้ที่เดียวทั้ง sync
@@ -52,13 +52,10 @@ export class ContentReviewService {
     if (!reviewerId) {
       throw new BadRequestException("MISSING_DEPENDENCY: reviewer assignment is required");
     }
-    if (reviewerId === dto.submittedBy) {
-      throw new BadRequestException("Reviewer must be different from the submitter");
+    if (!dto.submittedBy?.trim()) {
+      throw new BadRequestException("An authenticated submitter is required");
     }
     const course = await this.courses.get(dto.courseId);
-    if (course.ownerUserId && reviewerId === course.ownerUserId) {
-      throw new BadRequestException("Reviewer must be different from the course creator/owner");
-    }
     const latest = await this.getLatest(dto.courseId);
     if (latest?.status === "pending") {
       throw new BadRequestException("A review is already pending for this course");
@@ -97,6 +94,9 @@ export class ContentReviewService {
   // "ตรวจเนื้อหา" (ขั้นตอน 5) — บันทึกทันทีทีละข้อ เหมือน UX เดิมของ
   // ContentReviewStep (toggleItem auto-save), ก่อนที่จะกด "ผล Review" จริง
   async updateChecklist(reviewId: string, checklist: Record<string, boolean>, actorId?: string): Promise<ContentReview> {
+    if (Object.keys(checklist).some((key) => key.startsWith("__"))) {
+      throw new BadRequestException("Checklist policy keys are reserved for the server");
+    }
     const review = await this.repo.findOneBy({ reviewId });
     if (!review) throw new NotFoundException("ไม่พบรอบการตรวจนี้");
     this.assertAssignedReviewer(review, actorId);
@@ -124,6 +124,12 @@ export class ContentReviewService {
     if (review.status !== "pending") throw new BadRequestException("A completed review is immutable; submit a new review round");
     if (dto.status === "passed" && !isReviewChecklistComplete(review.checklist)) {
       throw new BadRequestException("Review checklist must be complete before approval");
+    }
+    // Entry points are restricted to authenticated Admins by the controller.
+    // Only new, completed approvals gain policy evidence; legacy self-reviews
+    // do not become valid merely because the policy has changed.
+    if (dto.status === "passed") {
+      review.checklist = { ...review.checklist, [ASSIGNED_ADMIN_REVIEW_POLICY_MARKER]: true };
     }
     review.status = dto.status;
     review.comment = dto.comment;
@@ -156,9 +162,6 @@ export class ContentReviewService {
     if (!review.reviewerId) throw new BadRequestException("MISSING_DEPENDENCY: reviewer assignment is required");
     if (!actorId || actorId !== review.reviewerId) {
       throw new BadRequestException("Only the assigned reviewer may update or complete this review");
-    }
-    if (actorId === review.submittedBy) {
-      throw new BadRequestException("Reviewer must be different from the submitter");
     }
   }
 }

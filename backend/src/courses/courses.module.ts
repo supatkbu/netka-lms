@@ -1,4 +1,6 @@
-import { BadRequestException, Injectable, Controller, Delete, Get, Post, Patch, Param, Body, Module, UseGuards, Req, Query, ForbiddenException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, Controller, Get, Post, Patch, Delete, Param, Body, Module, UseGuards, Req, Query, ForbiddenException, NotFoundException } from "@nestjs/common";
+import { sumLessonMinutesByCourse } from "./lesson-minutes";
+import { effectivePassScore } from "./effective-pass-score";
 import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
 import { In, Repository } from "typeorm";
 import { IsArray, IsDateString, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, Max, Min } from "class-validator";
@@ -34,7 +36,7 @@ import { CourseSourceLink } from "../library/course-source-link.entity";
 import { SourceDocument } from "../library/source-document.entity";
 import { ContentReview } from "../content-review/content-review.entity";
 import { assertSkillSemantic, isKpiSemanticSkill } from "../competency/skill-semantics";
-import { isReviewChecklistComplete } from "../content-review/content-review.policy";
+import { hasAdminSelfReviewEvidence, isReviewChecklistComplete } from "../content-review/content-review.policy";
 import { ReleaseControlModule } from "../release-control/release-control.module";
 import { ReleaseControlService } from "../release-control/release-control.service";
 import { FINAL_RELEASE_OWNER_AGENT, ReleaseControlError } from "../release-control/release-control.types";
@@ -503,7 +505,30 @@ export class CoursesService {
     const real = courses.filter((c: any) => c.id !== 1);
     const metas = await this.courseMetaRepo.find();
     const metaById = new Map(metas.map((m: CourseMeta) => [m.courseId, m]));
-    return real.map((c: any) => mapMoodleCourse(c, metaById.get(String(c.id)), real));
+    const minutes = await this.lessonMinutesByCourse();
+    const quizzesByCourse = await this.quizzesByCourse();
+    return real.map((c: any) => {
+      const mapped = mapMoodleCourse(c, metaById.get(String(c.id)), real);
+      return {
+        ...mapped,
+        passScore: effectivePassScore(metaById.get(String(c.id))?.passScore, quizzesByCourse.get(String(c.id)) ?? []),
+        lessonMinutes: minutes.get(String(c.id)) ?? 0,
+      };
+    });
+  }
+
+  // Exams per course (pass mark + publish state), see effective-pass-score.ts.
+  private async quizzesByCourse() {
+    const quizzes = await this.quizRepo.find({ select: { courseId: true, passScore: true, status: true } });
+    const byCourse = new Map<string, { passScore: number; status?: string }[]>();
+    for (const q of quizzes) (byCourse.get(q.courseId) ?? byCourse.set(q.courseId, []).get(q.courseId)!).push(q);
+    return byCourse;
+  }
+
+  // Sum of every lesson's durationMinutes, per course (see lesson-minutes.ts).
+  private async lessonMinutesByCourse() {
+    const [chapters, lessons] = await Promise.all([this.chapterRepo.find(), this.lessonRepo.find()]);
+    return sumLessonMinutesByCourse(chapters, lessons);
   }
 
   async assertCourseMutable(courseId: string): Promise<CourseMeta> {
@@ -607,7 +632,7 @@ export class CoursesService {
     // ในหน้า admin/courses) ทำได้ตรงๆ ผ่าน endpoint นี้ ข้ามเช็คลิสต์ไปเลย —
     // ปิดช่องโหว่นั้นด้วยการบังคับให้ไปทาง POST /courses/:id/publish แทน
     if (status === "ready") {
-      throw new BadRequestException("Ready status may only be set by an approved independent content review");
+      throw new BadRequestException("Ready status may only be set by an approved assigned content review");
     }
     if (status === "published") {
       throw new BadRequestException('เผยแพร่รายวิชาต้องผ่าน POST /courses/:id/publish (ผ่านเช็คลิสต์ความครบถ้วนก่อน) ไม่ใช่ตั้งสถานะตรงๆ');
@@ -716,7 +741,8 @@ export class CoursesService {
     const latestReview = latestReviews[0];
     const validReview = !!latestReview && latestReview.status === "passed" &&
       !!latestReview.reviewerId && latestReview.reviewedBy === latestReview.reviewerId &&
-      latestReview.submittedBy !== latestReview.reviewerId && latestReview.reviewerId !== meta?.ownerUserId &&
+      ((latestReview.submittedBy !== latestReview.reviewerId && latestReview.reviewerId !== meta?.ownerUserId) ||
+        hasAdminSelfReviewEvidence(latestReview)) &&
       isReviewChecklistComplete(latestReview.checklist);
     const releaseVersion = meta && priorPublicationCount > 0 ? this.bumpMinorVersion(meta.version) : meta?.version;
     const releaseCheck = meta && releaseVersion
@@ -725,7 +751,7 @@ export class CoursesService {
 
     const checks: PublishReadinessCheck[] = [
       { key: "objectives", label: "Course objectives and learning outcomes are complete", ok: !!meta?.objectives?.trim() && !!meta?.learningOutcome?.trim() },
-      { key: "reviewed", label: "Assigned independent reviewer approved a complete checklist", ok: meta?.status === "ready" && validReview },
+      { key: "reviewed", label: "Assigned Admin reviewer approved a complete checklist", ok: meta?.status === "ready" && validReview },
       { key: "modules_lessons", label: "Every module contains at least one lesson", ok: everyChapterHasLesson },
       { key: "content_files", label: "Every lesson has published, ready, unexpired content", ok: everyLessonHasValidContent },
       { key: "source_links", label: "Course source links resolve to current, safe source records", ok: validSourceLinks },
@@ -878,7 +904,13 @@ export class CoursesService {
       this.moodle.getCourses(),
     ]);
     const meta = await this.courseMetaRepo.findOneBy({ courseId });
-    return mapMoodleCourse(courses[0], meta ?? undefined, allCourses);
+    const minutes = await this.lessonMinutesByCourse();
+    const quizzes = (await this.quizzesByCourse()).get(String(courses[0].id)) ?? [];
+    return {
+      ...mapMoodleCourse(courses[0], meta ?? undefined, allCourses),
+      passScore: effectivePassScore(meta?.passScore, quizzes),
+      lessonMinutes: minutes.get(String(courses[0].id)) ?? 0,
+    };
   }
 
   async getVisibleCourse(courseId: string, userId?: string, isAdmin = false) {

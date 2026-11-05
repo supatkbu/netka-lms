@@ -1,7 +1,7 @@
 // lib/api.ts
 // Thin fetch wrapper to talk to the NestJS backend (proxied via /api/* in next.config.js)
 
-import { getSession } from "next-auth/react";
+import { getAccessToken, invalidateAccessToken } from "@/lib/session-token";
 
 const BASE = "/api";
 
@@ -39,8 +39,7 @@ function parseErrorWarnings(body: string): string[] | undefined {
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   // Attach the Keycloak access token from the NextAuth session, so the
   // NestJS backend can verify it (see backend/src/auth/keycloak.guard.ts).
-  const session = await getSession();
-  const accessToken = (session as any)?.accessToken;
+  const accessToken = await getAccessToken();
 
   const res = await fetch(`${BASE}${path}`, {
     headers: {
@@ -52,6 +51,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   });
 
   if (!res.ok) {
+    if (res.status === 401) invalidateAccessToken();
     const body = await res.text();
     const err = new Error(parseErrorMessage(body)) as Error & { warnings?: string[] };
     const warnings = parseErrorWarnings(body);
@@ -76,8 +76,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 // PDF as a blob here (same auth attachment as `request`) and handing back an
 // object URL lets the caller open/download it after the fact.
 async function requestBlob(path: string): Promise<Blob> {
-  const session = await getSession();
-  const accessToken = (session as any)?.accessToken;
+  const accessToken = await getAccessToken();
 
   const res = await fetch(`${BASE}${path}`, {
     headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
@@ -95,8 +94,7 @@ async function requestBlob(path: string): Promise<Blob> {
 // would omit the boundary parameter and the backend's FileInterceptor
 // wouldn't be able to parse the body at all.
 async function requestForm<T>(path: string, form: FormData, method: string = "POST"): Promise<T> {
-  const session = await getSession();
-  const accessToken = (session as any)?.accessToken;
+  const accessToken = await getAccessToken();
 
   const res = await fetch(`${BASE}${path}`, {
     method,
@@ -132,6 +130,9 @@ export interface Course {
   endDate?: string;
   level: CourseLevel;
   hours: number;
+  // Sum of the course's lesson durations in minutes (server-computed); the
+  // source of truth for displayed study time, see lib/course-summary.ts.
+  lessonMinutes?: number;
   tag: string;
   passScore: number;
   prerequisiteCourseId?: string;
@@ -448,6 +449,30 @@ export interface CompetencySkill {
   name: string;
 }
 
+// แท็บ "คอร์ส → ทักษะ" (แอดมิน) — GET /skill-mapping/overview
+export type SkillCoverage = "mapped" | "quiz_only" | "none";
+export interface CourseSkillOverviewRow {
+  courseId: string;
+  title: string;
+  product: string | null;
+  level?: string;
+  status: string;
+  mapped: { skillName: string; weight: number }[];
+  quizSkills: { skillName: string; questionCount: number }[];
+  coverage: SkillCoverage;
+}
+export interface ProductSkillOverview {
+  product: string;
+  name?: string;
+  courseCount: number;
+  template: { skillName: string; weight: number }[];
+}
+export interface CourseSkillOverview {
+  courses: CourseSkillOverviewRow[];
+  products: ProductSkillOverview[];
+  totals: { courses: number; mapped: number; quizOnly: number; none: number; publishedWithoutMapping: number };
+}
+
 // Workflow 20 steps 4-5: how much a course counts toward a skill (0-100,
 // meant to sum to 100 across every course weighted for the same skillName).
 export interface CourseSkillWeight {
@@ -679,6 +704,7 @@ export interface Program {
   createdBy?: string;
   createdAt?: string;
   courseCount: number;
+  publishedCourseCount?: number;
 }
 
 export interface LearningTrack {
@@ -983,6 +1009,26 @@ export interface UserGoal {
   weeklyHoursGoal: number;
 }
 
+// Admin "เลือกชุดข้อสอบรายคน" — GET /courses/:id/quiz/sets. setIndex is
+// 0-based (0 = ชุด A); null = no pin, the learner gets the random draw.
+export interface QuizSetLearner {
+  userId: string;
+  userDisplayName?: string;
+  enrollmentStatus: string;
+  assignedSetIndex: number | null;
+  attemptCount: number;
+  lastSetIndex: number | null;
+  lastAttemptedAt: string | null;
+  lastScore: number | null;
+}
+
+export interface QuizSetAssignments {
+  courseId: string;
+  questionsPerSet: number;
+  totalSets: number;
+  learners: QuizSetLearner[];
+}
+
 export interface QuizAttemptRecord {
   quizAttemptId: string;
   userId: string;
@@ -993,25 +1039,9 @@ export interface QuizAttemptRecord {
   attemptedAt: string;
 }
 
-// Mirrors backend/src/quiz/quiz.service.ts's QuizResultRow — one row per
-// course a user has ANY quiz attempt in, with the course title and the SAME
-// effective pass/fail QuizService.submit()/correctAttempt() would report
-// (not just raw latest-attempt data). Powers the admin employee-profile
-// "ผลการสอบ" card and the learner's own results widget on /certificates.
-export interface QuizResultRow {
-  courseId: string;
-  courseTitle: string;
-  courseCode?: string;
-  score: number;
-  passScore: number;
-  passed: boolean;
-  attemptedAt: string;
-  attemptsCount: number;
-}
-
 // Admin "สรุปผลการเรียน/ผลสอบพนักงาน" — one row per employee x enrolled
-// course (GET /admin/learning-results). exam follows the same keepBestScore
-// semantics as QuizResultRow.passed above.
+// course (GET /admin/learning-results). exam honors the course quiz's
+// keepBestScore setting.
 export type LearningStatus = "in-progress" | "passed" | "overdue" | "withdrawn";
 export type LearningExamResult = "passed" | "failed" | "not-attempted";
 
@@ -1043,6 +1073,8 @@ export interface LearningResultRow {
 export interface LearningResultsQuery {
   department?: string;
   courseId?: string;
+  userId?: string;
+  q?: string;
   status?: LearningStatus;
   exam?: LearningExamResult;
   dateField?: "enrolled" | "attempted";
@@ -1052,8 +1084,61 @@ export interface LearningResultsQuery {
 
 export interface LearningResultsResponse {
   rows: LearningResultRow[];
-  summary: { employees: number; enrollments: number; passed: number; inProgress: number; overdue: number; examPassed: number; examFailed: number };
-  options: { departments: string[]; courses: { courseId: string; title: string }[] };
+  summary: { employees: number; enrollments: number; passed: number; inProgress: number; overdue: number; examPassed: number; examFailed: number; attempts: number; attemptsPassed: number; attemptsFailed: number; attemptPassRate: number | null };
+  options: {
+    departments: string[];
+    courses: { courseId: string; title: string }[];
+    employees: { userId: string; name: string; email?: string; department?: string }[];
+  };
+}
+
+export type AnalyticsDateRange = "last-month" | "last-quarter" | "last-year" | "all";
+export interface AnalyticsQuery { dateRange?: AnalyticsDateRange; department?: string }
+export interface AnalyticsKpi { value: number; previous: number | null }
+export type AnalyticsComplianceStatus = "passed" | "overdue" | "due-soon" | "in-progress" | "not-started";
+export type AnalyticsActivityStatus = "active" | "stalled" | "not-started" | "completed" | "no-enrollment";
+export interface AdminAnalytics {
+  generatedAt: string;
+  dateRange: AnalyticsDateRange;
+  department?: string;
+  period: { from: string | null; to: string };
+  options: { departments: string[] };
+  overview: {
+    kpis: Record<
+      "employees" | "activeLearners" | "enrollments" | "completions" | "examAttempts" | "examPassRate" | "avgScore" | "learningHours" | "certificates",
+      AnalyticsKpi
+    >;
+    monthly: { month: string; enrollments: number; completions: number; examAttempts: number; examPasses: number; activeLearners: number; learningHours: number }[];
+    activityMix: Record<AnalyticsActivityStatus, number>;
+  };
+  compliance: {
+    summary: { required: number; passed: number; inProgress: number; notStarted: number; overdue: number; dueSoon: number; rate: number | null };
+    departments: { department: string; employees: number; required: number; passed: number; outstanding: number; overdue: number; notStarted: number; rate: number | null }[];
+    courses: { courseId: string; title: string; required: number; passed: number; overdue: number; rate: number | null }[];
+    items: {
+      userId: string; name: string; department: string; courseId: string; courseTitle: string; mandatory: boolean;
+      dueDate?: string; daysLeft: number | null; status: AnalyticsComplianceStatus; progressPercent: number; lastActivityAt?: string;
+    }[];
+  };
+  courses: {
+    rows: {
+      courseId: string; code?: string; title: string; tag?: string; status: string;
+      learners: number; inProgress: number; passed: number; stalled: number; completionRate: number | null;
+      examTakers: number; attempts: number; passRate: number | null; firstAttemptPassRate: number | null; avgScore: number | null; passScore?: number;
+      chapters: { chapterId: string; title: string; order: number; lessons: number; started: number; completed: number }[];
+      biggestDropChapter?: string; flags: string[];
+    }[];
+    weakSkills: { courseId: string; courseTitle: string; skill: string; subSkill: string; answered: number; wrong: number; wrongRate: number }[];
+    zeroLearnerCount: number;
+  };
+  people: {
+    rows: {
+      userId: string; name: string; email?: string; department: string; position?: string;
+      enrolled: number; inProgress: number; passed: number; overdue: number; requiredOutstanding: number;
+      examAttempts: number; avgScore: number | null; learningHours: number;
+      lastActivityAt?: string; lastSeenAt?: string; activity: AnalyticsActivityStatus;
+    }[];
+  };
 }
 
 function toQueryString(query: object): string {
@@ -1167,6 +1252,24 @@ export interface TeamDashboardSummary {
   productReadiness: { tag: string; passedCount: number; completionRate: number }[];
   learningFunnel: { assigned: number; attempted: number; passed: number };
   healthSummary: Record<MemberHealth, number>;
+  // Exact roster behind the "พนักงานต้องติดตาม" card (watch/at-risk/urgent),
+  // each with only the courses that made them non-normal.
+  watchList?: {
+    userId: string;
+    userDisplayName?: string;
+    position?: string;
+    health: MemberHealth;
+    courses: {
+      courseId: string;
+      courseCode: string;
+      courseTitle: string;
+      health: MemberHealth;
+      progressPercent: number;
+      failedAttempts: number;
+      dueDate?: string;
+      daysOverdue?: number;
+    }[];
+  }[];
   // Group Score (TEAM_GROUP_SCORING_DESIGN.md) — this manager's own team,
   // computed with the exact same shared formula the executive sees for this
   // same team in ExecutiveSummary's managerSummary[]. null = nobody on the
@@ -1174,8 +1277,8 @@ export interface TeamDashboardSummary {
   // not a fake 100 — see design doc §7).
   groupScore: number | null;
   groupScoreModel: "hybrid";
-  passedMemberCount: number; // "X" of "X/Y คนผ่านครบ"
-  mandatoryMemberCount: number; // "Y" of "X/Y คนผ่านครบ"
+  passedMemberCount: number; // "X" of "X/Y คนสถานะปกติ" (no overdue/repeat-fail penalty; NOT "passed every mandatory course")
+  mandatoryMemberCount: number; // "Y" of "X/Y คนสถานะปกติ"
   atRiskMembers: AtRiskMember[];
   individualProgress: {
     enrollmentId: string;
@@ -1192,6 +1295,7 @@ export interface TeamDashboardSummary {
     // แทนที่: เกณฑ์ผ่านวิชา/certificate จริงยังใช้ progressPercent/status เดิม
     weightedOverallProgress: number;
     latestScore?: number;
+    bestScore?: number;
     passScore?: number;
     dueDate?: string;
     type: "self" | "assigned";
@@ -1339,8 +1443,11 @@ export interface SkillEvidence {
   occurredAt: string;
   refType?: string;
   refId?: string;
-  createdAt: string;
-  updatedAt: string;
+  // true = derived at read time from quiz/practical/course/manager data
+  // (Skill Workspace Phase 2), false = a row stored in skill_evidence
+  derived?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface SkillHistoryPoint {
@@ -1361,15 +1468,191 @@ export interface DepartmentSkillRule {
   managerWeight: number;
   mustHave: string[];
   note?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  createdBy?: string;
+  updatedBy?: string;
+}
+
+export type SkillSuggestionSource = "position_target" | "mandatory_course" | "team_learning" | "team_assessed";
+
+export interface SkillSuggestion {
+  skillName: string;
+  sources: SkillSuggestionSource[];
+}
+
+export interface SkillLearningPlanCourse {
+  courseId: string;
+  title: string;
+  level?: string;
+  levelNumber: number; // 101 -> 1 ... 501 -> 5
+  hours?: number;
+  weight: number;
+  status: "passed" | "in-progress" | "overdue" | "not-enrolled";
+  // skill level (L0–L5) after passing this course, by the same rules as the
+  // real level; null when already passed or levels are not visible
+  projectedLevel: number | null;
+}
+
+export type SkillLayer = "core" | "department" | "management" | "role";
+
+export interface SkillLearningPlan {
+  employeeId: string;
+  skillName: string;
+  verificationStatus: "VERIFIED" | "UNVERIFIED" | "POLICY_APPLIED";
+  unavailableReason?: string;
+  targetLevel: number | null;
+  isMustHave: boolean;
+  layer: SkillLayer | null;
+  currentLevel: number | null;
+  managerLevel: number | null;
+  courses: SkillLearningPlanCourse[];
+  projectedIfAllCompleted: number | null;
+}
+
+export interface ProfileSkill {
+  skillName: string;
+  layer: SkillLayer;
+  targetLevel: number;
+}
+
+// Skill Workspace levels (backend skill-score-policy.ts): L0–L5; learning
+// evidence alone reaches at most L3, the latest manager evaluation is final.
+export interface SkillLevel {
+  skillName: string;
+  layer: SkillLayer | null;
+  level: number;
+  targetLevel: number | null;
+  basis: "manager" | "learning" | "none";
+  managerLevel: number | null;
+  learningLevel: number;
+  signals: { quizPercent?: number; courseLevel?: number; practicalPercent?: number; externalLevel?: number };
+  evidenceCount: number;
+  lastEvidenceAt: string | null;
+  stale: boolean;
+  passed: boolean;
+  score: number; // level × 20
+}
+
+export interface SkillLevelSummary {
+  skills: SkillLevel[];
+  passedCount: number;
+  requiredCovered: number;
+  mustHaveMissing: string[];
+  coreMissing: string[];
+  positionMissing?: string[];
+  ready: boolean;
+  windowStart: string;
 }
 
 export interface SkillWorkspaceData {
   employeeId: string;
+  department?: string | null;
+  position?: string | null;
   evidence: SkillEvidence[];
   history: SkillHistoryPoint[];
   isMock: boolean;
-  verificationStatus: "VERIFIED" | "UNVERIFIED";
+  // POLICY_APPLIED only when the employee's department has an admin-approved
+  // department_skill_rules row (and, for an employee viewing themself, after
+  // their manager's first assessment); otherwise UNVERIFIED and scores is null.
+  // department policy, or — when the department has none — the employee's
+  // position Target Levels (skill_target_levels) on their own.
+  verificationStatus: "VERIFIED" | "UNVERIFIED" | "POLICY_APPLIED";
+  policySource?: "department" | "position" | null;
+  policy?: (Omit<DepartmentSkillRule, "id"> & { approvedBy: string | null; approvedAt: string | null }) | null;
+  profileSkills?: ProfileSkill[];
+  scores?: SkillLevelSummary | null;
   unavailableReason?: string;
+}
+
+export interface TeamSkillRow {
+  userId: string;
+  userDisplayName: string;
+  department?: string | null;
+  position?: string | null;
+  verificationStatus: SkillWorkspaceData["verificationStatus"];
+  unavailableReason?: string;
+  ready: boolean | null;
+  skills: { skillName: string; layer: SkillLayer | null; level: number; targetLevel: number | null; passed: boolean; stale: boolean; basis: SkillLevel["basis"] }[];
+}
+
+// แอดมิน: ผลทักษะพนักงานทุกคน (GET /skill-workspace/admin/summary)
+export type SkillSummaryStatus = "ok" | "no_department" | "no_policy";
+export interface SkillSummaryRow {
+  userId: string;
+  name: string;
+  email?: string;
+  department: string | null;
+  position: string | null;
+  status: SkillSummaryStatus;
+  reason?: string;
+  ready: boolean | null;
+  atTarget: number;
+  profileSize: number;
+  avgLevel: number | null;
+  managerAssessed: boolean;
+  evidenceCount: number;
+  mustHaveMissing: string[];
+  missingSkills: string[];
+  skills: { skillName: string; layer: SkillLayer | null; level: number; targetLevel: number | null; passed: boolean; basis: string }[];
+}
+
+// คอร์ส → ทักษะที่ได้เมื่อเรียนผ่าน (Skill Mapping + แท็กทักษะของข้อสอบ)
+export interface CourseSkillGrant {
+  skillName: string;
+  via: ("mapping" | "quiz")[];
+  questionCount: number;
+}
+export interface CourseSkillEntry {
+  courseId: string;
+  title: string;
+  level?: string;
+  hours?: number;
+  skills: CourseSkillGrant[];
+}
+export type LearnedCourseStatus = "passed" | "in-progress" | "overdue";
+export interface LearnedCourse extends CourseSkillEntry {
+  status: LearnedCourseStatus;
+  progressPercent?: number;
+  updatedAt: string;
+}
+export interface SkillLearningMapData {
+  employeeId: string;
+  department: string | null;
+  levelsVisible: boolean;
+  unavailableReason?: string;
+  // ระดับจากผลการเรียนล้วน (คอร์ส/แบบทดสอบ/งานปฏิบัติ, สูงสุด L3) — null = ยังไม่เปิดให้เห็น
+  learnedSkills: {
+    skillName: string;
+    learningLevel: number | null;
+    level: number | null;
+    targetLevel: number | null;
+    signals: { quizPercent?: number; courseLevel?: number; practicalPercent?: number; externalLevel?: number };
+    sources: string[];
+  }[];
+  courses: LearnedCourse[];
+  skillsGained: { skillName: string; fromCourses: string[]; level: number | null }[];
+  missing: {
+    skillName: string;
+    layer: SkillLayer;
+    targetLevel: number;
+    level: number | null;
+    courses: { courseId: string; title: string; level?: string; hours?: number; via: ("mapping" | "quiz")[]; status: LearnedCourseStatus | "not-enrolled" }[];
+  }[];
+}
+export interface SkillSummaryResponse {
+  generatedAt: string;
+  totals: { employees: number; ok: number; noDepartment: number; noPolicy: number; ready: number };
+  departmentsWithoutPolicy: string[];
+  rows: SkillSummaryRow[];
+}
+
+export interface DepartmentSkillOverview {
+  department: string;
+  policyApproved: boolean;
+  memberCount: number;
+  assessedCount: number;
+  skills: { skillName: string; layer: SkillLayer | null; targetLevel: number | null; atTarget: number; atL3: number; withEvidence: number; atRisk: boolean }[];
 }
 
 export interface ExecutiveSummary {
@@ -1381,7 +1664,19 @@ export interface ExecutiveSummary {
   activeLearners: { active: number; total: number };
   mandatoryCompliance: { rate: number; notPassed: number };
   assessmentPassRate: number;
+  firstAttemptPassRate: number;
   overdueLearners: number;
+  // Exact roster behind overdueLearners (one entry per person) — shown when
+  // the executive clicks the "ผู้เรียนที่เกินกำหนด" card.
+  overdueLearnerList?: {
+    userId: string;
+    name: string;
+    department?: string;
+    managerName?: string;
+    accountDeleted?: boolean;
+    excludedFromReports?: boolean;
+    courses: { courseId: string; title: string; dueDate: string; daysOverdue: number }[];
+  }[];
   certification: { active: number; expiring: number; expired: number };
   departmentPerformance: {
     department: string;
@@ -1452,6 +1747,29 @@ export interface ExecutiveSummary {
   }[];
   learningFunnel: { assigned: number; attempted: number; passed: number };
   alerts: { severity: "critical" | "warning"; message: string }[];
+}
+
+// Read-only summary for the v2 admin home (GET /admin/overview).
+export interface AdminOverview {
+  generatedAt: string;
+  queue: {
+    overduePeople: number;
+    topicsOverSla: number;
+    usersWithoutCourses: number;
+    draftCourses: number;
+    pendingEnrollmentRequests: number;
+    practicalToReview: number;
+    /** PDPA data-subject requests still pending or in progress (legal response deadline). */
+    pendingPdpaRequests: number;
+  };
+  health: {
+    duplicateUsers: { name: string; count: number; userIds: string[] }[];
+    unflaggedTestAccounts: { userId: string; name: string }[];
+    programsWithoutCourses: { programId: string; name: string }[];
+    tracksWithMissingCodes: { trackId: string; name: string; missingCodes: string[] }[];
+    employeesWithoutManager: { userId: string; name: string }[];
+  };
+  pipeline: Record<"draft" | "review" | "needs_revision" | "ready" | "published", number>;
 }
 
 export interface ExecutiveAlertSettings {
@@ -1563,6 +1881,12 @@ export type DocumentType =
   | "Course Slide";
 export type ContentLanguage = "TH" | "EN" | "TH+EN";
 export type ContentStatus = "ready" | "need_review" | "error";
+// "learner" = visible to every enrolled learner once published (the only
+// behavior that existed before this field). "facilitator_only" hides the
+// row from ordinary learners regardless of published/isFreePreview — admin
+// only for now (see backend content-file.entity.ts's ContentVisibility
+// comment for the full reasoning on that call).
+export type ContentVisibility = "learner" | "facilitator_only";
 
 export interface ContentFile {
   contentFileId: string;
@@ -1597,6 +1921,7 @@ export interface ContentFile {
   isFreePreview: boolean;
   requireReadAcknowledgment: boolean;
   published: boolean;
+  visibility: ContentVisibility;
   uploadedBy?: string;
   uploadedAt: string;
 }
@@ -1883,7 +2208,7 @@ export interface DiscussionExecutiveInsights {
   topFrequentTopics: { topicId: string; title: string; viewCount: number }[];
   topSkillGaps: { skill: string; count: number }[];
   topProductIssues: { product: string; count: number }[];
-  avgResponseHours: number;
+  avgResponseHours: number | null;
   topContributors: { userId: string; displayName?: string; count: number }[];
 }
 
@@ -2264,17 +2589,20 @@ export const api = {
       request<QuizAttemptRecord[]>(`/quiz-attempts?userId=${userId}&courseId=${courseId}`),
     correct: (attemptId: string, data: { score?: number; passed?: boolean }) =>
       request<QuizAttemptRecord>(`/quiz-attempts/${attemptId}`, { method: "PATCH", body: JSON.stringify(data) }),
-    // "ผลการสอบ" — richer companion to forUserCourse/the bare best-score map
-    // (none of that has course titles or a pass/fail flag): one row per
-    // course this user has ANY quiz attempt in. Self-or-admin on the
-    // backend (see QuizAttemptsController.getResults) — a learner can read
-    // their own via this same call, an admin can read anyone's.
-    results: (userId: string) => request<QuizResultRow[]>(`/quiz-attempts/${encodeURIComponent(userId)}/results`),
-    downloadResultsPdf: (userId: string) => requestBlob(`/quiz-attempts/${encodeURIComponent(userId)}/results/pdf`),
+    setAssignments: (courseId: string) => request<QuizSetAssignments>(`/courses/${courseId}/quiz/sets`),
+    assignSet: (courseId: string, userId: string, setIndex: number | null) =>
+      request<{ userId: string; courseId: string; assignedSetIndex: number | null }>(
+        `/courses/${courseId}/quiz/sets/${encodeURIComponent(userId)}`,
+        { method: "PUT", body: JSON.stringify({ setIndex }) }
+      ),
   },
   learningResults: {
     list: (query: LearningResultsQuery) => request<LearningResultsResponse>(`/admin/learning-results${toQueryString(query)}`),
     exportXlsx: (query: LearningResultsQuery) => requestBlob(`/admin/learning-results/export${toQueryString(query)}`),
+  },
+  analytics: {
+    get: (query: AnalyticsQuery) => request<AdminAnalytics>(`/admin/analytics${toQueryString(query)}`),
+    exportXlsx: (query: AnalyticsQuery) => requestBlob(`/admin/analytics/export${toQueryString(query)}`),
   },
   notifications: {
     forUser: (userId: string) =>
@@ -2358,6 +2686,7 @@ export const api = {
       learningOutcome?: string;
     }) => request<{ id: number; shortname: string }>("/courses", { method: "POST", body: JSON.stringify(data) }),
     listAllCourses: () => request<Course[]>("/courses/admin"),
+    overview: () => request<AdminOverview>("/admin/overview"),
     updateCourseDetails: (
       courseId: string,
       data: {
@@ -2564,6 +2893,8 @@ export const api = {
     downloadSubtitle: (contentFileId: string) => requestBlob(`/content-files/${contentFileId}/subtitle`),
     setPublished: (contentFileId: string, published: boolean) =>
       request<ContentFile>(`/content-files/${contentFileId}/publish`, { method: "PATCH", body: JSON.stringify({ published }) }),
+    setVisibility: (contentFileId: string, visibility: ContentVisibility) =>
+      request<ContentFile>(`/content-files/${contentFileId}/visibility`, { method: "PATCH", body: JSON.stringify({ visibility }) }),
     acknowledge: (contentFileId: string) =>
       request<{ ackId: string; contentFileId: string; userId: string; acknowledgedAt: string }>(
         `/content-files/${contentFileId}/acknowledge`,
@@ -2777,6 +3108,12 @@ export const api = {
         method: "PUT",
         body: JSON.stringify({ weights }),
       }),
+    overview: () => request<CourseSkillOverview>("/skill-mapping/overview"),
+    setProductTemplate: (product: string, weights: { skillName: string; weight: number }[]) =>
+      request<unknown>(`/skill-mapping/products/${encodeURIComponent(product)}/template`, {
+        method: "PUT",
+        body: JSON.stringify({ weights }),
+      }),
     getTotalForSkill: (skillName: string) =>
       request<{ skillName: string; total: number }>(`/skill-mapping/skills/${encodeURIComponent(skillName)}/total`),
   },
@@ -2810,7 +3147,7 @@ export const api = {
   },
   permissions: {
     listUsers: () =>
-      request<{ userId: string; userDisplayName: string; roleTier: RoleTier; enabled: boolean; online: boolean }[]>(
+      request<{ userId: string; userDisplayName: string; roleTier: RoleTier; roles: RoleTier[]; enabled: boolean; online: boolean }[]>(
         "/permissions/users"
       ),
     getEffective: (userId: string, roleTier: RoleTier) =>
@@ -2975,6 +3312,8 @@ export const api = {
       // Workflow 33 ขั้นตอน "ซ่อนหรือลบ" — the topic-level counterpart to hideReply/restoreReply above
       hideTopic: (id: string, reason: string, actedByDisplayName?: string) =>
         request<void>(`/discussion/topics/${id}/hide`, { method: "POST", body: JSON.stringify({ reason, actedByDisplayName }) }),
+      deleteTopic: (id: string, reason: string, actedByDisplayName?: string) =>
+        request<void>(`/discussion/topics/${id}`, { method: "DELETE", body: JSON.stringify({ reason, actedByDisplayName }) }),
       restoreTopic: (id: string, reason: string, actedByDisplayName?: string) =>
         request<void>(`/discussion/topics/${id}/restore`, { method: "POST", body: JSON.stringify({ reason, actedByDisplayName }) }),
       suspendUser: (userId: string, reason: string, suspendedByDisplayName?: string, days?: number) =>
@@ -3160,17 +3499,30 @@ export const api = {
   },
   // Skill Workspace (/admin/skill-workspace) — real endpoints backed by
   // skill_evidence/skill_history/department_skill_rules (backend/src/skill-workspace).
-  // skill_evidence stays empty until a real evidence source is wired up, but
-  // getWorkspace's history now also folds in manager_skill_evaluations
-  // (SkillWorkspaceService.listHistory) so admin sees evaluations recorded
-  // either here or from /manager/members. recordAssessment is called from
-  // the admin page's own "บันทึกผลประเมินทักษะ" form.
+  // evidence = stored skill_evidence rows + evidence derived at read time from
+  // quiz/practical/course-completion/manager-evaluation data; history also
+  // folds in manager_skill_evaluations. Scores are computed only under an
+  // admin-approved department policy (rules endpoints below).
   skillWorkspace: {
+    learningMap: (employeeId: string) => request<SkillLearningMapData>(`/skill-workspace/${employeeId}/learning-map`),
+    courseSkills: () => request<CourseSkillEntry[]>("/skill-workspace/course-skills"),
+    adminSummary: () => request<SkillSummaryResponse>("/skill-workspace/admin/summary"),
+    exportAdminSummary: () => requestBlob("/skill-workspace/admin/summary/export"),
     getWorkspace: (employeeId: string) => request<SkillWorkspaceData>(`/skill-workspace/${employeeId}`),
     recordAssessment: (employeeId: string, data: { skillName: string; score: number; comment?: string }) =>
       request<ManagerSkillEvaluation>(`/skill-workspace/${employeeId}/assessments`, { method: "POST", body: JSON.stringify(data) }),
     listRules: () => request<DepartmentSkillRule[]>("/skill-workspace/rules"),
     upsertRule: (department: string, data: Partial<DepartmentSkillRule>) =>
       request<DepartmentSkillRule>(`/skill-workspace/rules/${encodeURIComponent(department)}`, { method: "PUT", body: JSON.stringify(data) }),
+    team: (managerId?: string) =>
+      request<TeamSkillRow[]>(`/skill-workspace/team${managerId ? `?managerId=${encodeURIComponent(managerId)}` : ""}`),
+    departmentOverview: (department: string) =>
+      request<DepartmentSkillOverview>(`/skill-workspace/departments/${encodeURIComponent(department)}/overview`),
+    learningPlan: (employeeId: string, skillName: string) =>
+      request<SkillLearningPlan>(`/skill-workspace/${employeeId}/learning-plan/${encodeURIComponent(skillName)}`),
+    suggestedSkills: (department: string) =>
+      request<SkillSuggestion[]>(`/skill-workspace/rules/${encodeURIComponent(department)}/suggested-skills`),
+    deleteRule: (department: string) =>
+      request<{ deleted: boolean }>(`/skill-workspace/rules/${encodeURIComponent(department)}`, { method: "DELETE" }),
   },
 };

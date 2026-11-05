@@ -1,10 +1,13 @@
-import { Body, Controller, ForbiddenException, Get, Param, Post, Put, Query, Req } from "@nestjs/common";
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Post, Put, Query, Req, Res } from "@nestjs/common";
+import { Response } from "express";
 import { IsArray, IsNotEmpty, IsNumber, IsOptional, IsString, Max, Min } from "class-validator";
 import { Roles } from "../auth/roles.guard";
 import { Permission } from "../permissions/permission.guard";
 import { SkillWorkspaceService } from "./skill-workspace.service";
 import { SkillEvaluationService } from "../skill-evaluation/skill-evaluation.service";
 import { SKILL_PERM } from "./skill-permissions";
+import { SkillSuggestionService } from "./skill-suggestion.service";
+import { SkillWorkspaceSummaryService } from "./skill-workspace-summary.service";
 import { assertSkillSemantic } from "../competency/skill-semantics";
 
 class RecordAssessmentDto {
@@ -42,14 +45,109 @@ class UpsertRuleDto {
 // PUT  /skill-workspace/rules/:department         — แก้เกณฑ์รายแผนก (skill.manage_rules, admin)
 @Controller("skill-workspace")
 export class SkillWorkspaceController {
-  constructor(private readonly service: SkillWorkspaceService, private readonly evaluations: SkillEvaluationService) {}
+  constructor(
+    private readonly service: SkillWorkspaceService,
+    private readonly evaluations: SkillEvaluationService,
+    private readonly suggestions: SkillSuggestionService,
+    private readonly summaries: SkillWorkspaceSummaryService
+  ) {}
+
+  // "rules" routes must be declared before ":employeeId" — Nest/Express match in
+  // declaration order, so GET /skill-workspace/rules would otherwise be caught
+  // by getWorkspace("rules") and listRules would never run.
+  @Get("rules")
+  @Roles("admin")
+  @Permission(SKILL_PERM.MANAGE_RULES)
+  listRules() {
+    return this.service.listRules();
+  }
+
+  // ทักษะที่เกี่ยวกับแผนก/ทีมนี้จริง — ใช้เป็นตัวเลือกแนะนำของ "ทักษะบังคับ"
+  @Get("rules/:department/suggested-skills")
+  @Roles("admin")
+  @Permission(SKILL_PERM.MANAGE_RULES)
+  suggestedSkills(@Param("department") department: string) {
+    return this.suggestions.suggestForDepartment(department);
+  }
+
+  @Put("rules/:department")
+  @Roles("admin")
+  @Permission(SKILL_PERM.MANAGE_RULES)
+  upsertRule(@Param("department") department: string, @Body() dto: UpsertRuleDto, @Req() req: any) {
+    return this.service.upsertRule(department, dto, req.user?.sub);
+  }
+
+  // ถอนการอนุมัตินโยบายของแผนก — คะแนนรวมของแผนกนั้นหยุดแสดงทันที
+  @Delete("rules/:department")
+  @Roles("admin")
+  @Permission(SKILL_PERM.MANAGE_RULES)
+  deleteRule(@Param("department") department: string, @Req() req: any) {
+    return this.service.deleteRule(department, req.user?.sub);
+  }
+
+  // แอดมิน: ผลทักษะพนักงานทุกคนในตารางเดียว + export .xlsx (ต้องอยู่ก่อน ":employeeId")
+  @Get("admin/summary")
+  @Roles("admin")
+  adminSummary() {
+    return this.summaries.summary();
+  }
+
+  @Get("admin/summary/export")
+  @Roles("admin")
+  async exportSummary(@Res() res: Response) {
+    const wb = await this.summaries.buildWorkbook();
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", `attachment; filename="skill-results-${stamp}.xlsx"`);
+    await wb.xlsx.write(res);
+    res.end();
+  }
+
+  // หัวหน้างาน: heatmap ระดับทักษะของลูกทีมตัวเอง (admin ส่ง ?managerId= ดูทีมใครก็ได้)
+  @Get("team")
+  @Roles("manager", "admin")
+  teamOverview(@Query("managerId") managerId: string | undefined, @Req() req: any) {
+    const isAdmin = (req.user?.roles ?? []).includes("admin");
+    return this.service.teamOverview(isAdmin && managerId ? managerId : req.user?.sub);
+  }
+
+  // หัวหน้าแผนก/ผู้บริหาร: ภาพรวมแผนก (จำนวนคนต่อทักษะ ไม่เปิดรายบุคคล) + ทักษะเสี่ยง
+  @Get("departments/:department/overview")
+  @Roles("executive", "admin")
+  departmentOverview(@Param("department") department: string) {
+    return this.service.departmentOverview(department);
+  }
+
+  // คอร์สที่เผยแพร่แล้ว → ทักษะที่ได้เมื่อเรียนผ่าน (ข้อมูลแคตตาล็อก ทุกคนที่ login ดูได้)
+  @Get("course-skills")
+  courseSkills() {
+    return this.service.courseSkillCatalog();
+  }
+
+  @Get(":employeeId/learning-map")
+  async learningMap(@Param("employeeId") employeeId: string, @Req() req: any) {
+    if (!(await this.service.canView(req.user?.sub, req.user?.roles, employeeId))) {
+      throw new ForbiddenException("ดู Skill Profile ได้เฉพาะของตัวเอง, ของทีม (หัวหน้างาน), หรือ admin เท่านั้น");
+    }
+    return this.service.learningMap(employeeId, { callerId: req.user?.sub, callerRoles: req.user?.roles });
+  }
 
   @Get(":employeeId")
   async getWorkspace(@Param("employeeId") employeeId: string, @Req() req: any) {
     if (!(await this.service.canView(req.user?.sub, req.user?.roles, employeeId))) {
       throw new ForbiddenException("ดู Skill Profile ได้เฉพาะของตัวเอง, ของทีม (หัวหน้างาน), หรือ admin เท่านั้น");
     }
-    return this.service.getWorkspace(employeeId);
+    return this.service.getWorkspace(employeeId, { callerId: req.user?.sub, callerRoles: req.user?.roles });
+  }
+
+  // แผนการเรียนรู้ของทักษะเดียว (ทักษะที่เลือกบนเรดาร์ หรือทักษะที่อยากเพิ่ม) —
+  // สิทธิ์เดียวกับการดู workspace
+  @Get(":employeeId/learning-plan/:skillName")
+  async learningPlan(@Param("employeeId") employeeId: string, @Param("skillName") skillName: string, @Req() req: any) {
+    if (!(await this.service.canView(req.user?.sub, req.user?.roles, employeeId))) {
+      throw new ForbiddenException("ดู Skill Profile ได้เฉพาะของตัวเอง, ของทีม (หัวหน้างาน), หรือ admin เท่านั้น");
+    }
+    return this.service.learningPlan(employeeId, skillName, { callerId: req.user?.sub, callerRoles: req.user?.roles });
   }
 
   @Post(":employeeId/assessments")
@@ -69,21 +167,9 @@ export class SkillWorkspaceController {
       score: dto.score,
       comment: dto.comment,
     });
-    await this.service.recordHistory(employeeId, dto.skillName, dto.score, "manager_assessment");
+    // ไม่เขียน skill_history ซ้ำที่นี่ — listHistory ผสม manager_skill_evaluations
+    // เข้ามาตอนอ่านอยู่แล้ว เขียนสองที่จะทำให้ผลประเมินเดียวแสดงซ้ำ 2 แถว
     return evaluation;
   }
 
-  @Get("rules")
-  @Roles("admin")
-  @Permission(SKILL_PERM.MANAGE_RULES)
-  listRules() {
-    return this.service.listRules();
-  }
-
-  @Put("rules/:department")
-  @Roles("admin")
-  @Permission(SKILL_PERM.MANAGE_RULES)
-  upsertRule(@Param("department") department: string, @Body() dto: UpsertRuleDto, @Req() req: any) {
-    return this.service.upsertRule(department, dto, req.user?.sub);
-  }
 }

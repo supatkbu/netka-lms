@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Target, Trash2 } from "lucide-react";
 import { api, CompetencySkill, RoleTierDefinition, SkillTargetLevel } from "@/lib/api";
+import { scoreToLevelText } from "@/components/skills/levels";
 
 // Workflow 21 ("การคำนวณ Skill Gap") ขั้นตอน "เปรียบเทียบกับ Target Level" —
 // ก่อนหน้านี้ไม่มีหน้าให้ admin ตั้งเป้าหมายระดับทักษะต่อตำแหน่งเลย
@@ -68,8 +69,8 @@ export default function AdminSkillTargetsPage() {
         <div className="text-xl font-bold text-ink">ตั้ง Target Level ทักษะต่อตำแหน่ง</div>
       </div>
       <div className="text-[12.5px] text-muted mb-6">
-        กำหนดระดับทักษะเป้าหมาย (0-100) ต่อคู่ตำแหน่ง+ทักษะ — Skill Gap Engine (Workflow 21) จะใช้ค่านี้เทียบกับ
-        Proficiency Score จริงของพนักงานแต่ละคน แทนค่าเริ่มต้น 70% ที่ใช้เมื่อยังไม่ได้ตั้งค่า
+        กำหนดระดับทักษะเป้าหมาย (0-100) ต่อคู่ตำแหน่ง+ทักษะ — ระบบวิเคราะห์ช่องว่างทักษะจะใช้ค่านี้เทียบกับ
+        คะแนนความชำนาญจริงของพนักงานแต่ละคน แทนค่าเริ่มต้น 70% ที่ใช้เมื่อยังไม่ได้ตั้งค่า
       </div>
 
       <div className="rounded-xl border border-gray-200 p-4 mb-6">
@@ -106,7 +107,7 @@ export default function AdminSkillTargetsPage() {
               className="rounded-lg border border-gray-200 px-3 py-2 text-[13px]"
               style={{ width: 90 }}
             />
-            <span className="text-[12px] text-muted">%</span>
+            <span className="text-[12px] text-muted">% ({scoreToLevelText(targetLevel)})</span>
           </div>
         </div>
         {error && <div className="text-[12px] text-red mb-2">{error}</div>}
@@ -132,7 +133,7 @@ export default function AdminSkillTargetsPage() {
                 <div key={t.targetId} className="flex items-center justify-between gap-2">
                   <span className="text-[12px] text-ink">{t.skillName}</span>
                   <div className="flex items-center gap-2">
-                    <span className="text-[12px] font-semibold text-teal">{t.targetLevel}%</span>
+                    <span className="text-[12px] font-semibold text-teal">{t.targetLevel}% <span className="text-muted font-normal">({scoreToLevelText(t.targetLevel)})</span></span>
                     <button onClick={() => handleRemove(t.targetId)} aria-label={`ลบ Target Level ทักษะ ${t.skillName}`}>
                       <Trash2 size={13} className="text-red" />
                     </button>
