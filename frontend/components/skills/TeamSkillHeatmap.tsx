@@ -59,7 +59,7 @@ export function TeamSkillHeatmap({ rows, onSelect }: { rows: TeamSkillRow[]; onS
                   </th>
                   {skillNames.map((name) => {
                     const s = bySkill.get(name);
-                    if (!s) return <td key={name} className="text-center text-gray-300">·</td>;
+                    if (!s) return <td key={name} className="text-center text-gray-500">·</td>;
                     return (
                       <td key={name} className="p-0.5 text-center">
                         <div
