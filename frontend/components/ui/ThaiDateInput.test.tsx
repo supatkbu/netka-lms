@@ -15,6 +15,20 @@ describe("formatThaiDate", () => {
 });
 
 describe("ThaiDateInput", () => {
+  it("opens the native picker from the visible calendar button", () => {
+    const showPicker = vi.fn();
+    Object.defineProperty(HTMLInputElement.prototype, "showPicker", {
+      configurable: true,
+      value: showPicker,
+    });
+
+    render(<ThaiDateInput aria-label="วันครบกำหนด" value="" onChange={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "เปิดปฏิทิน" }));
+
+    expect(showPicker).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText("วันครบกำหนด")).toHaveFocus();
+  });
+
   it("displays the Thai-format date while keeping an ISO value on the real input", () => {
     render(<ThaiDateInput aria-label="วันเริ่ม" value="2026-10-19" onChange={() => {}} />);
     expect(screen.getByText("19/10/2569")).toBeInTheDocument();
