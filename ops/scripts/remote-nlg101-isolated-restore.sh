@@ -10,8 +10,9 @@ mkdir -p "$backup_dir"
 install -m 600 "$src" "$dest"
 sha256sum "$dest" > "$backup_dir/reporting-before.dump.sha256"
 docker rm -f "$name" >/dev/null 2>&1 || true
+rpw=$(openssl rand -hex 16)  # throwaway password for the --network none restore-test container
 docker run -d --name "$name" --network none \
-  -e POSTGRES_USER=lms -e POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
+  -e POSTGRES_USER=lms -e POSTGRES_PASSWORD="$rpw" \
   -e POSTGRES_DB=lms_reporting "$pg_image" >/dev/null
 cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
