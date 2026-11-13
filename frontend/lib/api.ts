@@ -2824,6 +2824,14 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ userId, courseId, watchPercent }),
       }),
+    // Round 2: server says whether this learner passed/was certified in the course before.
+    getSkipEligibility: (userId: string, courseId: string) =>
+      request<{ eligible: boolean }>(`/lessons/skip-eligibility?userId=${userId}&courseId=${courseId}`),
+    markLessonPreviouslyCompleted: (lessonId: string, userId: string, courseId: string) =>
+      request<{ completed: boolean; blockedReason?: string }>(`/lessons/${lessonId}/mark-previously-completed`, {
+        method: "POST",
+        body: JSON.stringify({ userId, courseId }),
+      }),
     // Workflow 26 (การอ่านเอกสาร)
     recordDocumentOpen: (contentFileId: string, userId: string, lessonId: string, courseId: string) =>
       request<DocumentReadProgress>(`/content-files/${contentFileId}/open`, {

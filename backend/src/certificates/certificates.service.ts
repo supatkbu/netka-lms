@@ -194,6 +194,14 @@ export class CertificatesService {
     }));
   }
 
+  // True when this user has EVER been issued a certificate for the course —
+  // revoked rows count (revokeForCourseReset only soft-flags them), which is
+  // exactly what lets a round-2 learner be recognised as "completed this
+  // course before" after a reset has wiped their lesson progress.
+  async hasEverCertified(userId: string, courseId: string): Promise<boolean> {
+    return (await this.repo.count({ where: { userId, courseId } })) > 0;
+  }
+
   async findOne(certificateId: string): Promise<Certificate> {
     const cert = await this.repo.findOneBy({ certificateId });
     if (!cert) throw new NotFoundException("Certificate not found");
