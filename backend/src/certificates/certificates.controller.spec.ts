@@ -7,6 +7,7 @@ describe("CertificatesController authorization", () => {
   const service = {
     findForUser: jest.fn(),
     listPendingApprovalsForUser: jest.fn(),
+    listPendingApprovals: jest.fn(),
     approve: jest.fn(),
   } as any;
   const controller = new CertificatesController(service);
@@ -69,5 +70,30 @@ describe("CertificatesController authorization", () => {
   it("findPendingApprovalsForUser() delegates straight through to the service", () => {
     controller.findPendingApprovalsForUser("employee-9");
     expect(service.listPendingApprovalsForUser).toHaveBeenCalledWith("employee-9");
+  });
+
+  // Central admin queue (admin menu "อนุมัติใบประกาศ"): lists every learner
+  // waiting for approval, so it must stay admin-only like the approve action.
+  it("requires admin role before the central pending-approvals queue can be read", () => {
+    const reflector = new Reflector();
+    const guard = new RolesGuard(reflector);
+    const context = {
+      getHandler: () => controller.findPendingApprovals,
+      getClass: () => CertificatesController,
+      switchToHttp: () => ({ getRequest: () => ({ user: { sub: "manager", roles: ["manager"] } }) }),
+    } as any;
+    expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
+    expect(service.listPendingApprovals).not.toHaveBeenCalled();
+
+    const adminContext = {
+      ...context,
+      switchToHttp: () => ({ getRequest: () => ({ user: { sub: "admin", roles: ["admin"] } }) }),
+    } as any;
+    expect(guard.canActivate(adminContext)).toBe(true);
+  });
+
+  it("findPendingApprovals() delegates straight through to the service", () => {
+    controller.findPendingApprovals();
+    expect(service.listPendingApprovals).toHaveBeenCalledTimes(1);
   });
 });

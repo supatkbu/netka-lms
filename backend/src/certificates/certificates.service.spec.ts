@@ -72,6 +72,18 @@ describe("CertificatesService — admin-approval-gated certificate issuance", ()
     });
   });
 
+  describe("listPendingApprovals (central admin queue)", () => {
+    it("returns only pending rows, oldest eligibility first", async () => {
+      const rows = [{ approvalId: "a1", status: "pending" }, { approvalId: "a2", status: "pending" }];
+      approvalRepo.find.mockResolvedValue(rows);
+
+      const result = await service.listPendingApprovals();
+
+      expect(result).toBe(rows);
+      expect(approvalRepo.find).toHaveBeenCalledWith({ where: { status: "pending" }, order: { eligibleAt: "ASC" } });
+    });
+  });
+
   describe("hasPendingOrIssued", () => {
     it("is true when a real, non-revoked certificate already exists", async () => {
       repo.findOneBy.mockResolvedValue({ certificateId: "cert-1" });

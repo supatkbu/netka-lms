@@ -148,6 +148,10 @@ export class CertificatesService {
     return this.approvalRepo.find({ where: { userId, status: "pending" }, order: { eligibleAt: "ASC" } });
   }
 
+  listPendingApprovals(): Promise<CertificateApproval[]> {
+    return this.approvalRepo.find({ where: { status: "pending" }, order: { eligibleAt: "ASC" } });
+  }
+
   // The actual approval action — the ONLY place issue() is called from now.
   // Reuses issue() exactly as-is (cert numbering/verification code/PDF
   // generation are all untouched), then marks this approval row as

@@ -3048,6 +3048,7 @@ export const api = {
     // the backend — same enforcement boundary as forPreview above.
     pendingApprovalsForUser: (userId: string) =>
       request<CertificateApproval[]>(`/certificates/pending-approvals/${encodeURIComponent(userId)}`),
+    pendingApprovals: () => request<CertificateApproval[]>("/certificates/pending-approvals"),
     approve: (approvalId: string) =>
       request<Certificate>(`/certificates/approvals/${encodeURIComponent(approvalId)}/approve`, { method: "POST" }),
   },
