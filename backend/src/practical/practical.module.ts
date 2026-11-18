@@ -435,7 +435,9 @@ export class PracticalService {
     if (!attempts.some((a) => a.passed)) return;
     if (await this.hasUnpassedRequiredPractical(userId, courseId)) return;
     if (await this.hasIncompleteRelocatedWorkshop(userId, courseId)) return;
-    if (quiz.requireManagerApproval && !(await this.managerEvalRepo.findOneBy({ userId, courseId }))) return;
+    // Manager assessment is evidence for development reporting, not a
+    // certificate gate. Once quiz/practical requirements pass, admin owns
+    // the final issuance decision through CertificateApproval.
     // 2026-08-26: no longer issues a real certificate directly — records
     // eligibility for admin approval instead (see
     // CertificatesService.recordPendingApproval/.approve()). hasPendingOrIssued

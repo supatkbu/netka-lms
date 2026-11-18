@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDueDateLabel, formatScoreDisplay } from "./page";
+import { formatDueDateLabel, formatScoreDisplay } from "@/lib/dashboard-formatters";
 import { getCourseCardCtaLabel, getOverviewDueLabel, LEVEL_LABEL } from "@/components/CourseCard";
 
 describe("dashboard formatting", () => {
