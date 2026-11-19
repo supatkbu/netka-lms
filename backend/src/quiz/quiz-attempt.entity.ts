@@ -43,6 +43,23 @@ export class QuizAttempt {
   @Column({ type: "jsonb", nullable: true })
   skillBreakdown: { skill: string; subSkill: string; correct: boolean; weight?: number }[] | null;
 
+  // Per-question snapshot of every presented question (text, choices, what
+  // the learner picked, correct answer) so an admin can review the attempt
+  // item by item even after the quiz is edited. Null for attempts made
+  // before this existed — those cannot be reconstructed.
+  @Column({ type: "jsonb", nullable: true })
+  answerDetail:
+    | {
+        no: number;
+        questionText: string;
+        choices: string[];
+        selectedIndex: number | null;
+        correctIndex: number;
+        correct: boolean;
+        points: number;
+      }[]
+    | null;
+
   // How many times the learner's browser tab/window lost focus while this
   // attempt was in progress (see frontend's visibilitychange/blur listener,
   // armed only between opening the quiz and submitting it) — a soft

@@ -173,6 +173,12 @@ export class QuizAttemptsController {
     return this.service.getAttemptsForUserCourse(userId, courseId);
   }
 
+  @Get(":attemptId/detail")
+  @Roles("admin")
+  getAttemptDetail(@Param("attemptId") attemptId: string) {
+    return this.service.getAttemptDetail(attemptId);
+  }
+
   @Patch(":attemptId")
   @Roles("admin")
   correctAttempt(@Param("attemptId") attemptId: string, @Body() dto: CorrectAttemptDto) {

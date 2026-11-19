@@ -1029,6 +1029,25 @@ export interface QuizSetAssignments {
   learners: QuizSetLearner[];
 }
 
+export interface QuizAttemptDetail {
+  quizAttemptId: string;
+  userId: string;
+  courseId: string;
+  score: number;
+  passed: boolean;
+  attemptedAt: string;
+  detailAvailable: boolean;
+  items: {
+    no: number;
+    questionText: string;
+    choices: string[];
+    selectedIndex: number | null;
+    correctIndex: number;
+    correct: boolean;
+    points: number;
+  }[];
+}
+
 export interface QuizAttemptRecord {
   quizAttemptId: string;
   userId: string;
@@ -2587,6 +2606,7 @@ export const api = {
   quizAttempts: {
     forUserCourse: (userId: string, courseId: string) =>
       request<QuizAttemptRecord[]>(`/quiz-attempts?userId=${userId}&courseId=${courseId}`),
+    detail: (attemptId: string) => request<QuizAttemptDetail>(`/quiz-attempts/${attemptId}/detail`),
     correct: (attemptId: string, data: { score?: number; passed?: boolean }) =>
       request<QuizAttemptRecord>(`/quiz-attempts/${attemptId}`, { method: "PATCH", body: JSON.stringify(data) }),
     setAssignments: (courseId: string) => request<QuizSetAssignments>(`/courses/${courseId}/quiz/sets`),

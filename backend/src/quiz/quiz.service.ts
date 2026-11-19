@@ -624,6 +624,21 @@ export class QuizService {
    * Scoring is now weighted by each question's `points` (Section 5 of the
    * plan) instead of every question counting equally.
    */
+  async getAttemptDetail(attemptId: string) {
+    const a = await this.attemptRepo.findOneBy({ quizAttemptId: attemptId });
+    if (!a) throw new NotFoundException("ไม่พบการสอบครั้งนี้");
+    return {
+      quizAttemptId: a.quizAttemptId,
+      userId: a.userId,
+      courseId: a.courseId,
+      score: a.score,
+      passed: a.passed,
+      attemptedAt: a.attemptedAt,
+      detailAvailable: !!a.answerDetail,
+      items: a.answerDetail ?? [],
+    };
+  }
+
   async submit(params: {
     userId: string;
     userDisplayName: string;
@@ -748,6 +763,23 @@ export class QuizService {
       })
       .filter((x): x is { skill: string; subSkill: string; correct: boolean; weight: number } => x !== null);
 
+    let detailNo = 0;
+    const answerDetail = quiz.questions.flatMap((q, i) => {
+      if (!wasPresented(i) || !this.isQuestionReady(q.status)) return [];
+      const picked = params.answers[i];
+      return [
+        {
+          no: ++detailNo,
+          questionText: q.questionText,
+          choices: q.choices,
+          selectedIndex: typeof picked === "number" && picked >= 0 ? picked : null,
+          correctIndex: q.correctIndex,
+          correct: picked === q.correctIndex,
+          points: q.points ?? 1,
+        },
+      ];
+    });
+
     const savedAttempt = await this.attemptRepo.save({
       userId: params.userId,
       courseId: params.courseId,
@@ -757,6 +789,7 @@ export class QuizService {
       tabSwitchCount: params.tabSwitchCount ?? null,
       setIndex,
       skillBreakdown: skillBreakdown.length > 0 ? skillBreakdown : null,
+      answerDetail: answerDetail.length > 0 ? answerDetail : null,
     });
 
     // The in-progress draft (if any — older clients that never called
