@@ -656,25 +656,6 @@ export class CoursesService {
     return { courseId, status };
   }
 
-  async applyContentReviewOutcome(courseId: string, approved: boolean) {
-    const result = await this.courseMetaRepo.update(
-      { courseId, status: "review" },
-      { status: approved ? "ready" : "needs_revision" },
-    );
-    if (!result.affected) {
-      throw new BadRequestException("Course is not in review state; review outcome cannot change readiness");
-    }
-    return { courseId, status: approved ? ("ready" as const) : ("needs_revision" as const) };
-  }
-
-  // Workflow 31 ขั้นตอน "ตรวจความครบถ้วน" — ตรวจ Module/Lesson, ไฟล์วิดีโอ/
-  // เอกสาร, Assessment, Skill Mapping จริงจากตารางจริง (ไม่ใช่ self-tick แบบ
-  // เดิมที่กด Publish ได้แม้เช็คลิสต์ยังไม่ครบ)
-  async checkPublishReadiness(courseId: string): Promise<{ ready: boolean; checks: PublishReadinessCheck[] }> {
-    const [meta, chapters, quiz, practicals, skillWeights, taxonomySkills, competencies, sourceLinks, latestReviews, priorPublicationCount] = await Promise.all([
-      this.courseMetaRepo.findOneBy({ courseId }),
-      this.chapterRepo.find({ where: { courseId } }),
-      this.quizRepo.findOneBy({ courseId }),
   // หยุดเผยแพร่ / เผยแพร่คืน (pause / resume) — วิชาที่ published แก้ตรงๆ ไม่ได้
   // (assertCourseMutable) จึงมีสองปุ่มนี้เท่านั้นที่เปลี่ยนสถานะได้:
   //  - unpublish(): published -> ready (ซ่อนจากแคตตาล็อก) และบันทึกเหตุการณ์ลง
@@ -732,6 +713,25 @@ export class CoursesService {
     });
   }
 
+  async applyContentReviewOutcome(courseId: string, approved: boolean) {
+    const result = await this.courseMetaRepo.update(
+      { courseId, status: "review" },
+      { status: approved ? "ready" : "needs_revision" },
+    );
+    if (!result.affected) {
+      throw new BadRequestException("Course is not in review state; review outcome cannot change readiness");
+    }
+    return { courseId, status: approved ? ("ready" as const) : ("needs_revision" as const) };
+  }
+
+  // Workflow 31 ขั้นตอน "ตรวจความครบถ้วน" — ตรวจ Module/Lesson, ไฟล์วิดีโอ/
+  // เอกสาร, Assessment, Skill Mapping จริงจากตารางจริง (ไม่ใช่ self-tick แบบ
+  // เดิมที่กด Publish ได้แม้เช็คลิสต์ยังไม่ครบ)
+  async checkPublishReadiness(courseId: string): Promise<{ ready: boolean; checks: PublishReadinessCheck[] }> {
+    const [meta, chapters, quiz, practicals, skillWeights, taxonomySkills, competencies, sourceLinks, latestReviews, priorPublicationCount] = await Promise.all([
+      this.courseMetaRepo.findOneBy({ courseId }),
+      this.chapterRepo.find({ where: { courseId } }),
+      this.quizRepo.findOneBy({ courseId }),
       this.practicalAssessmentRepo.find({ where: { courseId } }),
       this.skillWeightRepo.find({ where: { courseId } }),
       this.competencySkillRepo.find(),
@@ -1304,6 +1304,18 @@ export class CoursesController {
     return this.service.publish(id, req.user?.sub, req.user?.name);
   }
 
+  @Post(":id/unpublish")
+  @Roles("admin")
+  unpublish(@Param("id") id: string, @Body() dto: UnpublishCourseDto, @Req() req: any) {
+    return this.service.unpublish(id, dto.reason, req.user?.sub, req.user?.name);
+  }
+
+  @Post(":id/resume")
+  @Roles("admin")
+  resume(@Param("id") id: string, @Req() req: any) {
+    return this.service.resume(id, req.user?.sub, req.user?.name);
+  }
+
   @Get(":id/publication-history")
   @Roles("admin")
   publicationHistory(@Param("id") id: string) {
@@ -1321,18 +1333,6 @@ export class CoursesController {
   @Permission("มอบหมายรายวิชา") // real per-user override layer — see permissions module (AND'd with @Roles, doesn't bypass it)
   assign(@Param("id") id: string, @Body() dto: AssignCourseDto) {
     return this.service.assignCourse(id, dto);
-  }
-
-  @Post(":id/unpublish")
-  @Roles("admin")
-  unpublish(@Param("id") id: string, @Body() dto: UnpublishCourseDto, @Req() req: any) {
-    return this.service.unpublish(id, dto.reason, req.user?.sub, req.user?.name);
-  }
-
-  @Post(":id/resume")
-  @Roles("admin")
-  resume(@Param("id") id: string, @Req() req: any) {
-    return this.service.resume(id, req.user?.sub, req.user?.name);
   }
 
   @Get(":id/assignments")
