@@ -29,6 +29,7 @@ import { PracticalModule } from "./practical/practical.module";
 import { OrgUnitModule } from "./org-structure/org-unit.module";
 import { RatingsModule } from "./ratings/ratings.module";
 import { BulkImportModule } from "./org-structure/bulk-import.module";
+import { StaffRosterModule } from "./org-structure/staff-roster.module";
 import { AnnouncementsModule } from "./announcements/announcements.module";
 import { SystemSettingsModule } from "./system-settings/system-settings.module";
 import { ProgramsModule } from "./programs/programs.module";
@@ -97,6 +98,7 @@ import {
     OrgUnitModule,
     RatingsModule,
     BulkImportModule,
+    StaffRosterModule,
     AnnouncementsModule,
     SystemSettingsModule,
     ProgramsModule,
