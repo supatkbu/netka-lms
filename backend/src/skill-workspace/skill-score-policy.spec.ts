@@ -1,4 +1,4 @@
-import { buildProfile, computeSkillLevels, learningLevelFor, scoreToLevel, SkillPolicy, WorkspaceEvidence } from "./skill-score-policy";
+import { buildProfile, COMMON_KNOWLEDGE_SKILLS, computeSkillLevels, learningLevelFor, scoreToLevel, SkillPolicy, WorkspaceEvidence } from "./skill-score-policy";
 
 const NOW = new Date("2026-10-05T00:00:00Z");
 const policy: SkillPolicy = {
@@ -30,15 +30,16 @@ describe("scoreToLevel", () => {
 });
 
 describe("learningLevelFor", () => {
-  it("L1 for a passed 101 course, L2 with ≥80% on the skill's questions, L2 for a 201 course", () => {
+  it("L1 for a passed 101 course, L2 with ≥80% on the skill's questions, L3 for a 201 course", () => {
     expect(learningLevelFor([ev({})]).level).toBe(1);
     expect(learningLevelFor([ev({}), ev({ source: "quiz", score: 85, weight: 5 })]).level).toBe(2);
-    expect(learningLevelFor([ev({ courseLevel: "201" })]).level).toBe(2);
+    expect(learningLevelFor([ev({ courseLevel: "201" })]).level).toBe(3);
   });
 
-  it("L3 needs a 201+ course plus a passed practical, and learning alone never exceeds L3", () => {
-    expect(learningLevelFor([ev({ courseLevel: "301" }), ev({ source: "practical", score: 69 })]).level).toBe(2);
-    expect(learningLevelFor([ev({ courseLevel: "201" }), ev({ source: "practical", score: 75 })]).level).toBe(3);
+  it("L3 comes from a passed 201+ course without needing a practical, and learning alone never exceeds L3", () => {
+    expect(learningLevelFor([ev({ courseLevel: "301" })]).level).toBe(3);
+    expect(learningLevelFor([ev({ courseLevel: "201" }), ev({ source: "practical", score: 40 })]).level).toBe(3);
+    expect(learningLevelFor([ev({ courseLevel: "101" }), ev({ source: "practical", score: 100 })]).level).toBe(1);
     expect(learningLevelFor([ev({ courseLevel: "501" }), ev({ source: "practical", score: 100 }), ev({ source: "external", score: 100 })]).level).toBe(3);
   });
 
@@ -70,16 +71,16 @@ describe("computeSkillLevels", () => {
         ev({ skillName: "Scope", courseLevel: "201" }),
         ev({ skillName: "Scope", source: "manager", score: 40, occurredAt: "2026-05-01T00:00:00Z" }),
         ev({ skillName: "Scope", source: "manager", score: 85, occurredAt: "2026-09-20T00:00:00Z" }),
-        ev({ skillName: "Risk", courseLevel: "201" }),
+        ev({ skillName: "Risk", courseLevel: "101" }),
       ],
       policy,
       profile,
       NOW
     );
     const scope = result.skills.find((s) => s.skillName === "Scope")!;
-    expect(scope).toMatchObject({ level: 4, basis: "manager", managerLevel: 4, learningLevel: 2, targetLevel: 3, passed: true });
+    expect(scope).toMatchObject({ level: 4, basis: "manager", managerLevel: 4, learningLevel: 3, targetLevel: 3, passed: true });
     const risk = result.skills.find((s) => s.skillName === "Risk")!;
-    expect(risk).toMatchObject({ level: 2, basis: "learning", passed: false });
+    expect(risk).toMatchObject({ level: 1, basis: "learning", passed: false });
     expect(result).toMatchObject({ passedCount: 1, mustHaveMissing: ["Risk"], ready: false });
   });
 
@@ -98,5 +99,31 @@ describe("computeSkillLevels", () => {
       NOW
     );
     expect(result).toMatchObject({ passedCount: 2, mustHaveMissing: [], ready: true });
+  });
+});
+
+describe("common knowledge skills and the L3 quiz guard", () => {
+  const common = COMMON_KNOWLEDGE_SKILLS[0];
+  const deptPolicy: SkillPolicy = { department: "Accounting", passScore: 60, requiredCovered: 1, reassessMonths: 12, managerWeight: 40, mustHave: ["Tax Compliance", common, "PDPA Legal Knowledge"] };
+
+  it("measures the shared PDPA/NDPP set as core L2 instead of department L3", () => {
+    const profile = buildProfile(deptPolicy, { isManager: false });
+    const byName = new Map(profile.map((p) => [p.skillName, p]));
+    expect(byName.get(common)).toEqual({ skillName: common, layer: "core", targetLevel: 2 });
+    expect(byName.get("Tax Compliance")).toEqual({ skillName: "Tax Compliance", layer: "department", targetLevel: 3 });
+  });
+
+  it("does not let the shared set block department readiness", () => {
+    const profile = buildProfile(deptPolicy, { isManager: false });
+    const result = computeSkillLevels([ev({ skillName: "Tax Compliance", courseLevel: "201" })], deptPolicy, profile, NOW);
+    expect(result.mustHaveMissing).toEqual([]);
+    expect(result).toMatchObject({ passedCount: 1, ready: true });
+    expect(result.coreMissing).toContain(common); // the gap is still visible per person
+  });
+
+  it("caps at L2 when a quiz exists for the skill and is below 80%, otherwise a 201+ course gives L3", () => {
+    expect(learningLevelFor([ev({ courseLevel: "201" }), ev({ source: "quiz", score: 60, weight: 5 })]).level).toBe(2);
+    expect(learningLevelFor([ev({ courseLevel: "201" }), ev({ source: "quiz", score: 85, weight: 5 })]).level).toBe(3);
+    expect(learningLevelFor([ev({ courseLevel: "201" })]).level).toBe(3);
   });
 });

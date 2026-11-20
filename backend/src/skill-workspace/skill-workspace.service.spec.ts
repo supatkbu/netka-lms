@@ -149,9 +149,9 @@ describe("SkillWorkspaceService.learningPlan", () => {
 
   it("projects the level after each remaining course with the real level rules", async () => {
     const plan = await make(true).learningPlan("u1", "Networking");
-    expect(plan).toMatchObject({ currentLevel: 1, targetLevel: 3, isMustHave: true, layer: "department", projectedIfAllCompleted: 2 });
+    expect(plan).toMatchObject({ currentLevel: 1, targetLevel: 3, isMustHave: true, layer: "department", projectedIfAllCompleted: 3 });
     expect(plan.courses.map((c) => c.courseId)).toEqual(["c1", "c2"]); // easiest first
-    expect(plan.courses.find((c) => c.courseId === "c2")?.projectedLevel).toBe(2); // a 201 course alone reaches L2
+    expect(plan.courses.find((c) => c.courseId === "c2")?.projectedLevel).toBe(3); // a 201 course alone reaches L3
     expect(plan.courses.find((c) => c.courseId === "c1")?.projectedLevel).toBeNull(); // already passed
   });
 
@@ -268,7 +268,7 @@ describe("SkillWorkspaceService.learningMap learned-skill radar data", () => {
     const map = await make(null).learningMap("u1");
     expect(map.levelsVisible).toBe(false);
     expect(map.learnedSkills.map((s) => [s.skillName, s.learningLevel])).toEqual([
-      ["Linux", 2],
+      ["Linux", 3],
       ["Docker", 0],
     ]);
     expect(map.learnedSkills[0].sources).toEqual(["course-Linux", "quiz-Linux"]);

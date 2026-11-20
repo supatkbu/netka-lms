@@ -5,8 +5,8 @@
 //
 // ระดับจากการเรียน (ระบบให้อัตโนมัติ, สูงสุด L3):
 //   L1 — เรียนจบคอร์สที่ผูกกับทักษะนี้ (ระดับ 101 ขึ้นไป) หรือทำคำถามของทักษะนี้ได้ ≥ 80%
-//   L2 — จบคอร์ส 101 และทำคำถามของทักษะนี้ได้ ≥ 80% หรือจบคอร์สระดับ 201 ขึ้นไป
-//   L3 — จบคอร์สระดับ 201 ขึ้นไป และงานปฏิบัติของทักษะนี้ได้ ≥ 70%
+//   L2 — จบคอร์ส 101 และทำคำถามของทักษะนี้ได้ ≥ 80%
+//   L3 — จบคอร์สระดับ 201 ขึ้นไปที่ผูกกับทักษะนี้ (ไม่ต้องมีงานปฏิบัติ) และถ้ามีข้อสอบของทักษะนี้ต้องทำได้ ≥ 80%
 // ระดับจากหัวหน้า: ผลประเมินครั้งล่าสุด (0–100 → L0–L5 ทีละ 20 คะแนน) — ถ้ามี ใช้เป็นระดับ
 // สุดท้าย เพราะหัวหน้าเห็นงานจริงและหลักฐานการเรียนทั้งหมดก่อนประเมิน L4–L5 จึงได้จาก
 // หัวหน้าเท่านั้น
@@ -24,6 +24,35 @@ export const PRACTICAL_PASS_PERCENT = 70;
 // ชั้น Core — ทุกคนใน Netka ต้องมี (ข้อเสนอออกแบบ ส่วน "ทักษะ 3 ชั้น")
 export const CORE_SKILLS = ["PDPA Legal Knowledge", "Cybersecurity Awareness", "NDPP Product Overview", "Cross-team"];
 export const CORE_TARGET_LEVEL = 2;
+// ชุดความรู้พื้นฐาน PDPA / Data Governance / NDPP ที่ทุกแผนกต้องมีร่วมกัน (ใส่ในนโยบายแผนกเมื่อ 17 พ.ย. 2569)
+// วัดเป็นทักษะ Core เป้า L2 ไม่ใช่ทักษะเฉพาะแผนกเป้า L3 — ยังเห็นช่องว่างรายคน แต่ไม่ทำให้ "พร้อม" ของแผนกเป็นไปไม่ได้
+export const COMMON_KNOWLEDGE_SKILLS = [
+  "Consent & Legal Basis Design",
+  "Cross-border Transfer Risk Analysis",
+  "Data Breach Incident Response",
+  "Data Classification & Risk-Based Control",
+  "Data Discovery & Privacy Methodology",
+  "Data Governance Framework Design",
+  "Data Lineage & Traceability",
+  "Data Privacy Consulting",
+  "Data Quality Management",
+  "Data Retention & Lifecycle Governance",
+  "Data Stewardship & Role Accountability (Owner/Steward/Custodian)",
+  "Governance Documentation Hierarchy (Policy/Standard/Procedure)",
+  "Governance Measurement & Reporting (Metrics & Dashboard)",
+  "Handover",
+  "International Privacy Framework Mapping (GDPR/ISO 27701/ISO 27001/NIST)",
+  "Metadata & Data Catalog Management",
+  "NDPP",
+  "NDPP Product Overview",
+  "PDPA Compliance Assessment & Audit Readiness",
+  "PDPA Legal Knowledge",
+  "PDPA Regulatory Interpretation",
+  "Privacy Notice & Transparency Communication",
+  "Requirement",
+  "User Training",
+];
+const COMMON_SET = new Set(COMMON_KNOWLEDGE_SKILLS);
 // ชุด Management — ซ้อนบนแผนกสำหรับทุกคนที่มีลูกทีม
 export const MANAGEMENT_SKILLS = ["Coaching", "Planning", "Retention", "Performance Management"];
 export const MANAGEMENT_TARGET_LEVEL = 3;
@@ -127,7 +156,7 @@ export function buildProfile(
   };
   CORE_SKILLS.forEach((s) => add(s, "core", CORE_TARGET_LEVEL));
   const deptTarget = clamp(scoreToLevel(policy.passScore), 1, MAX_LEVEL);
-  (policy.mustHave ?? []).forEach((s) => add(s, "department", deptTarget));
+  (policy.mustHave ?? []).forEach((s) => (COMMON_SET.has(s) ? add(s, "core", CORE_TARGET_LEVEL) : add(s, "department", deptTarget)));
   if (opts.isManager) MANAGEMENT_SKILLS.forEach((s) => add(s, "management", MANAGEMENT_TARGET_LEVEL));
   opts.positionTargets?.forEach((level, s) => add(s, "role", clamp(level, 1, MAX_LEVEL)));
   return [...merged.values()];
@@ -153,8 +182,9 @@ export function learningLevelFor(rows: WorkspaceEvidence[]): { level: number; si
   const quizMastery = quizPercent !== undefined && quizPercent >= QUIZ_MASTERY_PERCENT;
   let level = 0;
   if ((courseLevel ?? 0) >= 1 || quizMastery) level = 1;
-  if (((courseLevel ?? 0) >= 1 && quizMastery) || (courseLevel ?? 0) >= 2) level = 2;
-  if ((courseLevel ?? 0) >= 2 && (practicalPercent ?? 0) >= PRACTICAL_PASS_PERCENT) level = 3;
+  if ((courseLevel ?? 0) >= 1 && quizMastery) level = 2;
+  // ถ้าทักษะนี้มีข้อสอบที่ติดแท็กอยู่ ต้องทำได้ ≥ 80% ถึงได้ L3 (ไม่มีข้อสอบของทักษะนี้ = ใช้ผลการจบคอร์สอย่างเดียว)
+  if ((courseLevel ?? 0) >= 2) level = quizPercent === undefined || quizMastery ? 3 : Math.max(level, 2);
   if (externalLevel !== undefined) level = Math.max(level, externalLevel);
 
   const signals: SkillLevel["signals"] = {};
@@ -208,9 +238,11 @@ export function computeSkillLevels(
     };
   });
 
-  const mustHaveSet = new Set(policy.mustHave ?? []);
+  // ชุดความรู้พื้นฐานร่วม (COMMON_KNOWLEDGE_SKILLS) ถูกวัดเป็น Core จึงไม่นับเป็น must-have ของแผนก
+  const deptMustHave = (policy.mustHave ?? []).filter((name) => !COMMON_SET.has(name));
+  const mustHaveSet = new Set(deptMustHave);
   const departmentSkills = skills.filter((s) => mustHaveSet.has(s.skillName));
-  const mustHaveMissing = (policy.mustHave ?? []).filter((name) => !skills.find((s) => s.skillName === name)?.passed);
+  const mustHaveMissing = deptMustHave.filter((name) => !skills.find((s) => s.skillName === name)?.passed);
   const coreMissing = skills.filter((s) => s.layer === "core" && !s.passed).map((s) => s.skillName);
   const positionMissing = skills.filter((s) => s.layer === "role" && !s.passed).map((s) => s.skillName);
   const passedCount = departmentSkills.filter((s) => s.passed).length;
