@@ -134,6 +134,8 @@ export interface Course {
   // source of truth for displayed study time, see lib/course-summary.ts.
   lessonMinutes?: number;
   tag: string;
+  // true = เคยเผยแพร่แล้วถูกกด "หยุดเผยแพร่" — เผยแพร่คืนได้ด้วยปุ่มเดียว (admin list)
+  paused?: boolean;
   passScore: number;
   prerequisiteCourseId?: string;
   prerequisites?: Array<{ courseId: string; code?: string; title?: string; satisfied: boolean }>;
@@ -2754,6 +2756,15 @@ export const api = {
     saveCourseReview: (
       courseId: string,
       data: { checklist?: Record<string, boolean>; comment?: string; status?: ReviewStatus }
+    // หยุดเผยแพร่รายวิชาที่ published อยู่ (เหตุผลไม่บังคับ) — ซ่อนจากแคตตาล็อก
+    unpublishCourse: (courseId: string, reason?: string) =>
+      request<{ courseId: string; status: CourseStatus; paused: boolean }>(`/courses/${courseId}/unpublish`, {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      }),
+    // เผยแพร่คืนรายวิชาที่หยุดเผยแพร่ไว้ — กดทีเดียว ไม่ผ่านการตรวจเนื้อหาใหม่
+    resumeCourse: (courseId: string) =>
+      request<{ courseId: string; status: CourseStatus; paused: boolean }>(`/courses/${courseId}/resume`, { method: "POST" }),
     ) =>
       request<{
         reviewChecklist?: Record<string, boolean>;
