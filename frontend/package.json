@@ -8,9 +8,9 @@
     "start": "next start",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "next typegen && tsc -p tsconfig.json --noEmit --incremental false",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "test:a11y": "vitest run app/login/page.test.tsx -t \"has no detectable accessibility violations\""
+    "test": "node scripts/run-vitest.mjs",
+    "test:watch": "node scripts/run-vitest.mjs watch",
+    "test:a11y": "node scripts/run-vitest.mjs app/login/page.test.tsx -t \"has no detectable accessibility violations\""
   },
   "dependencies": {
     "docx-preview": "0.3.5",
