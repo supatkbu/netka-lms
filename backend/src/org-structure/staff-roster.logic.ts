@@ -27,7 +27,7 @@ export type RosterMatch<T> =
 // Exact normalized full-name match only. Keycloak (Microsoft SSO) may deliver
 // first/last in either order for some accounts, so both orders are tried.
 // A spelling that merely looks similar is NOT a match — see findNearMatches.
-export function matchRoster<T extends { nameEn: string }>(
+export function matchRoster<T extends { nameEn: string; nameTh?: string | null }>(
   roster: T[],
   firstName?: string | null,
   lastName?: string | null
@@ -36,7 +36,11 @@ export function matchRoster<T extends { nameEn: string }>(
   const last = normalizePersonName(lastName);
   if (!first || !last) return { kind: "none" };
   const keys = new Set([first + last, last + first]);
-  const hits = roster.filter((r) => keys.has(normalizePersonName(r.nameEn)));
+  // Accounts can carry a Thai or an English name; the roster holds both, and
+  // the Thai title (นาย/นาง/นางสาว) is stripped by normalizePersonName.
+  const hits = roster.filter(
+    (r) => keys.has(normalizePersonName(r.nameEn)) || (!!r.nameTh && keys.has(normalizePersonName(r.nameTh)))
+  );
   if (hits.length === 1) return { kind: "exact", entry: hits[0] };
   if (hits.length > 1) return { kind: "ambiguous", entries: hits };
   return { kind: "none" };

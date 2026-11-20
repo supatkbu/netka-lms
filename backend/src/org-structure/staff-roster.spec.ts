@@ -28,6 +28,17 @@ describe("staff roster name matching", () => {
     expect(findNearMatches(people, "Sasithorn", "Thongpanung")).toHaveLength(1);
   });
 
+  it("matches an account that carries the Thai name against the roster's Thai name", () => {
+    const thai = [
+      { nameEn: "Mr. Supat Taeng-On", nameTh: "นายสุพัฒน์ แตงอ่อน" },
+      { nameEn: "Ms. Other Person", nameTh: "นางสาวอื่น คนอื่น" },
+    ];
+    const m = matchRoster(thai, "สุพัฒน์", "แตงอ่อน");
+    expect(m.kind).toBe("exact");
+    expect(m.kind === "exact" && m.entry.nameEn).toBe("Mr. Supat Taeng-On");
+    expect(matchRoster(thai, "สุพัฒน์", "คนอื่น").kind).toBe("none");
+  });
+
   it("returns none when first or last name is missing", () => {
     expect(matchRoster(people, "Supat", "").kind).toBe("none");
   });
