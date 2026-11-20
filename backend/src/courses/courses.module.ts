@@ -515,10 +515,16 @@ export class CoursesService {
     const metaById = new Map(metas.map((m: CourseMeta) => [m.courseId, m]));
     const minutes = await this.lessonMinutesByCourse();
     const quizzesByCourse = await this.quizzesByCourse();
+    // latest publication event per course -> "หยุดเผยแพร่" flag for the admin list
+    const latestEvent = new Map<string, PublicationHistory>();
+    for (const row of await this.publicationRepo.find({ order: { publishedAt: "DESC" } })) {
+      if (!latestEvent.has(row.courseId)) latestEvent.set(row.courseId, row);
+    }
     return real.map((c: any) => {
       const mapped = mapMoodleCourse(c, metaById.get(String(c.id)), real);
       return {
         ...mapped,
+        paused: CoursesService.isPaused(metaById.get(String(c.id)), latestEvent.get(String(c.id))),
         passScore: effectivePassScore(metaById.get(String(c.id))?.passScore, quizzesByCourse.get(String(c.id)) ?? []),
         lessonMinutes: minutes.get(String(c.id)) ?? 0,
       };
@@ -534,16 +540,10 @@ export class CoursesService {
   }
 
   // Sum of every lesson's durationMinutes, per course (see lesson-minutes.ts).
-    // latest publication event per course -> "หยุดเผยแพร่" flag for the admin list
-    const latestEvent = new Map<string, PublicationHistory>();
-    for (const row of await this.publicationRepo.find({ order: { publishedAt: "DESC" } })) {
-      if (!latestEvent.has(row.courseId)) latestEvent.set(row.courseId, row);
-    }
   private async lessonMinutesByCourse() {
     const [chapters, lessons] = await Promise.all([this.chapterRepo.find(), this.lessonRepo.find()]);
     return sumLessonMinutesByCourse(chapters, lessons);
   }
-        paused: CoursesService.isPaused(metaById.get(String(c.id)), latestEvent.get(String(c.id))),
 
   async assertCourseMutable(courseId: string): Promise<CourseMeta> {
     const meta = await this.courseMetaRepo.findOneBy({ courseId });
