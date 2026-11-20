@@ -1,3 +1,4 @@
+import { isPdpaExamCourseId } from "../common/pdpa-exam-course";
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { MoreThan, Repository } from "typeorm";
@@ -247,6 +248,42 @@ export class QuizService {
   // learner-facing quiz and scoring (see submit() below). Undefined status
   // (quizzes authored before this field existed) counts as ready, so
   // existing working quizzes aren't suddenly hidden.
+  // วิชา PDPA เท่านั้น: ถ้ามี draft ที่หมดเวลาไปแล้ว (เกินเวลา + grace เดิม 2 นาที) และผู้สอบไม่ได้ส่งเลย
+  // (ปิดเบราว์เซอร์/หลุด) ให้ปิด draft เป็น attempt เดียวด้วยคำตอบที่ autosave ไว้ (ข้อว่างนับผิด) แทนการลบ
+  // เพื่อไม่ให้มีทางเริ่มใหม่ เรียกจาก getForLearner/startAttempt (เวลาผู้สอบกลับเข้ามา) ใช้นาฬิกา server
+  // ล้มเหลวเงียบ ๆ (ไม่มี enrollment ฯลฯ) = ปล่อย draft ไว้เฉยๆ ไม่กระทบวิชาอื่น
+  private async finalizeExpiredPdpaDraft(quiz: Quiz, userId: string, courseId: string): Promise<void> {
+    if (!quiz.timeLimitMinutes) return;
+    if (!(await isPdpaExamCourseId(this.courses, courseId))) return;
+    const draft = await this.draftRepo.findOneBy({ userId, courseId });
+    if (!draft) return;
+    const elapsedMinutes = (Date.now() - draft.startedAt.getTime()) / 60000;
+    if (elapsedMinutes < quiz.timeLimitMinutes) return;
+    try {
+      const enrollment = (await this.enrollments.findAllForUser(userId)).find((e) => e.courseId === courseId && e.status !== "withdrawn");
+      if (!enrollment) return;
+      const answers = new Array(Math.max(0, ...draft.questionOrder) + 1).fill(-1);
+      draft.questionOrder.forEach((originalQuestionIndex, displayIndex) => {
+        const chosenDisplayChoice = draft.answers?.[displayIndex];
+        if (chosenDisplayChoice === undefined || chosenDisplayChoice === null || chosenDisplayChoice < 0) return;
+        const originalChoice = draft.presentedQuestions[displayIndex]?.choiceOrder?.[chosenDisplayChoice];
+        if (originalChoice !== undefined) answers[originalQuestionIndex] = originalChoice;
+      });
+      const course = await this.courses.get(courseId).catch(() => null);
+      await this.submit({
+        userId,
+        userDisplayName: enrollment.userDisplayName ?? userId,
+        courseId,
+        courseTitle: (course as any)?.title ?? courseId,
+        enrollmentId: enrollment.enrollmentId,
+        answers,
+        presentedIndices: draft.questionOrder,
+      });
+    } catch {
+      // ปล่อย draft ไว้ — จะลองปิดใหม่ครั้งถัดไปที่ผู้สอบเปิดหน้า
+    }
+  }
+
   private isQuestionReady(status?: string): boolean {
     return status !== "draft" && status !== "need_review";
   }
@@ -341,7 +378,11 @@ export class QuizService {
   // wrong) so the count a learner sees before starting matches exactly what
   // submit() itself will enforce.
   async getAttemptsUsedSinceReset(userId: string, courseId: string): Promise<number> {
-    const lastResetAt = await this.content.getLastResetAt(userId, courseId);
+    // วิชา PDPA (สอบครั้งเดียว): การรีเซ็ตของผู้เรียน/ระบบไม่ล้างการนับ — ขอบเขตการนับขยับได้เฉพาะ
+    // เมื่อ admin รีเซ็ต (กรณีฉุกเฉิน) วิชาอื่นใช้เส้นทางเดิมด้านล่างทุกประการ
+    const lastResetAt = (await isPdpaExamCourseId(this.courses, courseId))
+      ? await this.content.getLastAdminResetAt(userId, courseId)
+      : await this.content.getLastResetAt(userId, courseId);
     return this.attemptRepo.count({
       where: { userId, courseId, ...(lastResetAt ? { attemptedAt: MoreThan(lastResetAt) } : {}) },
     });
@@ -420,6 +461,7 @@ export class QuizService {
     // up front instead of only finding out via a submit()-time 400 after
     // filling out the whole form. userId is optional only so any old
     // caller that doesn't pass it keeps working (just without this field).
+    if (userId) await this.finalizeExpiredPdpaDraft(quiz, userId, courseId);
     const attemptsUsed = userId ? await this.getAttemptsUsedSinceReset(userId, courseId) : undefined;
 
     // Whatever set the learner's most recent attempt on this course used —
@@ -489,7 +531,28 @@ export class QuizService {
       };
     }
 
+    await this.finalizeExpiredPdpaDraft(quiz, userId, courseId);
     const attemptsUsed = await this.getAttemptsUsedSinceReset(userId, courseId);
+    // วิชา PDPA (สอบครั้งเดียว): สอบไปแล้วไม่สร้าง draft ใหม่และไม่ส่งข้อสอบกลับ (เก็บข้อมูลการสอบครั้งเดียว)
+    if (attemptsUsed >= 1 && (await isPdpaExamCourseId(this.courses, courseId))) {
+      return {
+        quizId: quiz.quizId,
+        title: quiz.title,
+        examType: quiz.examType,
+        passScore: quiz.passScore,
+        timeLimitMinutes: quiz.timeLimitMinutes,
+        maxAttempts: 1,
+        attemptsUsed,
+        showScoreImmediately: quiz.showScoreImmediately,
+        preventBacktrack: quiz.preventBacktrack,
+        isScenarioBased: quiz.isScenarioBased,
+        requireLessonComplete: quiz.requireLessonComplete,
+        questionOrder: [],
+        questions: [],
+        draftId: undefined,
+        answers: [],
+      };
+    }
     const existing = await this.draftRepo.findOneBy({ userId, courseId });
 
     let questionOrder: number[];
@@ -513,12 +576,19 @@ export class QuizService {
     const draftAnswers = existing?.answers ?? {};
     const answers = questions.map((_, i) => draftAnswers[i] ?? -1);
 
+    // วิชา PDPA กลับมาทำต่อจาก draft เดิม: ส่งเวลาที่เหลือจริง (นาฬิกา server) แทนเวลาเต็ม เพื่อไม่ให้นับถอยหลังเริ่มใหม่
+    let timeLimitForClient = quiz.timeLimitMinutes;
+    if (existing && quiz.timeLimitMinutes && (await isPdpaExamCourseId(this.courses, courseId))) {
+      const elapsedMinutes = (Date.now() - existing.startedAt.getTime()) / 60000;
+      timeLimitForClient = Math.max(1 / 60, quiz.timeLimitMinutes - elapsedMinutes);
+    }
+
     return {
       quizId: quiz.quizId,
       title: quiz.title,
       examType: quiz.examType,
       passScore: quiz.passScore,
-      timeLimitMinutes: quiz.timeLimitMinutes,
+      timeLimitMinutes: timeLimitForClient,
       maxAttempts: quiz.maxAttempts,
       attemptsUsed,
       showScoreImmediately: quiz.showScoreImmediately,
@@ -594,6 +664,12 @@ export class QuizService {
     if (!draft) {
       throw new NotFoundException("ยังไม่ได้เริ่มทำแบบทดสอบนี้ — กรุณาเปิดหน้าแบบทดสอบใหม่อีกครั้ง");
     }
+    if (await isPdpaExamCourseId(this.courses, courseId)) {
+      const quiz = await this.quizRepo.findOneBy({ courseId });
+      if (quiz?.timeLimitMinutes && Date.now() - draft.startedAt.getTime() >= quiz.timeLimitMinutes * 60000) {
+        throw new BadRequestException("หมดเวลาทำแบบทดสอบ ไม่สามารถแก้ไขคำตอบได้");
+      }
+    }
     if (questionIndex < 0 || questionIndex >= draft.presentedQuestions.length) {
       throw new BadRequestException("ลำดับคำถามไม่ถูกต้อง");
     }
@@ -611,6 +687,8 @@ export class QuizService {
   // draft exists, since closing right after already submitting is a normal,
   // harmless case to hit this from.
   async abandonDraft(courseId: string, userId: string): Promise<{ ok: true }> {
+    // วิชา PDPA (สอบครั้งเดียว): ไม่ลบ draft เมื่อปิดหน้าต่าง เพื่อให้เวลานับต่อจากเดิมและเริ่มใหม่ไม่ได้
+    if (await isPdpaExamCourseId(this.courses, courseId)) return { ok: true };
     await this.draftRepo.delete({ userId, courseId });
     return { ok: true };
   }
@@ -634,12 +712,23 @@ export class QuizService {
       score: a.score,
       passed: a.passed,
       attemptedAt: a.attemptedAt,
+      tabSwitchCount: a.tabSwitchCount ?? null,
       detailAvailable: !!a.answerDetail,
       items: a.answerDetail ?? [],
     };
   }
 
-  async submit(params: {
+  async submit(params: Parameters<QuizService["submitAttempt"]>[0]) {
+    if (!(await isPdpaExamCourseId(this.courses, params.courseId))) return this.submitAttempt(params);
+    // Serialize the quota check and committed attempt across all backend replicas.
+    return this.attemptRepo.manager.transaction(async (manager) => {
+      const [lock] = await manager.query("SELECT pg_try_advisory_xact_lock(hashtext($1), hashtext($2)) AS locked", [`pdpa-submit:${params.courseId}`, params.userId]);
+      if (!lock?.locked) throw new BadRequestException("กำลังบันทึกผลสอบ กรุณารอสักครู่");
+      return this.submitAttempt(params);
+    });
+  }
+
+  private async submitAttempt(params: {
     userId: string;
     userDisplayName: string;
     courseId: string;
@@ -693,12 +782,19 @@ export class QuizService {
     // deleted so the NEXT startAttempt() builds a fresh one instead of
     // resuming a draft that's already timed out (drafts are unique per
     // user+course).
+    // วิชา PDPA (สอบครั้งเดียว): หมดเวลา = รับคำตอบเท่าที่มี (ข้อว่างนับผิด) เป็น attempt เดียว ห้ามลบ draft
+    // แล้วให้เริ่มใหม่ เวลาตัดสินจากนาฬิกา server (draft.startedAt ที่ server ตั้ง) ไม่เชื่อ client
+    const pdpaOneTime = await isPdpaExamCourseId(this.courses, params.courseId);
+    const pdpaDraft = pdpaOneTime ? await this.draftRepo.findOneBy({ userId: params.userId, courseId: params.courseId }) : null;
+    let pdpaTimedOut = false;
     if (quiz.timeLimitMinutes) {
-      const draft = await this.draftRepo.findOneBy({ userId: params.userId, courseId: params.courseId });
+      const draft = pdpaOneTime ? pdpaDraft : await this.draftRepo.findOneBy({ userId: params.userId, courseId: params.courseId });
       if (draft) {
         const elapsedMinutes = (Date.now() - draft.startedAt.getTime()) / 60000;
         const GRACE_MINUTES = 2;
-        if (elapsedMinutes > quiz.timeLimitMinutes + GRACE_MINUTES) {
+        if (pdpaOneTime) {
+          pdpaTimedOut = elapsedMinutes >= quiz.timeLimitMinutes;
+        } else if (elapsedMinutes > quiz.timeLimitMinutes + GRACE_MINUTES) {
           await this.draftRepo.delete({ userId: params.userId, courseId: params.courseId });
           throw new BadRequestException("หมดเวลาทำแบบทดสอบ กรุณาเริ่มทำใหม่");
         }
@@ -711,11 +807,45 @@ export class QuizService {
     // permanently exhausted forever, silently locking the learner out for
     // good. QuizAttempt rows themselves are never deleted (real history for
     // the Manager Dashboard); only the counting WINDOW moves.
-    if (quiz.maxAttempts) {
+    // วิชา PDPA: สอบได้ครั้งเดียวเสมอ (บังคับที่ server แม้ quizzes.maxAttempts ไม่ได้ตั้ง) และต้องตอบครบทุกข้อ
+    const effectiveMaxAttempts = pdpaOneTime ? 1 : quiz.maxAttempts;
+    if (effectiveMaxAttempts) {
       const attemptsUsed = await this.getAttemptsUsedSinceReset(params.userId, params.courseId);
-      if (attemptsUsed >= quiz.maxAttempts) {
+      if (attemptsUsed >= effectiveMaxAttempts) {
         throw new BadRequestException(
-          `ใช้สิทธิ์ทำแบบทดสอบครบ ${quiz.maxAttempts} ครั้งแล้วสำหรับรายวิชานี้`
+          pdpaOneTime
+            ? "แบบทดสอบนี้สอบได้ครั้งเดียวเท่านั้น และคุณได้ส่งคำตอบไปแล้ว"
+            : `ใช้สิทธิ์ทำแบบทดสอบครบ ${quiz.maxAttempts} ครั้งแล้วสำหรับรายวิชานี้`
+        );
+      }
+    }
+    if (pdpaOneTime) {
+      if (!pdpaDraft) throw new BadRequestException("ต้องเริ่มทำแบบทดสอบก่อนส่งคำตอบ");
+      const order = pdpaDraft.questionOrder;
+      const presented = params.presentedIndices;
+      if (presented && (presented.length !== order.length || new Set(presented).size !== order.length || presented.some((i) => !order.includes(i)))) {
+        throw new BadRequestException("ชุดคำถามไม่ตรงกับแบบทดสอบที่เริ่มไว้");
+      }
+      params = { ...params, presentedIndices: order };
+      if (pdpaTimedOut) {
+        // After the deadline only answers already persisted by the server count.
+        const savedAnswers = new Array(quiz.questions.length).fill(-1);
+        order.forEach((original, display) => {
+          const chosen = pdpaDraft.answers?.[display];
+          const originalChoice = pdpaDraft.presentedQuestions[display]?.choiceOrder?.[chosen];
+          if (originalChoice !== undefined) savedAnswers[original] = originalChoice;
+        });
+        params.answers = savedAnswers;
+      }
+    }
+    if (pdpaOneTime && !pdpaTimedOut) {
+      const required = quiz.questions
+        .map((q, i) => ({ q, i }))
+        .filter(({ q, i }) => (!params.presentedIndices || params.presentedIndices.includes(i)) && this.isQuestionReady(q.status));
+      const unanswered = required.filter(({ q, i }) => !Number.isInteger(params.answers[i]) || params.answers[i] < 0 || params.answers[i] >= q.choices.length);
+      if (unanswered.length > 0) {
+        throw new BadRequestException(
+          `ต้องตอบให้ครบทุกข้อก่อนส่งแบบทดสอบ (ตอบแล้ว ${required.length - unanswered.length}/${required.length} ข้อ)`
         );
       }
     }

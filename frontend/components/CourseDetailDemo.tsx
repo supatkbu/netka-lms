@@ -3,6 +3,7 @@ import { useState, type RefObject } from "react";
 import { AlertCircle, Award, CheckCircle2, ClipboardCheck, Clock, Download, FileText, Lock, Play, Send, Star, X } from "lucide-react";
 import { Chapter, ContentFile, Course, CourseRating, CourseRatingSummary, Enrollment, EnrollmentRequest, Lesson, PracticalAssessment } from "@/lib/api";
 import { CertificateGapReasons } from "@/lib/certificateGap";
+import { isPdpaExamCourse } from "@/lib/pdpaExamCourse";
 import { CourseTrainingSessions } from "@/components/learning/CourseTrainingSessions";
 import { countPracticalLessons, totalDurationLabel } from "@/lib/course-summary";
 import { courseName } from "@/lib/course-name";
@@ -206,6 +207,8 @@ export interface CourseDetailDemoProps {
   // the manager-approval one is phrased as a possibility, not a fact.
   hasCertificate?: boolean;
   certificateGap?: CertificateGapReasons | null;
+  // วิชาแบบทดสอบ PDPA เท่านั้น (สอบครั้งเดียว): ผลสอบครั้งที่ผ่านมา ถ้ามีจะแสดง "สอบแล้ว" แทนปุ่มเริ่มสอบ
+  examResult?: { passed: boolean; score: number } | null;
 
   // Rating submission — shown only once enrollment.status === "passed"
   // (also enforced server-side). ratingValue/ratingComment pre-filled from
@@ -433,7 +436,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
         [String(sortedChapters.length), "บท"],
         [String(totalRealLessons), "บทเรียน"],
         [durationLabel, "เวลาเรียนโดยประมาณ"],
-        ["🏆", "มีใบประกาศนียบัตร"],
+        ...(isPdpaExamCourse(course) ? [] : ([["🏆", "มีใบประกาศนียบัตร"]] as [string, string][])),
       ]
     : [
         ["14", "หมวดเนื้อหา"],
@@ -467,7 +470,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
         { icon: ClipboardCheck, text: `งานปฏิบัติ (Lab/Assignment) ${practicalCount} ชิ้น` },
         { icon: FileText, text: `เอกสารประกอบการเรียน ${documentCount} ไฟล์` },
         { icon: CheckCircle2, text: `แบบทดสอบท้ายรายวิชา (เกณฑ์ผ่าน ${course!.passScore ?? 70}%)` },
-        { icon: Award, text: "ใบประกาศนียบัตรเมื่อเรียนจบและสอบผ่าน" },
+        ...(isPdpaExamCourse(course) ? [] : [{ icon: Award, text: "ใบประกาศนียบัตรเมื่อเรียนจบและสอบผ่าน" }]),
       ]
     : [];
 
@@ -693,7 +696,7 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
           api.certificates.forUser, passed down by course/[id]/page.tsx) —
           never before that fetch resolves, and never for a course that
           already has one. */}
-      {real && enrollment?.status === "passed" && props.hasCertificate === false && (
+      {real && !isPdpaExamCourse(course) && enrollment?.status === "passed" && props.hasCertificate === false && (
         <div className="bg-white rounded-xl p-6 mb-5 shadow-sm border border-amber-200">
           <div className="flex items-center gap-2 mb-3">
             <Award size={18} className="text-muted-500 shrink-0" />
@@ -899,6 +902,29 @@ export default function CourseDetailDemo(props: CourseDetailDemoProps = {}) {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* ปุ่ม "ทำแบบทดสอบ" ท้ายหน้า — แสดงเฉพาะวิชาแบบทดสอบ PDPA ประจำปี 2569 (isPdpaExamCourse:
+          Moodle shortname ตรงตัว fail-closed ไม่ผูก courseId) ใช้ handler/สถานะเดิมของปุ่มหลัก
+          (onEnroll: ลงทะเบียนแล้วไป /learning/<id> หรือไป /learning/<id> ทันที) จึงไม่ข้ามการตรวจสิทธิ์ */}
+      {real && !props.readOnly && isPdpaExamCourse(course) && props.examResult && (
+        <div className="bg-white rounded-xl p-6 mb-5 shadow-sm flex flex-col items-center gap-1 text-sm">
+          <div className="font-bold text-[#14213D]">สอบแล้ว (สอบได้ครั้งเดียวเท่านั้น)</div>
+          <div className={props.examResult.passed ? "text-teal-700" : "text-red-700"}>
+            ผลสอบ: {props.examResult.passed ? "ผ่าน" : "ไม่ผ่าน"} — คะแนน {props.examResult.score}%
+          </div>
+        </div>
+      )}
+      {real && !props.readOnly && isPdpaExamCourse(course) && !props.examResult && (
+        <div className="bg-white rounded-xl p-6 mb-5 shadow-sm flex justify-center">
+          <button
+            onClick={props.onEnroll}
+            disabled={props.enrolling || (locked && !enrollment)}
+            className="rounded-xl px-8 py-3 bg-[#14213D] text-white text-sm font-bold disabled:opacity-50"
+          >
+            {props.enrolling ? "กำลังลงทะเบียน..." : "ทำแบบทดสอบ"}
+          </button>
         </div>
       )}
 

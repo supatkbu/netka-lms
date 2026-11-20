@@ -39,9 +39,14 @@ export function getNextNavState(args: {
   videoGateOk: boolean;
   allLessonsInChapterComplete: boolean;
   chapterCompleted: boolean;
+  // Round-2 learner (already passed/certified this course before, then reset).
+  // The "next lesson" lock only applies to a first pass: a round-2 learner can
+  // move on freely. Course completion is still gated server-side (every lesson
+  // must be marked complete before the exam opens).
+  canSkip?: boolean;
 }): NextNavState {
   return {
-    nextLessonLocked: !args.lessonCompleted || !args.videoGateOk,
+    nextLessonLocked: !args.canSkip && (!args.lessonCompleted || !args.videoGateOk),
     nextChapterLocked: !args.videoGateOk || !(args.chapterCompleted || args.allLessonsInChapterComplete),
     nextChapterNeedsMarking: !args.chapterCompleted,
   };

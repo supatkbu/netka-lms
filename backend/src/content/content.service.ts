@@ -1,3 +1,4 @@
+import { isPdpaExamCourseId } from "../common/pdpa-exam-course";
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { In, Not, Repository } from "typeorm";
@@ -807,6 +808,18 @@ export class ContentService {
   async getLastResetAt(userId: string, courseId: string): Promise<Date | null> {
     const last = await this.resetLogRepo.findOne({ where: { userId, courseId }, order: { resetAt: "DESC" } });
     return last?.resetAt ?? null;
+  }
+
+  // วิชา PDPA เท่านั้น: เวลา reset ล่าสุดที่ทำโดย admin (manual_admin) — การรีเซ็ตแบบอื่น
+  // (self_service / quiz_failed_3_attempts) ไม่นับเป็นการล้างสิทธิ์สอบของวิชานี้
+  async getLastAdminResetAt(userId: string, courseId: string): Promise<Date | null> {
+    const last = await this.resetLogRepo.findOne({ where: { userId, courseId, reason: "manual_admin" }, order: { resetAt: "DESC" } });
+    return last?.resetAt ?? null;
+  }
+
+  // true เฉพาะวิชา shortname PDPA-EXAM-2569 (ดึงไม่ได้ = false) ใช้ปฏิเสธ self-reset ของวิชานี้
+  async isPdpaExamCourse(courseId: string): Promise<boolean> {
+    return isPdpaExamCourseId(this.courses as any, courseId);
   }
 
   // The employee-self-service reset loop: employee can go through

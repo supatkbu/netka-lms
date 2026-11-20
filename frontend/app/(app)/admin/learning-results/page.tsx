@@ -40,6 +40,17 @@ const EXAM_STYLE: Record<LearningExamResult, string> = {
 };
 
 const fmtDate = (v?: string) => (v ? new Date(v).toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok" }) : "-");
+// วัน/เดือน/ปี พ.ศ. + HH:mm เวลาไทย เช่น 19/11/2569 14:35 (ไม่มีค่า = "-")
+const fmtDateTime = (v?: string) => {
+  if (!v) return "-";
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return "-";
+  const parts = new Intl.DateTimeFormat("th-TH-u-ca-buddhist", {
+    timeZone: "Asia/Bangkok", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(d);
+  const p = (t: string) => parts.find((x) => x.type === t)?.value ?? "";
+  return `${p("day")}/${p("month")}/${p("year")} ${p("hour")}:${p("minute")}`;
+};
 const fmtScore = (v?: number) => (v === undefined || v === null ? "-" : `${Math.round(v * 10) / 10}%`);
 
 const selectClass = "rounded-lg border border-gray-200 px-3 py-2 text-[12.5px] bg-white";
@@ -90,6 +101,12 @@ function AttemptDetailModal({ userId, courseId, title, name, onClose }: { userId
                 ครั้งที่ {attempts.length - idx} · {a.score}% · {a.passed ? "ผ่าน" : "ไม่ผ่าน"}
               </button>
             ))}
+          </div>
+        )}
+        {detail && (
+          <div className="mb-3 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm">
+            <span className="font-semibold">ออกจากหน้าจอระหว่างสอบ: </span>
+            <span>{detail.tabSwitchCount == null ? "ไม่มีข้อมูลบันทึก" : `${detail.tabSwitchCount} ครั้ง`}</span>
           </div>
         )}
         {detail && !detail.detailAvailable && (
@@ -388,7 +405,7 @@ export default function AdminLearningResultsPage() {
         ) : !data || data.rows.length === 0 ? (
           <div className="p-8 text-sm text-muted">ไม่พบข้อมูลตามตัวกรองที่เลือก</div>
         ) : (
-          <table className="w-full text-[12.5px]">
+          <table className="w-full text-[12.5px] whitespace-nowrap">
             <thead className="bg-gray-50 text-left text-muted">
               <tr>
                 <th className="px-3 py-2 font-semibold">พนักงาน</th>
@@ -401,6 +418,7 @@ export default function AdminLearningResultsPage() {
                 <th className="px-3 py-2 font-semibold text-right">ครั้งที่สอบ</th>
                 <th className="px-3 py-2 font-semibold">ผลสอบ</th>
                 <th className="px-3 py-2 font-semibold">วันที่สอบล่าสุด</th>
+                <th className="px-3 py-2 font-semibold">วัน-เวลาที่สอบผ่าน</th>
                 <th className="px-3 py-2 font-semibold">ลงทะเบียน</th>
                 <th className="px-3 py-2 font-semibold">รายข้อ</th>
               </tr>
@@ -416,7 +434,7 @@ export default function AdminLearningResultsPage() {
                   </td>
                   <td className="px-3 py-2">{r.department ?? "-"}</td>
                   <td className="px-3 py-2">
-                    {r.courseTitle}
+                    <div className="max-w-[280px] truncate" title={r.courseTitle}>{r.courseTitle}</div>
                     {r.courseCode && <div className="text-[11px] text-muted">{r.courseCode}</div>}
                   </td>
                   <td className="px-3 py-2">
@@ -428,6 +446,7 @@ export default function AdminLearningResultsPage() {
                   <td className="px-3 py-2 text-right">{r.attemptsCount}</td>
                   <td className={`px-3 py-2 font-semibold ${EXAM_STYLE[r.exam]}`}>{EXAM_LABEL[r.exam]}</td>
                   <td className="px-3 py-2">{fmtDate(r.lastAttemptAt)}</td>
+                  <td className="px-3 py-2 whitespace-nowrap">{fmtDateTime(r.passedAt)}</td>
                   <td className="px-3 py-2">{fmtDate(r.enrolledAt)}</td>
                   <td className="px-3 py-2">
                     {r.attemptsCount > 0 ? (

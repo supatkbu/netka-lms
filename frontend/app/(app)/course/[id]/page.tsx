@@ -7,6 +7,7 @@ import { renderAsync as renderDocxAsync } from "docx-preview";
 import { marked } from "marked";
 import { api, Certificate, Chapter, ContentFile, Course, CourseRating, CourseRatingSummary, Enrollment, EnrollmentRequest, Lesson, ManagerCourseEvaluation, PracticalAssessment, PracticalAttempt, TeamMembership } from "@/lib/api";
 import { computeCertificateGap } from "@/lib/certificateGap";
+import { isPdpaExamCourse } from "@/lib/pdpaExamCourse";
 import CourseDetailDemo from "@/components/CourseDetailDemo";
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -49,6 +50,8 @@ export default function CourseDetailPage() {
   const [myPracticalAttempts, setMyPracticalAttempts] = useState<PracticalAttempt[]>([]);
   const [myManagerEvaluations, setMyManagerEvaluations] = useState<ManagerCourseEvaluation[]>([]);
   const [myCertificates, setMyCertificates] = useState<Certificate[]>([]);
+  // เฉพาะวิชาแบบทดสอบ PDPA (สอบครั้งเดียว): ผลสอบของฉัน ใช้แสดง "สอบแล้ว" แทนปุ่มเริ่มสอบ
+  const [pdpaExamResult, setPdpaExamResult] = useState<{ passed: boolean; score: number } | null>(null);
 
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [lessonsByChapter, setLessonsByChapter] = useState<Record<string, Lesson[]>>({});
@@ -129,6 +132,14 @@ export default function CourseDetailPage() {
         setMyManagerEvaluations(managerEvals);
         setMyCertificates(certs);
         setCourseProgress(progress?.requiredActivityPercent ?? null);
+        if (isPdpaExamCourse(c)) {
+          // ยิงเฉพาะวิชานี้ — วิชาอื่นไม่มี request เพิ่ม (worktree ไม่มี quizAttempts.results จึงใช้ quiz.myScores
+          // ที่มีอยู่แล้ว: courseId -> คะแนนสูงสุด; ผ่าน/ไม่ผ่านดูจากสถานะ enrollment)
+          const scores = await api.quiz.myScores(userId).catch(() => ({} as Record<string, number>));
+          const myScore = scores[params.id];
+          const passed = enrollments.find((e) => e.courseId === params.id)?.status === "passed";
+          setPdpaExamResult(myScore === undefined ? null : { passed, score: myScore });
+        }
         if (myRatingRes) {
           setRatingValue(myRatingRes.rating);
           setRatingComment(myRatingRes.comment ?? "");
@@ -340,6 +351,7 @@ export default function CourseDetailPage() {
       courseProgress={courseProgress}
       hasCertificate={!!myCertificate}
       certificateGap={certificateGap}
+      examResult={pdpaExamResult}
       enrolling={enrolling}
       enrollError={enrollError}
       withdrawing={withdrawing}

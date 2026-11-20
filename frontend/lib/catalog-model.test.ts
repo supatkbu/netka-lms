@@ -10,6 +10,14 @@ const recommendation = (courseId: string) =>
   ({ courseId, competencyName: "Privacy", gapScore: 50 }) as RecommendedCourse;
 
 describe("catalog model", () => {
+  it("pins PDPA ahead of recommendations in default order, while respecting filters and explicit sort", () => {
+    const list=[course("r","AAA",{hours:1}),course("p","PDPA-EXAM",{hours:3})];
+    const index=buildCatalogIndex(list,[],[recommendation("r")]);
+    const base={search:"",quickFilter:"ทั้งหมด" as const,category:"ทั้งหมด",level:"ทั้งหมด",duration:"ทั้งหมด" as const};
+    expect(filterAndSortCatalog(list,index,{...base,sortBy:"แนะนำ"}).map(c=>c.courseId)).toEqual(["p","r"]);
+    expect(filterAndSortCatalog(list,index,{...base,sortBy:"ระยะเวลา"}).map(c=>c.courseId)).toEqual(["r","p"]);
+    expect(filterAndSortCatalog(list,index,{...base,search:"AAA",sortBy:"แนะนำ"}).map(c=>c.courseId)).toEqual(["r"]);
+  });
   const courses = [
     course("c1", "A101", { hours: 1, createdAt: "2026-01-01" }),
     course("c2", "B201", { hours: 3, tag: "Security", level: "201", createdAt: "2026-03-01" }),

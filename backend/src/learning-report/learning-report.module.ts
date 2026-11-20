@@ -61,6 +61,9 @@ export interface LearningResultRow {
   passScore?: number;
   exam: ExamResult;
   lastAttemptAt?: Date;
+  // เวลาที่สอบผ่าน = attemptedAt ของครั้งแรก (เก่าสุด) ที่ passed=true ของคน x วิชา
+  // ถ้าผ่านหลายครั้งใช้ครั้งแรก ไม่เคยผ่านเป็น undefined (เพิ่มฟิลด์ใหม่ ไม่กระทบ lastAttemptAt)
+  passedAt?: Date;
   certificateNumber?: string;
   certificateIssuedAt?: Date;
 }
@@ -82,6 +85,35 @@ const STATUS_LABEL: Record<LearningStatus, string> = {
   withdrawn: "ถอนตัว",
 };
 const EXAM_LABEL: Record<ExamResult, string> = { passed: "ผ่าน", failed: "ไม่ผ่าน", "not-attempted": "ยังไม่สอบ" };
+
+/** attemptedAt ของครั้งแรกที่ passed=true (ไม่ขึ้นกับลำดับของ input) หรือ undefined ถ้าไม่เคยผ่าน */
+export function firstPassedAt(attempts: Array<{ passed: boolean; attemptedAt: Date }>): Date | undefined {
+  let first: Date | undefined;
+  for (const a of attempts) {
+    if (!a.passed) continue;
+    const t = new Date(a.attemptedAt);
+    if (!first || t.getTime() < first.getTime()) first = t;
+  }
+  return first;
+}
+
+/** dd/mm/yyyy(พ.ศ.) HH:mm เวลา Asia/Bangkok เช่น 19/11/2569 14:35 ; ไม่มีค่า = "-" */
+export function formatDateTimeThai(value?: Date | string | null): string {
+  if (!value) return "-";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "-";
+  const parts = new Intl.DateTimeFormat("th-TH-u-ca-buddhist", {
+    timeZone: "Asia/Bangkok",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(d);
+  const p = (t: string) => parts.find((x) => x.type === t)?.value ?? "";
+  return `${p("day")}/${p("month")}/${p("year")} ${p("hour")}:${p("minute")}`;
+}
 
 // The date-only "to" filter means "through the end of that day", so a
 // row stamped 2026-10-01T15:00 still matches to=2026-10-01.
@@ -215,6 +247,7 @@ export class LearningReportService {
         passScore: quiz?.passScore,
         exam,
         lastAttemptAt: attempts[0]?.attemptedAt,
+        passedAt: firstPassedAt(attempts),
         certificateNumber: cert?.certificateNumber,
         certificateIssuedAt: cert?.issuedAt,
       };
@@ -249,6 +282,18 @@ export class LearningReportService {
 
     const rowAttempts = [...new Set(rows.map((r) => key(r.userId, r.courseId)))].flatMap((k) => attemptsByKey.get(k) ?? []);
 
+    // Newly published exams must be selectable before the first employee enrolls.
+    // Retain historical enrolled courses too; this changes options, not result rows or KPIs.
+    const courseOptions = new Map(allRows.map((r) => [r.courseId, { courseId: r.courseId, title: r.courseTitle }]));
+    for (const course of allCourses) {
+      if (course.status !== "published" && !courseOptions.has(course.courseId)) continue;
+      const title = course.titleTh || course.title || course.courseId;
+      courseOptions.set(course.courseId, {
+        courseId: course.courseId,
+        title: course.code ? `${course.code} — ${title}` : title,
+      });
+    }
+
     return {
       rows,
       summary: {
@@ -271,7 +316,7 @@ export class LearningReportService {
         employees: [...new Map(allRows.map((r) => [r.userId, { userId: r.userId, name: r.employeeName, email: r.email, department: r.department }])).values()].sort(
           (a, b) => a.name.localeCompare(b.name, "th")
         ),
-        courses: [...new Map(allRows.map((r) => [r.courseId, { courseId: r.courseId, title: r.courseTitle }])).values()].sort((a, b) =>
+        courses: [...courseOptions.values()].sort((a, b) =>
           a.title.localeCompare(b.title, "th")
         ),
       },
@@ -302,13 +347,18 @@ export class LearningReportService {
       { header: "คะแนนสูงสุด (%)", key: "bestScore", width: 14 },
       { header: "เกณฑ์ผ่าน (%)", key: "passScore", width: 12 },
       { header: "ผลสอบ", key: "exam", width: 12 },
-      { header: "วันที่สอบล่าสุด", key: "lastAttemptAt", width: 16, style: { numFmt: "dd/mm/yyyy hh:mm" } },
+      // Excel dates have no timezone; use the same explicit Bangkok text as passedAt.
+      { header: "วันที่สอบล่าสุด", key: "lastAttemptAtText", width: 22 },
       { header: "เลขที่ใบรับรอง", key: "certificateNumber", width: 20 },
       { header: "วันที่ออกใบรับรอง", key: "certificateIssuedAt", width: 16, style: { numFmt: "dd/mm/yyyy" } },
+      // ต่อท้ายสุดเพื่อไม่ให้คอลัมน์เดิมเลื่อน เป็นข้อความเวลาไทย (Asia/Bangkok) ไม่ใช่ Date
+      { header: "วัน-เวลาที่สอบผ่าน", key: "passedAtText", width: 20 },
     ];
     for (const r of rows) {
       detail.addRow({
         ...r,
+        lastAttemptAtText: r.lastAttemptAt ? formatDateTimeThai(r.lastAttemptAt) : undefined,
+        passedAtText: r.passedAt ? formatDateTimeThai(r.passedAt) : undefined,
         dueDate: r.dueDate ? new Date(r.dueDate) : undefined,
         enrollmentType: r.enrollmentType === "assigned" ? `มอบหมาย${r.assignmentType === "mandatory" ? " (บังคับ)" : ""}` : "ลงทะเบียนเอง",
         status: STATUS_LABEL[r.status],

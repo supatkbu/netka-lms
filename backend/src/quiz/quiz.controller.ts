@@ -201,6 +201,16 @@ export class QuizController {
     private readonly enrollments: EnrollmentsService
   ) {}
 
+  // Deployment-scoped lock: stable course IDs survive shortname changes.
+  // Enforce against authenticated roles, not the userId supplied in a request.
+  private assertExamAvailability(req: any, courseId: string): void {
+    const locked = (process.env.QUIZ_ADMIN_ONLY_COURSE_IDS ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+    const isAdmin = Array.isArray(req.user?.roles) && req.user.roles.includes("admin");
+    if (locked.includes(courseId) && !isAdmin) {
+      throw new ForbiddenException("แบบทดสอบนี้เปิดให้เฉพาะผู้ดูแลระบบ (admin) เท่านั้น");
+    }
+  }
+
   // Shared ownership+enrollment gate for every learner-facing route below:
   // a caller may only act as themselves (unless admin), and — unless
   // admin — must actually be enrolled in the course. Previously none of
@@ -208,6 +218,7 @@ export class QuizController {
   // userId in the query/body and view or submit answers on someone else's
   // behalf, including for a course they were never enrolled in themselves.
   private async assertLearnerAccess(req: any, userId: string, courseId: string): Promise<void> {
+    this.assertExamAvailability(req, courseId);
     const isAdmin = req.user?.roles?.includes("admin");
     if (userId !== req.user?.sub && !isAdmin) {
       throw new ForbiddenException("ทำแบบทดสอบแทนผู้อื่นไม่ได้");
@@ -219,6 +230,7 @@ export class QuizController {
 
   @Get()
   async getForLearner(@Param("id") courseId: string, @Query("userId") userId: string | undefined, @Req() req: any) {
+    this.assertExamAvailability(req, courseId);
     if (userId) await this.assertLearnerAccess(req, userId, courseId);
     return this.service.getForLearner(courseId, userId);
   }

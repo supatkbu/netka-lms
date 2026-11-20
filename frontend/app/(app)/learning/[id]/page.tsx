@@ -24,6 +24,15 @@ import {
   isVideoWatched,
   pickExamHostLessonId,
 } from "@/lib/lessonGating";
+import { isPdpaExamCourse, isPdpaQuizOnlyCourse } from "@/lib/pdpaExamCourse";
+import {
+  PDPA_EXAM_ALREADY_TAKEN_NOTICE,
+  PDPA_EXAM_ONE_TIME_NOTICE,
+  PDPA_EXAM_OVERVIEW,
+  canSubmitExam,
+  isOneTimeExamUsed,
+  unansweredQuestionNumbers,
+} from "@/lib/pdpaExamUi";
 
 // Browsers have no built-in inline renderer for Office formats — pointing an
 // <iframe> at a blob: URL for one of these just triggers a download instead
@@ -463,9 +472,14 @@ export default function LearningPage() {
 
   // A Quiz Lesson is the assessment gateway, not its own prerequisite.
   const quizPrerequisiteLessons = allLessons.filter((lesson) => lesson.type !== "Quiz");
+  // OR แบบแคบ: วิชาแบบทดสอบ PDPA ประจำปี 2569 มีแต่บท Quiz จึงไม่มี prerequisite ให้ครบ
+  // (isPdpaQuizOnlyCourse เทียบ Moodle shortname ตรงตัว fail-closed) วิชาอื่นผลเท่าเดิม
   const quizPrerequisitesComplete =
-    quizPrerequisiteLessons.length > 0 &&
-    quizPrerequisiteLessons.every((lesson) => completedLessonIds.includes(lesson.lessonId));
+    (quizPrerequisiteLessons.length > 0 &&
+      quizPrerequisiteLessons.every((lesson) => completedLessonIds.includes(lesson.lessonId))) ||
+    isPdpaQuizOnlyCourse(course, allLessons);
+  // วิชาแบบทดสอบ PDPA เท่านั้น: สอบครั้งเดียว + ตอบครบทุกข้อ (วิชาอื่นเป็น false ทุกจุดที่ใช้)
+  const pdpaExam = isPdpaExamCourse(course);
 
   // Real bug report follow-up: the end-of-course exam panel below used to
   // just not render at all while !allChaptersComplete — no message, nothing,
@@ -901,6 +915,7 @@ export default function LearningPage() {
     videoGateOk: currentLessonVideoDone,
     allLessonsInChapterComplete,
     chapterCompleted: !!selectedChapterId && completedChapterIds.includes(selectedChapterId),
+    canSkip: canSkipLessons,
   });
 
   const flushWatchProgress = (position: number, duration?: number) => {
@@ -1323,7 +1338,8 @@ export default function LearningPage() {
     if (!q) return;
     setQuiz(q);
     setAnswers(q.answers);
-    setSecondsLeft(q.timeLimitMinutes ? q.timeLimitMinutes * 60 : null);
+    // ปัดเป็นวินาทีเต็ม: backend ใหม่ส่งเวลาที่เหลือจริง (ทศนิยมนาที) ให้วิชา PDPA ที่กลับมาทำต่อ; วิชาอื่นเป็นจำนวนเต็มเหมือนเดิม
+    setSecondsLeft(q.timeLimitMinutes ? Math.ceil(q.timeLimitMinutes * 60) : null);
     setTabSwitchCount(0);
     setQuizModalOpen(true);
   };
@@ -1403,7 +1419,7 @@ export default function LearningPage() {
       <div ref={scrollRef} className="flex-1 min-w-[480px] p-8 overflow-y-auto">
         <div className="text-[11px] text-amber font-bold">{course?.code ?? params.id}</div>
 
-        {resetGate && (
+        {resetGate && !pdpaExam && (
           <LoopBanner tone={resetGate.canSelfReset ? "amber" : "red"} icon={RefreshCw}>
             <span className="flex flex-1 min-w-0 items-center justify-between gap-3 flex-wrap font-normal">
               <span>
@@ -1483,7 +1499,17 @@ export default function LearningPage() {
                 !canSkipLessons
               ) && (
               <div className="rounded-xl border border-dashed border-gray-300 px-3 py-2.5 mb-3 flex items-center justify-between gap-3">
-                {selectedLesson.completionRule === "manual" && manualCompletionReady && (
+                {/* Quiz-type lesson (hosts the course exam): never self-attested —
+                    it is completed automatically only when the exam is passed
+                    (see submitQuiz -> completeLessonInPlace). If the
+                    learner has not passed yet, offer no "mark complete" button;
+                    the start/retake buttons live in the exam panel below. */}
+                {selectedLesson.type === "Quiz" && (
+                  <span className="text-[11.5px] text-muted">
+                    Lesson นี้จะถือว่าเรียนจบอัตโนมัติเมื่อสอบผ่านตามเกณฑ์ หากยังไม่ผ่านให้กด "เริ่มทำแบบทดสอบ" หรือ "ทำแบบทดสอบอีกครั้ง" ด้านล่าง
+                  </span>
+                )}
+                {selectedLesson.type !== "Quiz" && selectedLesson.completionRule === "manual" && manualCompletionReady && (
                   <>
                     <span className="text-[11.5px] text-muted">Lesson นี้ต้องกดยืนยันด้วยตัวเองว่าเรียนจบแล้ว</span>
                     <button
@@ -1536,7 +1562,7 @@ export default function LearningPage() {
                 )}
                 {/* Round 2: only shown to learners the server recognises as having
                     passed/been certified in this course before. */}
-                {canSkipLessons && (
+                {canSkipLessons && selectedLesson.type !== "Quiz" && (
                   <button
                     onClick={handleMarkPreviouslyCompleted}
                     disabled={markingLessonComplete}
@@ -1767,6 +1793,25 @@ export default function LearningPage() {
             <div className="p-5">
               {activeTab === "overview" && (
                 <div className="flex flex-col gap-4">
+                  {pdpaExam && (
+                    <div className="rounded-xl bg-tealbg px-4 py-3" data-testid="pdpa-exam-overview">
+                      <div className="text-[14px] font-bold text-ink">{PDPA_EXAM_OVERVIEW.title}</div>
+                      <div className="text-[12.5px] text-muted mb-2">{PDPA_EXAM_OVERVIEW.subtitle}</div>
+                      <dl className="grid grid-cols-[170px_1fr] gap-x-3 gap-y-1.5 text-[12.5px] text-ink">
+                        {PDPA_EXAM_OVERVIEW.rows.map((r) => (
+                          <div key={r.label} className="contents">
+                            <dt className="font-bold text-teal">{r.label}</dt>
+                            <dd>{r.value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                      <ul className="mt-2 flex flex-col gap-1">
+                        {PDPA_EXAM_OVERVIEW.notes.map((n) => (
+                          <li key={n} className="text-[12.5px] font-semibold text-red">{n}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   {selectedChapterObj?.objective && (
                     <div className="rounded-xl bg-tealbg px-4 py-3">
                       <div className="flex items-center gap-1.5 text-[12px] font-bold text-teal mb-1.5">
@@ -1794,7 +1839,7 @@ export default function LearningPage() {
                       </ul>
                     </div>
                   )}
-                  {!selectedChapterObj?.objective && !primaryVideo?.description && (
+                  {!pdpaExam && !selectedChapterObj?.objective && !primaryVideo?.description && (
                     <p className="text-[12.5px] text-muted">ยังไม่มีคำอธิบายเพิ่มเติมสำหรับบทเรียนนี้</p>
                   )}
                 </div>
@@ -1956,8 +2001,12 @@ export default function LearningPage() {
             </div>
             <p className="text-[12px] text-muted mb-3">
               เรียนครบทุกบทเรียนแล้ว — ทำแบบทดสอบเพื่อผ่านรายวิชานี้ (เกณฑ์ผ่าน {quiz.passScore}%)
-              {quiz.maxAttempts && (
-                <> · ทำได้ {quiz.maxAttempts} ครั้ง (ใช้ไปแล้ว {quiz.attemptsUsed ?? 0} ครั้ง)</>
+              {pdpaExam ? (
+                <> · {PDPA_EXAM_ONE_TIME_NOTICE}</>
+              ) : (
+                quiz.maxAttempts && (
+                  <> · ทำได้ {quiz.maxAttempts} ครั้ง (ใช้ไปแล้ว {quiz.attemptsUsed ?? 0} ครั้ง)</>
+                )
               )}
             </p>
             {result ? (
@@ -1978,7 +2027,7 @@ export default function LearningPage() {
                       <Award size={13} /> {openingCert ? "กำลังเปิด..." : "ดูใบประกาศนียบัตร"}
                     </button>
                   )}
-                  {!result.passed && (!quiz.maxAttempts || (quiz.attemptsUsed ?? 0) < quiz.maxAttempts) && (
+                  {!pdpaExam && !result.passed && (!quiz.maxAttempts || (quiz.attemptsUsed ?? 0) < quiz.maxAttempts) && (
                     <button
                       onClick={handleOpenQuiz}
                       className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-primary text-primary-fg text-[12px] font-semibold"
@@ -1991,6 +2040,8 @@ export default function LearningPage() {
                   </button>
                 </div>
               </div>
+            ) : isOneTimeExamUsed(course, quiz.attemptsUsed) ? (
+              <div className="rounded-xl p-3 bg-redbg text-red text-[12.5px]">{PDPA_EXAM_ALREADY_TAKEN_NOTICE}</div>
             ) : quiz.maxAttempts && (quiz.attemptsUsed ?? 0) >= quiz.maxAttempts ? (
               <div className="rounded-xl p-3 bg-redbg text-red text-[12.5px]">ใช้สิทธิ์ทำแบบทดสอบครบแล้ว — กรุณาติดต่อหัวหน้างานหรือแอดมิน</div>
             ) : (
@@ -2346,7 +2397,7 @@ export default function LearningPage() {
                     </div>
                   )}
 
-                  {!result.passed && (!quiz.maxAttempts || (quiz.attemptsUsed ?? 0) < quiz.maxAttempts) && (
+                  {!pdpaExam && !result.passed && (!quiz.maxAttempts || (quiz.attemptsUsed ?? 0) < quiz.maxAttempts) && (
                     <button
                       onClick={handleOpenQuiz}
                       className="flex items-center gap-1.5 rounded-lg px-4 py-2.5 bg-primary text-primary-fg text-[13px] font-bold"
@@ -2371,7 +2422,7 @@ export default function LearningPage() {
                     onContextMenu={(e) => e.preventDefault()}
                   >
                     {quiz.questions.map((q, i) => (
-                      <div key={i} className="rounded-xl border border-gray-100 p-3.5">
+                      <div key={i} id={pdpaExam ? `pdpa-q-${i + 1}` : undefined} className="rounded-xl border border-gray-100 p-3.5">
                         <div className="text-[16px] font-semibold text-ink mb-2.5">
                           {i + 1}. {q.questionText}
                         </div>
@@ -2402,9 +2453,26 @@ export default function LearningPage() {
                   <div className="mb-2 text-[14px] text-muted">
                     ตอบแล้ว {answers.filter((a) => a != null && a >= 0).length} / {quiz.questions.length} ข้อ
                   </div>
+                  {pdpaExam && unansweredQuestionNumbers(answers, quiz.questions.length).length > 0 && (
+                    <div className="mb-2 text-[14px] text-red">
+                      ต้องตอบให้ครบทุกข้อก่อนส่ง — ยังไม่ได้ตอบข้อ:{" "}
+                      {unansweredQuestionNumbers(answers, quiz.questions.length).map((n, idx) => (
+                        <span key={n}>
+                          {idx > 0 && ", "}
+                          <button
+                            type="button"
+                            className="underline font-semibold"
+                            onClick={() => document.getElementById(`pdpa-q-${n}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}
+                          >
+                            {n}
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <button
                     onClick={() => setConfirmSubmitOpen(true)}
-                    disabled={submitting}
+                    disabled={submitting || !canSubmitExam(course, answers, quiz.questions.length)}
                     className="rounded-lg px-5 py-3 min-h-[44px] bg-teal text-white text-[16px] font-bold disabled:opacity-50"
                   >
                     {submitting ? "กำลังส่งคำตอบ..." : "ส่งคำตอบ"}

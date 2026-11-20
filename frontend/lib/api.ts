@@ -2,6 +2,7 @@
 // Thin fetch wrapper to talk to the NestJS backend (proxied via /api/* in next.config.js)
 
 import { getAccessToken, invalidateAccessToken } from "@/lib/session-token";
+import { prioritizePdpaExam } from "./pdpaExamCourse";
 
 const BASE = "/api";
 
@@ -1032,6 +1033,7 @@ export interface QuizSetAssignments {
 }
 
 export interface QuizAttemptDetail {
+  tabSwitchCount: number | null;
   quizAttemptId: string;
   userId: string;
   courseId: string;
@@ -1087,6 +1089,8 @@ export interface LearningResultRow {
   passScore?: number;
   exam: LearningExamResult;
   lastAttemptAt?: string;
+  /** attemptedAt ของครั้งแรกที่สอบผ่าน (ว่างถ้าไม่เคยผ่าน) */
+  passedAt?: string;
   certificateNumber?: string;
   certificateIssuedAt?: string;
 }
@@ -2390,7 +2394,7 @@ export const api = {
     exportRequestData: (requestId: string) => request<Record<string, unknown>>(`/pdpa/requests/${requestId}/export`),
   },
   courses: {
-    list: (userId?: string) => request<Course[]>(`/courses${userId ? `?userId=${encodeURIComponent(userId)}` : ""}`),
+    list: (userId?: string) => request<Course[]>(`/courses${userId ? `?userId=${encodeURIComponent(userId)}` : ""}`).then(prioritizePdpaExam),
     get: (courseId: string, userId?: string) => request<Course>(`/courses/${courseId}${userId ? `?userId=${encodeURIComponent(userId)}` : ""}`),
   },
   enrollments: {
@@ -2722,7 +2726,7 @@ export const api = {
       objectives?: string;
       learningOutcome?: string;
     }) => request<{ id: number; shortname: string }>("/courses", { method: "POST", body: JSON.stringify(data) }),
-    listAllCourses: () => request<Course[]>("/courses/admin"),
+    listAllCourses: () => request<Course[]>("/courses/admin").then(prioritizePdpaExam),
     overview: () => request<AdminOverview>("/admin/overview"),
     updateCourseDetails: (
       courseId: string,

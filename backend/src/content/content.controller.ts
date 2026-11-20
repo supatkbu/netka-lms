@@ -534,6 +534,10 @@ export class ContentController {
       // Must win over isSelf so an admin can restore their own/test-admin quota.
       reason = "manual_admin";
     } else if (isSelf) {
+      // วิชาแบบทดสอบ PDPA สอบได้ครั้งเดียว: ผู้เรียนรีเซ็ตเองไม่ได้ (admin ยังรีเซ็ตได้เผื่อกรณีฉุกเฉิน)
+      if (!isAdmin && (await this.service.isPdpaExamCourse(dto.courseId))) {
+        throw new ForbiddenException("แบบทดสอบนี้สอบได้ครั้งเดียวเท่านั้น ไม่สามารถรีเซ็ตด้วยตัวเองได้ กรุณาติดต่อผู้ดูแลระบบ");
+      }
       if (!isAdmin) {
         const gate = await this.service.getSelfServiceResetGate(dto.userId, dto.courseId);
         if (!gate.canSelfReset) {
