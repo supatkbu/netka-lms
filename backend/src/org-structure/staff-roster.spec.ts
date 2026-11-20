@@ -99,16 +99,21 @@ describe("buildRosterRows", () => {
 });
 
 describe("StaffRosterService.autoClaimIfPending", () => {
-  function setup(opts: { hasDept?: boolean; roster: any[]; kcUser?: any; existingMembership?: boolean }) {
+  function setup(opts: { hasDept?: boolean; roster: any[]; kcUser?: any; existingMembership?: boolean; roles?: string[]; allUsers?: any[] }) {
     const roster = opts.roster;
-    const saved: any = { dept: [], orgUnit: [], team: [] };
+    const saved: any = { dept: [], orgUnit: [], team: [], roleSet: [] };
     const svc = new (StaffRosterService as any)(
       { find: async () => roster, save: async (e: any) => e },
       { findOneBy: async () => (opts.hasDept ? { userId: "u" } : null) },
       { findOneBy: async () => null, create: (x: any) => x, save: async (x: any) => saved.orgUnit.push(x) },
       { findOneBy: async () => ({ orgUnitId: "solution" }) },
       { findOneBy: async () => (opts.existingMembership ? { userId: "x" } : null), create: (x: any) => x, save: async (x: any) => saved.team.push(x) },
-      { getUser: async () => opts.kcUser },
+      {
+        getUser: async () => opts.kcUser,
+        listAllUsers: async () => opts.allUsers ?? [],
+        getUserRealmRoles: async () => opts.roles ?? ["employee"],
+        setUserRealmRole: async (...a: any[]) => saved.roleSet.push(a),
+      },
       { setUserDepartment: async (...a: any[]) => saved.dept.push(a) }
     ) as StaffRosterService;
     return { svc, saved };
@@ -146,6 +151,44 @@ describe("StaffRosterService.autoClaimIfPending", () => {
     expect(saved.team[0]).toMatchObject({ userId: "u", managerId: "boss-kc", managerDisplayName: "Mr. Boss One" });
   });
 
+  it("finds a supervisor's account by name when they never went through the roster claim", async () => {
+    const unclaimedBoss = { ...boss, claimedUserId: null };
+    const { svc, saved } = setup({
+      roster: [{ ...base }, unclaimedBoss],
+      kcUser: { id: "u", firstName: "Staff", lastName: "Two" },
+      allUsers: [{ id: "boss-kc", firstName: "Boss", lastName: "One" }, { id: "other", firstName: "Nobody", lastName: "Else" }],
+    });
+    await svc.autoClaimIfPending("u");
+    expect(saved.team[0]).toMatchObject({ userId: "u", managerId: "boss-kc", managerDisplayName: "Mr. Boss One" });
+  });
+
+  it("leaves the person without a supervisor row when the supervisor has no account at all", async () => {
+    const { svc, saved } = setup({
+      roster: [{ ...base }, { ...boss, claimedUserId: null }],
+      kcUser: { id: "u", firstName: "Staff", lastName: "Two" },
+      allUsers: [{ id: "other", firstName: "Nobody", lastName: "Else" }],
+    });
+    await svc.autoClaimIfPending("u");
+    expect(saved.team).toHaveLength(0);
+  });
+
+  it("lists recent first logins with what is still missing, newest first, skipping old accounts and admin", async () => {
+    const now = Date.now();
+    const { svc } = setup({
+      roster: [{ ...base, claimedUserId: "new1" }],
+      allUsers: [
+        { id: "old", username: "old", firstName: "Old", lastName: "Timer", createdTimestamp: now - 40 * 86400000 },
+        { id: "admin", username: "admin", firstName: "admin", lastName: "Test", createdTimestamp: now - 1000 },
+        { id: "new1", username: "n1@x", firstName: "Staff", lastName: "Two", createdTimestamp: now - 3600000 },
+        { id: "new2", username: "n2@x", firstName: "Not", lastName: "Listed", createdTimestamp: now - 60000 },
+      ],
+    });
+    const rows = await svc.recentFirstLogins(14);
+    expect(rows.map((r) => r.userId)).toEqual(["new2", "new1"]);
+    expect(rows[0].issues).toEqual(["ไม่พบชื่อในไฟล์รายชื่อพนักงาน", "ยังไม่มีแผนก", "ยังไม่มีหัวหน้า"]);
+    expect(rows[1]).toMatchObject({ rosterEmpId: "2", role: "employee" });
+  });
+
   it("never overwrites a supervisor an admin already set", async () => {
     const { svc, saved } = setup({
       roster: [{ ...base }, { ...boss }],
@@ -177,5 +220,48 @@ describe("StaffRosterService.autoClaimIfPending", () => {
       kcUser: { id: "u", firstName: "Staff", lastName: "Two" },
     });
     expect(await svc.autoClaimIfPending("u")).toEqual({ status: "conflict", empId: "2" });
+  });
+
+  it("gives a person with no role tier the base employee role, even when nobody matches the roster", async () => {
+    const { svc, saved } = setup({ roster: [base], roles: [], kcUser: { id: "u", firstName: "Someone", lastName: "Else" } });
+    await svc.autoClaimIfPending("u");
+    expect(saved.roleSet).toEqual([["u", "employee", ["employee", "manager", "executive", "admin"]]]);
+  });
+
+  it("gives the employee role to an already set-up user who has no tier (department but no role)", async () => {
+    const { svc, saved } = setup({ hasDept: true, roster: [base], roles: [], kcUser: { id: "u", firstName: "Someone", lastName: "Else" } });
+    expect(await svc.autoClaimIfPending("u")).toEqual({ status: "already-set" });
+    expect(saved.roleSet).toHaveLength(1);
+  });
+
+  it.each(["employee", "manager", "executive", "admin"])("leaves a user who already holds %s alone", async (role) => {
+    const { svc, saved } = setup({ roster: [base], roles: [role], kcUser: { id: "u", firstName: "Someone", lastName: "Else" } });
+    await svc.autoClaimIfPending("u");
+    expect(saved.roleSet).toHaveLength(0);
+  });
+
+  describe("supervisor gets manager", () => {
+    const boss = { ...base, empId: "9", nameEn: "Mr. Boss Leader", nameTh: null, supervisorEmpId: null, supervisorConfirmed: false, claimedUserId: null };
+    const staff = { ...base, empId: "8", nameEn: "Mr. Staff Member", nameTh: null, supervisorEmpId: "9", supervisorConfirmed: true, claimedUserId: null };
+    const bossUser = { id: "u", firstName: "Boss", lastName: "Leader" };
+    it.each([[[]], [["employee"]]])("upgrades a confirmed supervisor with roles %j to manager", async (roles) => {
+      const { svc, saved } = setup({ roster: [boss, staff], roles, kcUser: bossUser });
+      await svc.autoClaimIfPending("u");
+      expect(saved.roleSet).toEqual([["u", "manager", ["employee", "manager", "executive", "admin"]]]);
+    });
+    it.each(["manager", "executive", "admin"])("never changes a supervisor who already holds %s", async (role) => {
+      const { svc, saved } = setup({ roster: [boss, staff], roles: [role], kcUser: bossUser });
+      await svc.autoClaimIfPending("u");
+      expect(saved.roleSet).toHaveLength(0);
+    });
+    it("keeps a non-supervisor as employee and does not trust an unconfirmed supervisor link", async () => {
+      const unconfirmed = { ...staff, supervisorConfirmed: false };
+      const a = setup({ roster: [boss, unconfirmed], roles: [], kcUser: bossUser });
+      await a.svc.autoClaimIfPending("u");
+      expect(a.saved.roleSet[0][1]).toBe("employee");
+      const b = setup({ roster: [boss, staff], roles: [], kcUser: { id: "u", firstName: "Staff", lastName: "Member" } });
+      await b.svc.autoClaimIfPending("u");
+      expect(b.saved.roleSet[0][1]).toBe("employee");
+    });
   });
 });
