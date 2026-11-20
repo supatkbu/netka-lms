@@ -105,10 +105,23 @@ describe("StaffRosterService.autoClaimIfPending", () => {
   const base = { empId: "2", nameEn: "Ms. Staff Two", department: "Solution", orgUnitId: "solution", position: "Presales", supervisorEmpId: "1", supervisorConfirmed: true };
   const boss = { empId: "1", nameEn: "Mr. Boss One", department: "Solution", orgUnitId: "solution", supervisorConfirmed: false, claimedUserId: "boss-kc" };
 
-  it("does nothing for a user who is already set up", async () => {
-    const { svc, saved } = setup({ hasDept: true, roster: [base] });
+  it("does nothing for a user who is already set up and not in the roster", async () => {
+    const { svc, saved } = setup({ hasDept: true, roster: [base], kcUser: { id: "u", firstName: "Someone", lastName: "Else" } });
     expect(await svc.autoClaimIfPending("u")).toEqual({ status: "already-set" });
     expect(saved.dept).toHaveLength(0);
+    expect(saved.team).toHaveLength(0);
+  });
+
+  it("for an already set-up user only links the roster and supervisor, never department or org unit", async () => {
+    const { svc, saved } = setup({
+      hasDept: true,
+      roster: [{ ...base }, { ...boss }],
+      kcUser: { id: "u", firstName: "Staff", lastName: "Two", email: "staff.t@netkasystem.com" },
+    });
+    expect(await svc.autoClaimIfPending("u")).toEqual({ status: "already-set" });
+    expect(saved.dept).toHaveLength(0);
+    expect(saved.orgUnit).toHaveLength(0);
+    expect(saved.team[0]).toMatchObject({ userId: "u", managerId: "boss-kc" });
   });
 
   it("claims on an exact match: department, org unit, supervisor", async () => {

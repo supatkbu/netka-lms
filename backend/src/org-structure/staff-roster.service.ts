@@ -42,12 +42,28 @@ export class StaffRosterService {
   ) {}
 
   async autoClaimIfPending(userId: string): Promise<AutoClaimResult> {
-    if (await this.userDeptRepo.findOneBy({ userId })) return { status: "already-set" };
+    const alreadySet = !!(await this.userDeptRepo.findOneBy({ userId }));
 
     const user = await this.keycloak.getUser(userId);
     if (!user) return { status: "no-user" };
 
     const roster = await this.rosterRepo.find();
+    // Someone an admin already set up keeps their department, org unit and
+    // position untouched. We only learn who they are (email + account id) and
+    // link supervisors, so their team can still be connected to them.
+    if (alreadySet) {
+      const known = matchRoster(roster, user.firstName, user.lastName);
+      if (known.kind === "exact" && (!known.entry.claimedUserId || known.entry.claimedUserId === userId)) {
+        known.entry.email = user.email ?? known.entry.email;
+        known.entry.claimedUserId = userId;
+        known.entry.claimedAt = known.entry.claimedAt ?? new Date();
+        await this.rosterRepo.save(known.entry);
+        await this.linkSupervisor(known.entry, roster);
+        await this.linkSubordinates(known.entry, roster);
+      }
+      return { status: "already-set" };
+    }
+
     const match = matchRoster(roster, user.firstName, user.lastName);
     if (match.kind === "ambiguous") return { status: "ambiguous" };
     if (match.kind === "none") {
