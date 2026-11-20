@@ -56,6 +56,12 @@ export class EnrollmentsService {
    * and the department-mandatory auto-sync below, so this one method gates
    * all three at once.
    */
+  // Every course this user has passed, as a Set of course ids (one query).
+  async passedCourseIds(userId: string): Promise<Set<string>> {
+    const rows = await this.repo.find({ where: { userId, status: "passed" }, select: { courseId: true } });
+    return new Set(rows.map((r) => String(r.courseId)));
+  }
+
   private async isPrerequisiteSatisfied(userId: string, courseId: string): Promise<boolean> {
     const meta = await this.courseMetaRepo.findOneBy({ courseId });
     if (!meta?.prerequisiteCourseId) return true;

@@ -2521,6 +2521,21 @@ export const api = {
     listTeam: (managerId: string) => request<TeamMembership[]>(`/team/managers/${managerId}/members`),
     listManagers: () => request<{ managerId: string; managerDisplayName?: string; teamSize: number }[]>("/team/managers"),
     listEmployees: () => request<{ userId: string; userDisplayName?: string; position?: string }[]>("/team/employees"),
+    // Admin: people who signed in for the first time lately + what is missing.
+    newLogins: (days = 14) =>
+      request<
+        {
+          userId: string;
+          name: string;
+          email: string | null;
+          firstLoginAt: string;
+          role: string | null;
+          department: string | null;
+          supervisor: string | null;
+          rosterEmpId: string | null;
+          issues: string[];
+        }[]
+      >(`/staff-roster/new-logins?days=${days}`),
     // Atomic "แต่งตั้งเป็นหัวหน้างาน" workflow — sets the Keycloak role tier
     // to manager AND assigns >=1 direct report in one call (see
     // backend/src/team/team.service.ts's appointManagerWithReports for why

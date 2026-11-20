@@ -7,6 +7,7 @@ import { TeamMembership } from "../team/team-membership.entity";
 import { OrgUnit } from "./org-unit.entity";
 import { UserOrgUnit } from "./org-structure.entities";
 import { StaffAutoClaimInterceptor } from "./staff-auto-claim.interceptor";
+import { StaffRosterController } from "./staff-roster.controller";
 import { StaffRoster } from "./staff-roster.entity";
 import { StaffRosterService } from "./staff-roster.service";
 
@@ -16,6 +17,7 @@ import { StaffRosterService } from "./staff-roster.service";
     KeycloakAdminModule,
     DepartmentModule,
   ],
+  controllers: [StaffRosterController],
   providers: [StaffRosterService, StaffAutoClaimInterceptor],
   exports: [StaffRosterService, StaffAutoClaimInterceptor],
 })

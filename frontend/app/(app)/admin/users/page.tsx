@@ -10,6 +10,7 @@ import { CreateEmployeePanel } from "@/components/admin/CreateEmployeePanel";
 import { PendingSsoUsersPanel } from "@/components/admin/PendingSsoUsersPanel";
 import { DepartmentAssignmentPanel } from "@/components/admin/DepartmentAssignmentPanel";
 import { SupervisorAssignmentPanel } from "@/components/admin/SupervisorAssignmentPanel";
+import { NewLoginsPanel } from "@/components/admin/NewLoginsPanel";
 import { EmployeeGoalPanel } from "@/components/admin/EmployeeGoalPanel";
 import { EmployeeIdpPanel } from "@/components/admin/EmployeeIdpPanel";
 import { EmployeeFeedbackPanel } from "@/components/admin/EmployeeFeedbackPanel";
@@ -322,6 +323,10 @@ export default function AdminUsersPage() {
         สร้างผู้ใช้ใหม่ และเครื่องมือ HR สำหรับพนักงานที่มีอยู่แล้วในระบบ — แยกจากการสร้างรายวิชาใหม่
       </p>
       <BulkImportLink />
+
+      <div className="mb-6">
+        <NewLoginsPanel />
+      </div>
 
       <PendingSsoUsersPanel onResolved={() => setDirectoryRefreshKey((k) => k + 1)} />
 
