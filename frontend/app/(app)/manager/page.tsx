@@ -867,7 +867,7 @@ export default function ManagerPage() {
                 className="rounded-xl p-3 text-center border"
                 style={{
                   borderColor: healthFilter === h ? HEALTH_META[h].color : "rgb(var(--c-line))",
-                  background: healthFilter === h ? `${HEALTH_META[h].color}15` : "#fff",
+                  background: healthFilter === h ? `color-mix(in srgb, ${HEALTH_META[h].color} 8%, transparent)` : "rgb(var(--c-card))",
                 }}
               >
                 <div className="text-xl font-bold" style={{ color: HEALTH_META[h].color }}>{summary.healthSummary[h]}</div>

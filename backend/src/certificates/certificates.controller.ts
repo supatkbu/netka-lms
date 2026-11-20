@@ -40,6 +40,16 @@ export class CertificatesController {
     return this.service.listPendingApprovalsForUser(userId);
   }
 
+  // Central admin queue. Certificate approval used to be discoverable only
+  // by opening one employee profile at a time, which made eligible learners
+  // easy to miss. Keep the per-user route for profile compatibility and add
+  // this explicit all-pending route for the admin menu.
+  @Get("pending-approvals")
+  @Roles("admin")
+  findPendingApprovals() {
+    return this.service.listPendingApprovals();
+  }
+
   // Admin-only: turns one pending-approval row into a real, issued
   // Certificate via CertificatesService.approve() (which reuses issue() as-
   // is). req.user.sub is who actually gets recorded as the approver — never

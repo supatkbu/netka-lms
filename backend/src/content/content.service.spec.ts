@@ -148,3 +148,82 @@ describe("ContentService#listContentFilesForCourse (facilitator-only gate)", () 
     });
   });
 });
+
+describe("ContentService round-2 mark-as-completed", () => {
+  const build = (over: Record<string, any> = {}) => {
+    const svc: any = {
+      logger: { log: jest.fn() },
+      quizAttemptRepo: { count: jest.fn().mockResolvedValue(0) },
+      certificates: { hasEverCertified: jest.fn().mockResolvedValue(false) },
+      lessonRepo: {
+        findOneByOrFail: jest.fn().mockResolvedValue({ lessonId: "L1", chapterId: "C1", completionRule: "manual" }),
+      },
+      lessonProgressRepo: {
+        findOneBy: jest.fn().mockResolvedValue(null),
+        create: jest.fn((x) => x),
+        save: jest.fn().mockResolvedValue(undefined),
+      },
+      getCourseIdForLesson: jest.fn().mockResolvedValue("72"),
+      unacknowledgedRequiredFiles: jest.fn().mockResolvedValue([]),
+      updateLessonProgress: jest.fn().mockResolvedValue({ completed: true }),
+      ...over,
+    };
+    svc.hasPriorCompletion = ContentService.prototype.hasPriorCompletion.bind(svc);
+    return svc;
+  };
+  const run = (svc: any) => ContentService.prototype.markLessonPreviouslyCompleted.call(svc, "u1", "L1", "72");
+
+  it("hasPriorCompletion: false for a first-round learner (no passed attempt, no certificate)", async () => {
+    await expect(build().hasPriorCompletion("u1", "72")).resolves.toBe(false);
+  });
+  it("hasPriorCompletion: true with a passed attempt", async () => {
+    const svc = build({ quizAttemptRepo: { count: jest.fn().mockResolvedValue(1) } });
+    await expect(svc.hasPriorCompletion("u1", "72")).resolves.toBe(true);
+  });
+  it("hasPriorCompletion: true with only a revoked/any certificate row", async () => {
+    const svc = build({ certificates: { hasEverCertified: jest.fn().mockResolvedValue(true) } });
+    await expect(svc.hasPriorCompletion("u1", "72")).resolves.toBe(true);
+  });
+
+  it("rejects a first-round learner and writes nothing", async () => {
+    const svc = build();
+    await expect(run(svc)).rejects.toThrow(/เคยเรียนรายวิชานี้จบ/);
+    expect(svc.lessonProgressRepo.save).not.toHaveBeenCalled();
+  });
+  it("rejects a lesson that belongs to another course", async () => {
+    const svc = build({ getCourseIdForLesson: jest.fn().mockResolvedValue("99"), quizAttemptRepo: { count: jest.fn().mockResolvedValue(1) } });
+    await expect(run(svc)).rejects.toThrow(/ไม่ได้อยู่ในรายวิชา/);
+    expect(svc.lessonProgressRepo.save).not.toHaveBeenCalled();
+  });
+  it("saves LessonProgress for an eligible round-2 learner (manual lesson)", async () => {
+    const svc = build({ quizAttemptRepo: { count: jest.fn().mockResolvedValue(2) } });
+    await expect(run(svc)).resolves.toEqual({ completed: true });
+    expect(svc.lessonProgressRepo.save).toHaveBeenCalledWith({ userId: "u1", lessonId: "L1", chapterId: "C1", courseId: "72" });
+  });
+  it("is idempotent when the lesson is already complete", async () => {
+    const svc = build({
+      quizAttemptRepo: { count: jest.fn().mockResolvedValue(1) },
+      lessonProgressRepo: { findOneBy: jest.fn().mockResolvedValue({}), create: jest.fn(), save: jest.fn() },
+    });
+    await expect(run(svc)).resolves.toEqual({ completed: true });
+    expect(svc.lessonProgressRepo.save).not.toHaveBeenCalled();
+  });
+  it("delegates session_attendance to the real attendance check instead of self-attesting", async () => {
+    const svc = build({
+      quizAttemptRepo: { count: jest.fn().mockResolvedValue(1) },
+      lessonRepo: { findOneByOrFail: jest.fn().mockResolvedValue({ lessonId: "L1", chapterId: "C1", completionRule: "session_attendance" }) },
+    });
+    await run(svc);
+    expect(svc.updateLessonProgress).toHaveBeenCalledWith("u1", "L1", "72");
+    expect(svc.lessonProgressRepo.save).not.toHaveBeenCalled();
+  });
+  it("still honours unacknowledged required documents", async () => {
+    const svc = build({
+      quizAttemptRepo: { count: jest.fn().mockResolvedValue(1) },
+      unacknowledgedRequiredFiles: jest.fn().mockResolvedValue([{ title: "Policy" }]),
+    });
+    const res: any = await run(svc);
+    expect(res.completed).toBe(false);
+    expect(svc.lessonProgressRepo.save).not.toHaveBeenCalled();
+  });
+});

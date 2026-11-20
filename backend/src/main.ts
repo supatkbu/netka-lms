@@ -8,6 +8,7 @@ import { PermissionGuard } from "./permissions/permission.guard";
 import { PermissionsService } from "./permissions/permissions.service";
 import { AllExceptionsFilter } from "./common/logging/all-exceptions.filter";
 import { PiiAccessInterceptor } from "./audit/pii-access.interceptor";
+import { StaffAutoClaimInterceptor } from "./org-structure/staff-auto-claim.interceptor";
 import { QuizRateLimitGuard } from "./common/security/quiz-rate-limit.middleware";
 import { resolveHttpSecurityConfig } from "./common/security/http-security.config";
 
@@ -90,7 +91,10 @@ async function bootstrap() {
   // for routes tagged @LogsPiiAccess() — see audit/pii-access.interceptor.ts
   // and audit/pii-access.decorator.ts. Same global-enhancer +
   // per-route-metadata shape as the guards above.
-  app.useGlobalInterceptors(app.get(PiiAccessInterceptor));
+  // StaffAutoClaimInterceptor fills department/position/supervisor from the
+  // HR roster the first time a not-yet-set-up user makes a request (background,
+  // never blocks the request) — see org-structure/staff-roster.service.ts.
+  app.useGlobalInterceptors(app.get(PiiAccessInterceptor), app.get(StaffAutoClaimInterceptor));
 
   const port = process.env.PORT || 4000;
   await app.listen(port);

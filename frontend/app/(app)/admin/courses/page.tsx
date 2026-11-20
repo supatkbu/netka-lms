@@ -42,6 +42,16 @@ function editDraftFor(course: Course): CourseEditDraft {
 // (the learner catalog) shows it, so this is real management, not a mock
 // table. Its own page/nav item, separate from the "จัดการรายวิชา" wizard —
 // authoring a new course and reviewing the whole catalog are different jobs.
+const PUBLISHED_LOCK_HINT = "วิชาที่เผยแพร่แล้วเปลี่ยนสถานะจากช่องนี้ไม่ได้ — กดปุ่ม \"หยุดเผยแพร่\" ได้ และกด \"เผยแพร่\" เพื่อเปิดคืนทีเดียว";
+
+// The backend answers in English; map the known guard messages to Thai so an
+// admin sees what to do next instead of a raw API sentence.
+function friendlyStatusError(message: string): string {
+  if (/published course versions are immutable/i.test(message)) return PUBLISHED_LOCK_HINT;
+  if (/ready status may only be set/i.test(message)) return "สถานะพร้อมเผยแพร่ตั้งได้จากผลการตรวจเนื้อหา (Content Review) ที่อนุมัติแล้วเท่านั้น";
+  return message;
+}
+
 export default function AdminCoursesPage() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
@@ -51,6 +61,11 @@ export default function AdminCoursesPage() {
   const [editDraft, setEditDraft] = useState<CourseEditDraft | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [unpublishTarget, setUnpublishTarget] = useState<Course | null>(null);
+  const [unpublishReason, setUnpublishReason] = useState("");
+  const [unpublishing, setUnpublishing] = useState(false);
+  const [unpublishError, setUnpublishError] = useState<string | null>(null);
+  const [resumingId, setResumingId] = useState<string | null>(null);
 
   const load = () => {
     setLoading(true);
@@ -96,9 +111,38 @@ export default function AdminCoursesPage() {
       await api.admin.setCourseStatus(courseId, status);
       setCourses((cs) => cs.map((c) => (c.courseId === courseId ? { ...c, status } : c)));
     } catch (err: any) {
-      setStatusError(err.message);
+      setStatusError(friendlyStatusError(err.message));
     } finally {
       setStatusChangingId(null);
+    }
+  };
+
+  const confirmUnpublish = async () => {
+    if (!unpublishTarget) return;
+    setUnpublishing(true);
+    setUnpublishError(null);
+    try {
+      await api.admin.unpublishCourse(unpublishTarget.courseId, unpublishReason.trim() || undefined);
+      setCourses((cs) => cs.map((c) => (c.courseId === unpublishTarget.courseId ? { ...c, status: "ready", paused: true } : c)));
+      setUnpublishTarget(null);
+      setUnpublishReason("");
+    } catch (err: any) {
+      setUnpublishError(err.message);
+    } finally {
+      setUnpublishing(false);
+    }
+  };
+
+  const handleResume = async (courseId: string) => {
+    setResumingId(courseId);
+    setStatusError(null);
+    try {
+      await api.admin.resumeCourse(courseId);
+      setCourses((cs) => cs.map((c) => (c.courseId === courseId ? { ...c, status: "published", paused: false } : c)));
+    } catch (err: any) {
+      setStatusError(err.message);
+    } finally {
+      setResumingId(null);
     }
   };
 
@@ -228,11 +272,13 @@ export default function AdminCoursesPage() {
                   <td className="py-2 pr-3 text-muted">{c.version}</td>
                   <td className="py-2 pr-3">
                     <CourseStatusBadge status={c.status} />
+                    {c.paused && <div className="mt-1 text-[11px] font-semibold text-amber">หยุดเผยแพร่ชั่วคราว</div>}
                   </td>
                   <td className="py-2 pr-3">
                     <select
                       value={c.status}
-                      disabled={statusChangingId === c.courseId}
+                      disabled={statusChangingId === c.courseId || c.status === "published"}
+                      title={c.status === "published" ? PUBLISHED_LOCK_HINT : undefined}
                       onChange={(e) => handleStatusChange(c.courseId, e.target.value as CourseStatus)}
                       className="rounded-lg border border-gray-200 px-2 py-1 text-[12px] disabled:opacity-50"
                     >
@@ -240,13 +286,20 @@ export default function AdminCoursesPage() {
                         <option
                           key={s}
                           value={s}
-                          disabled={s === "published" && c.status !== "published"}
-                          title={s === "published" && c.status !== "published" ? "เผยแพร่ได้จากปุ่ม Publish ในหน้าจัดการรายวิชาเท่านั้น (ต้องผ่านเช็คลิสต์ความครบถ้วนก่อน)" : undefined}
+                          disabled={(s === "published" && c.status !== "published") || (s === "ready" && c.status !== "ready")}
+                          title={
+                            s === "published" && c.status !== "published"
+                              ? "เผยแพร่ได้จากปุ่ม Publish ในหน้าจัดการรายวิชาเท่านั้น (ต้องผ่านเช็คลิสต์ความครบถ้วนก่อน)"
+                              : s === "ready" && c.status !== "ready"
+                                ? "สถานะพร้อมเผยแพร่ตั้งได้จากผลการตรวจเนื้อหา (Content Review) ที่อนุมัติแล้วเท่านั้น"
+                                : undefined
+                          }
                         >
                           {STATUS_META[s].label}
                         </option>
                       ))}
                     </select>
+                    {c.status === "published" && <div className="mt-1 max-w-[16rem] text-[11px] text-muted">{PUBLISHED_LOCK_HINT}</div>}
                   </td>
                   <td className="py-2">
                     <div className="flex gap-2 whitespace-nowrap">
@@ -263,6 +316,25 @@ export default function AdminCoursesPage() {
                       >
                         แก้ไขเนื้อหา
                       </a>
+                      {c.status === "published" && (
+                        <button
+                          type="button"
+                          onClick={() => { setUnpublishTarget(c); setUnpublishReason(""); setUnpublishError(null); }}
+                          className="rounded-lg border border-red px-2.5 py-1 text-[11.5px] font-semibold text-red hover:bg-redbg"
+                        >
+                          หยุดเผยแพร่
+                        </button>
+                      )}
+                      {c.paused && (
+                        <button
+                          type="button"
+                          onClick={() => void handleResume(c.courseId)}
+                          disabled={resumingId === c.courseId}
+                          className="rounded-lg bg-teal px-2.5 py-1 text-[11.5px] font-bold text-white disabled:opacity-50"
+                        >
+                          {resumingId === c.courseId ? "กำลังเผยแพร่..." : "เผยแพร่"}
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -337,6 +409,34 @@ export default function AdminCoursesPage() {
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={() => setEditingCourse(null)} disabled={savingEdit} className="rounded-lg border border-gray-200 px-4 py-2 text-[12px] font-semibold text-ink disabled:opacity-50">ยกเลิก</button>
               <button type="button" onClick={() => void saveEdit()} disabled={savingEdit} className="rounded-lg bg-teal px-4 py-2 text-[12px] font-bold text-white disabled:opacity-50">{savingEdit ? "กำลังบันทึก..." : "บันทึกการแก้ไข"}</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {unpublishTarget && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="unpublish-title">
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
+            <h2 id="unpublish-title" className="text-lg font-bold text-ink">หยุดเผยแพร่ {unpublishTarget.code}</h2>
+            <p className="mt-1 text-[13px] text-muted">
+              {unpublishTarget.title} จะหายจากแคตตาล็อกของผู้เรียนทันที ผู้ที่ลงทะเบียนหรือเรียนจบไปแล้วยังคงมีประวัติและใบประกาศเดิม
+              เมื่อพร้อม กดปุ่ม "เผยแพร่" ที่แถวของรายวิชาเพื่อเปิดคืนได้ทันที ไม่ต้องตรวจเนื้อหาใหม่
+            </p>
+            <label className="mt-3 block text-[12.5px] font-semibold text-ink" htmlFor="unpublish-reason">เหตุผล (ไม่บังคับ)</label>
+            <textarea
+              id="unpublish-reason"
+              value={unpublishReason}
+              onChange={(e) => setUnpublishReason(e.target.value)}
+              rows={2}
+              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-teal"
+            />
+            {unpublishError && <div className="mt-2 text-[12.5px] text-red">{unpublishError}</div>}
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setUnpublishTarget(null)} disabled={unpublishing}
+                className="rounded-lg border border-gray-200 px-3 py-1.5 text-[13px] font-semibold text-ink disabled:opacity-50">ยกเลิก</button>
+              <button type="button" onClick={confirmUnpublish} disabled={unpublishing}
+                className="rounded-lg bg-red px-3 py-1.5 text-[13px] font-semibold text-white disabled:opacity-50">
+                {unpublishing ? "กำลังหยุด..." : "ยืนยันหยุดเผยแพร่"}
+              </button>
             </div>
           </div>
         </div>

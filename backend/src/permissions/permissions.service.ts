@@ -126,6 +126,18 @@ export class PermissionsService {
     return TIERS.find((t) => roles.includes(t));
   }
 
+  // The role tier this user held before the very first admin change, taken
+  // from the oldest "role" row of the org audit trail (its oldValue). Drives the
+  // "restore original role" button. undefined = never changed, or the first
+  // change had no previous tier recorded.
+  async getOriginalRoleTier(userId: string): Promise<RoleTier | undefined> {
+    const rows = await this.audit.listForUser(userId);
+    const roleRows = rows.filter((r) => r.field === "role");
+    const oldest = roleRows[roleRows.length - 1];
+    const value = oldest?.oldValue;
+    return TIERS.find((t) => t === value);
+  }
+
   // Reassigns which of the 4 role tiers this user holds — a real Keycloak
   // role-mapping change (see KeycloakAdminClient.setUserRealmRole), not a
   // cosmetic label. Every use of this is a genuine access-level change, so

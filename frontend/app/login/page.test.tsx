@@ -2,7 +2,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import axe from "axe-core";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import LoginPage, { loginRuntime, requestKeycloakRedirect } from "./page";
+import LoginPage from "./page";
+import { loginRuntime, requestKeycloakRedirect } from "@/lib/login-sso";
 
 const fetchMock = vi.fn();
 const navigate = vi.spyOn(loginRuntime, "navigate").mockImplementation(() => undefined);

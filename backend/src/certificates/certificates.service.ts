@@ -148,6 +148,10 @@ export class CertificatesService {
     return this.approvalRepo.find({ where: { userId, status: "pending" }, order: { eligibleAt: "ASC" } });
   }
 
+  listPendingApprovals(): Promise<CertificateApproval[]> {
+    return this.approvalRepo.find({ where: { status: "pending" }, order: { eligibleAt: "ASC" } });
+  }
+
   // The actual approval action — the ONLY place issue() is called from now.
   // Reuses issue() exactly as-is (cert numbering/verification code/PDF
   // generation are all untouched), then marks this approval row as
@@ -192,6 +196,14 @@ export class CertificatesService {
       courseCode: codeByCourseId.get(cert.courseId),
       status: this.statusOf(cert.expiresAt),
     }));
+  }
+
+  // True when this user has EVER been issued a certificate for the course —
+  // revoked rows count (revokeForCourseReset only soft-flags them), which is
+  // exactly what lets a round-2 learner be recognised as "completed this
+  // course before" after a reset has wiped their lesson progress.
+  async hasEverCertified(userId: string, courseId: string): Promise<boolean> {
+    return (await this.repo.count({ where: { userId, courseId } })) > 0;
   }
 
   async findOne(certificateId: string): Promise<Certificate> {

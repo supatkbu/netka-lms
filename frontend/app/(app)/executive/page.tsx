@@ -552,7 +552,7 @@ export default function ExecutivePage() {
                       return (
                         <td key={p} className="text-center px-2 py-1.5">
                           {rate === null ? (
-                            <span className="text-gray-300" title="ยังไม่มีข้อมูล">—</span>
+                            <span className="text-gray-500" title="ยังไม่มีข้อมูล">—</span>
                           ) : (
                             <span
                               className="inline-flex items-center justify-center rounded-lg px-2 py-1 font-semibold text-white min-w-[3rem]"

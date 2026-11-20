@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Controller, Get, Post, Patch, Delete, Param, Body, Module, UseGuards, Req, Query, ForbiddenException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, Controller, Get, Post, Patch, Delete, Param, Body, Module, UseGuards, Req, Query, ForbiddenException, NotFoundException, Logger } from "@nestjs/common";
 import { sumLessonMinutesByCourse } from "./lesson-minutes";
 import { effectivePassScore } from "./effective-pass-score";
 import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
@@ -46,6 +46,8 @@ import { FINAL_RELEASE_OWNER_AGENT, ReleaseControlError } from "../release-contr
 import { Program } from "../programs/program.entity";
 import { LearningTrack } from "../programs/learning-track.entity";
 
+// ข้อความนำหน้าที่ใช้จำว่ารายวิชาถูกถอน/หยุดเผยแพร่ (ใช้ร่วมกับ isPaused)
+const UNPUBLISH_NOTE_PREFIX = "ถอนการเผยแพร่โดย";
 const STATUSES: CourseStatus[] = ["draft", "review", "ready", "published", "needs_revision"];
 const CATEGORIES: CourseCategory[] = ["Product", "Technical", "Sales", "Support", "Management"];
 const FORMATS: LearningFormat[] = ["Video", "Document", "Workshop", "Quiz", "Project"];
@@ -224,6 +226,12 @@ class UpdateSkillTagsDto {
   @IsArray()
   @IsString({ each: true })
   skillTags: string[];
+}
+
+class UnpublishCourseDto {
+  @IsOptional()
+  @IsString()
+  reason?: string;
 }
 
 class UpdateStatusDto {
@@ -507,10 +515,16 @@ export class CoursesService {
     const metaById = new Map(metas.map((m: CourseMeta) => [m.courseId, m]));
     const minutes = await this.lessonMinutesByCourse();
     const quizzesByCourse = await this.quizzesByCourse();
+    // latest publication event per course -> "หยุดเผยแพร่" flag for the admin list
+    const latestEvent = new Map<string, PublicationHistory>();
+    for (const row of await this.publicationRepo.find({ order: { publishedAt: "DESC" } })) {
+      if (!latestEvent.has(row.courseId)) latestEvent.set(row.courseId, row);
+    }
     return real.map((c: any) => {
       const mapped = mapMoodleCourse(c, metaById.get(String(c.id)), real);
       return {
         ...mapped,
+        paused: CoursesService.isPaused(metaById.get(String(c.id)), latestEvent.get(String(c.id))),
         passScore: effectivePassScore(metaById.get(String(c.id))?.passScore, quizzesByCourse.get(String(c.id)) ?? []),
         lessonMinutes: minutes.get(String(c.id)) ?? 0,
       };
@@ -640,6 +654,63 @@ export class CoursesService {
     await this.assertCourseMutable(courseId);
     await this.courseMetaRepo.update({ courseId }, { status });
     return { courseId, status };
+  }
+
+  // หยุดเผยแพร่ / เผยแพร่คืน (pause / resume) — วิชาที่ published แก้ตรงๆ ไม่ได้
+  // (assertCourseMutable) จึงมีสองปุ่มนี้เท่านั้นที่เปลี่ยนสถานะได้:
+  //  - unpublish(): published -> ready (ซ่อนจากแคตตาล็อก) และบันทึกเหตุการณ์ลง
+  //    publication_history ด้วย previousStatus="published"
+  //  - resume(): กดเผยแพร่คืนทีเดียว ไม่ต้องตรวจเนื้อหาใหม่ (ตั้งใจ — ผู้ใช้สั่ง)
+  // "หยุดอยู่" = ไม่ได้ published และแถวประวัติล่าสุดคือเหตุการณ์หยุด (หรือเป็น
+  // needs_revision จากการถอนรุ่นก่อนที่มีข้อความ UNPUBLISH_NOTE_PREFIX) ไม่เพิ่ม
+  // enum/ตารางใหม่ จึงไม่ต้องมี migration. ไม่แตะ enrollment/ใบประกาศที่ออกไปแล้ว
+  static isPaused(meta: Pick<CourseMeta, "status" | "reviewComment"> | undefined, latest?: { previousStatus?: string }): boolean {
+    if (!meta || meta.status === "published" || meta.status === "draft" || meta.status === "review") return false;
+    if (latest?.previousStatus === "published") return true;
+    return meta.status === "needs_revision" && !!meta.reviewComment?.startsWith(UNPUBLISH_NOTE_PREFIX);
+  }
+
+  async unpublish(courseId: string, reason?: string, by?: string, byDisplayName?: string) {
+    const cleanReason = (reason ?? "").trim();
+    return this.courseMetaRepo.manager.transaction(async (manager) => {
+      const metaRepo = manager.getRepository(CourseMeta);
+      const historyRepo = manager.getRepository(PublicationHistory);
+      const meta = await metaRepo.findOne({ where: { courseId }, lock: { mode: "pessimistic_write" } });
+      if (!meta || meta.status !== "published") {
+        throw new BadRequestException("รายวิชานี้ไม่ได้อยู่ในสถานะเผยแพร่แล้ว จึงหยุดเผยแพร่ไม่ได้");
+      }
+      await metaRepo.update(
+        { courseId, status: "published" },
+        {
+          status: "ready",
+          reviewComment: cleanReason ? `${UNPUBLISH_NOTE_PREFIX} ${byDisplayName || by || "admin"}: ${cleanReason}` : (null as any),
+        },
+      );
+      await historyRepo.save(historyRepo.create({
+        courseId, version: meta.version, publishedBy: by, publishedByDisplayName: byDisplayName, previousStatus: "published",
+      }));
+      new Logger(CoursesService.name).warn(`course ${courseId} paused by ${by ?? "unknown"}${cleanReason ? `: ${cleanReason}` : ""}`);
+      return { courseId, status: "ready" as CourseStatus, paused: true };
+    });
+  }
+
+  async resume(courseId: string, by?: string, byDisplayName?: string) {
+    return this.courseMetaRepo.manager.transaction(async (manager) => {
+      const metaRepo = manager.getRepository(CourseMeta);
+      const historyRepo = manager.getRepository(PublicationHistory);
+      const meta = await metaRepo.findOne({ where: { courseId }, lock: { mode: "pessimistic_write" } });
+      if (!meta) throw new BadRequestException("Course metadata not found");
+      const [latest] = await historyRepo.find({ where: { courseId }, order: { publishedAt: "DESC" }, take: 1 });
+      if (!CoursesService.isPaused(meta, latest)) {
+        throw new BadRequestException("รายวิชานี้ไม่ได้อยู่ในสถานะหยุดเผยแพร่ จึงเผยแพร่คืนด้วยปุ่มนี้ไม่ได้ (ใช้ขั้นตอนตรวจและเผยแพร่ตามปกติ)");
+      }
+      const note = meta.reviewComment?.startsWith(UNPUBLISH_NOTE_PREFIX);
+      await metaRepo.update({ courseId }, { status: "published", ...(note ? { reviewComment: null as any } : {}) });
+      await historyRepo.save(historyRepo.create({
+        courseId, version: meta.version, publishedBy: by, publishedByDisplayName: byDisplayName, previousStatus: "paused",
+      }));
+      return { courseId, status: "published" as CourseStatus, paused: false };
+    });
   }
 
   async applyContentReviewOutcome(courseId: string, approved: boolean) {
@@ -1231,6 +1302,18 @@ export class CoursesController {
   @Roles("admin")
   publish(@Param("id") id: string, @Req() req: any) {
     return this.service.publish(id, req.user?.sub, req.user?.name);
+  }
+
+  @Post(":id/unpublish")
+  @Roles("admin")
+  unpublish(@Param("id") id: string, @Body() dto: UnpublishCourseDto, @Req() req: any) {
+    return this.service.unpublish(id, dto.reason, req.user?.sub, req.user?.name);
+  }
+
+  @Post(":id/resume")
+  @Roles("admin")
+  resume(@Param("id") id: string, @Req() req: any) {
+    return this.service.resume(id, req.user?.sub, req.user?.name);
   }
 
   @Get(":id/publication-history")

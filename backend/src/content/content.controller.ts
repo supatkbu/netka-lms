@@ -447,6 +447,20 @@ export class ContentController {
     return this.service.updateLessonProgress(dto.userId, lessonId, dto.courseId, dto.watchPercent);
   }
 
+  // Round-2 learners only: may this user mark lessons as "already learned"
+  // without re-watching? (see ContentService.hasPriorCompletion)
+  @Get("lessons/skip-eligibility")
+  async getSkipEligibility(@Query("userId") userId: string, @Query("courseId") courseId: string, @Req() req: any) {
+    await this.assertLearnerAccess(req, userId, courseId);
+    return { eligible: await this.service.hasPriorCompletion(userId, courseId) };
+  }
+
+  @Post("lessons/:id/mark-previously-completed")
+  async markLessonPreviouslyCompleted(@Param("id") lessonId: string, @Body() dto: LessonProgressDto, @Req() req: any) {
+    await this.assertLearnerAccess(req, dto.userId, dto.courseId);
+    return this.service.markLessonPreviouslyCompleted(dto.userId, lessonId, dto.courseId);
+  }
+
   // Workflow 25 ข้อ 4-7 — เรียกเป็นช่วงๆ ระหว่างเล่น + ตอนหยุด/ปิดวิดีโอ
   @Post("lessons/:id/watch-progress")
   async recordWatchProgress(@Param("id") lessonId: string, @Body() dto: WatchProgressDto, @Req() req: any) {

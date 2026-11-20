@@ -18,6 +18,7 @@ import { LoopBanner } from "@/components/ui/LoopBanner";
 import { Skeleton, SkeletonCards, SkeletonRows } from "@/components/ui/Skeleton";
 import { useEffectiveUserId } from "@/lib/useEffectiveUserId";
 import { formatDueStatusLabel, getDueStatus } from "@/lib/dueStatus";
+import { formatDueDateLabel, formatScoreDisplay } from "@/lib/dashboard-formatters";
 import { averagePathProgress, bangkokDateKey, buildDashboardEnrollments, dashboardCourseHref, deriveDashboardDeadlines, finiteNumber, getAppRoles, POINTS_POLICY_TEXT, profileInitials, safePercent } from "@/lib/dashboard-model";
 import { courseName } from "@/lib/course-name";
 import { badgeStatusLabel, criterionStatusLabel, ownerLabel, readinessOverallLabel } from "@/lib/enum-labels";
@@ -43,15 +44,6 @@ const STATUS_LABEL: Record<DevelopmentPlanItemView["status"], string> = {
 
 function daysBetween(a: Date, b: Date): number {
   return Math.round((a.getTime() - b.getTime()) / (24 * 60 * 60 * 1000));
-}
-
-export function formatDueDateLabel(daysLeft: number, dueDate: string): string {
-  return formatDueStatusLabel(daysLeft, dueDate);
-}
-
-export function formatScoreDisplay(avgScore: number, attemptCount: number): string {
-  if (attemptCount === 0) return "ยังไม่มีคะแนนสอบ";
-  return `${Math.round(avgScore)}%`;
 }
 
 function getDueDateMeta(dueDate: string | null, today = new Date()): { daysLeft: number; overdue: boolean; dueSoon: boolean } | null {

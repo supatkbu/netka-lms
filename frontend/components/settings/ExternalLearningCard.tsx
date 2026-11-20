@@ -219,7 +219,7 @@ export function ExternalLearningCard({ userId }: { userId: string }) {
       ) : records.length === 0 ? (
         !showForm && (
           <div className="flex flex-col items-center text-center py-6 text-muted">
-            <GraduationCap size={22} className="mb-2 text-gray-300" />
+            <GraduationCap size={22} className="mb-2 text-gray-500" />
             <div className="text-[12.5px]">ยังไม่มีข้อมูลการเรียนรู้จากภายนอกบริษัท</div>
           </div>
         )

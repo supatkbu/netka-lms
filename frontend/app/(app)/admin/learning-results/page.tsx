@@ -9,6 +9,8 @@ import {
   LearningResultsQuery,
   LearningResultsResponse,
   LearningStatus,
+  QuizAttemptDetail,
+  QuizAttemptRecord,
 } from "@/lib/api";
 import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
@@ -45,12 +47,80 @@ const selectClass = "rounded-lg border border-gray-200 px-3 py-2 text-[12.5px] b
 // Admin-wide per-employee x course learning + exam results, with the same
 // filters applied to both the on-screen table and the server-built .xlsx
 // export (GET /admin/learning-results[/export]).
+function AttemptDetailModal({ userId, courseId, title, name, onClose }: { userId: string; courseId: string; title: string; name: string; onClose: () => void }) {
+  const [attempts, setAttempts] = useState<QuizAttemptRecord[] | null>(null);
+  const [detail, setDetail] = useState<QuizAttemptDetail | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  const open = (id: string) => {
+    setDetail(null);
+    api.quizAttempts.detail(id).then(setDetail).catch((e) => setErr(e?.message ?? "โหลดรายข้อไม่สำเร็จ"));
+  };
+
+  useEffect(() => {
+    api.quizAttempts
+      .forUserCourse(userId, courseId)
+      .then((list) => {
+        setAttempts(list);
+        if (list[0]) open(list[0].quizAttemptId);
+      })
+      .catch((e) => setErr(e?.message ?? "โหลดข้อมูลไม่สำเร็จ"));
+  }, [userId, courseId]);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div className="max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-5" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold">ผลสอบรายข้อ</h2>
+            <p className="text-xs text-muted">{name} · {title}</p>
+          </div>
+          <button onClick={onClose} aria-label="ปิด"><X size={18} /></button>
+        </div>
+        {err && <p className="text-sm text-red-600">{err}</p>}
+        {attempts && attempts.length === 0 && <p className="text-sm text-muted">ยังไม่มีการสอบ</p>}
+        {attempts && attempts.length > 0 && (
+          <div className="mb-3 flex flex-wrap gap-2">
+            {attempts.map((a, idx) => (
+              <button
+                key={a.quizAttemptId}
+                onClick={() => open(a.quizAttemptId)}
+                className={`rounded-full border px-3 py-1 text-xs ${detail?.quizAttemptId === a.quizAttemptId ? "border-ink bg-ink text-white" : "border-gray-300"}`}
+              >
+                ครั้งที่ {attempts.length - idx} · {a.score}% · {a.passed ? "ผ่าน" : "ไม่ผ่าน"}
+              </button>
+            ))}
+          </div>
+        )}
+        {detail && !detail.detailAvailable && (
+          <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">การสอบครั้งนี้ทำก่อนเริ่มเก็บคำตอบรายข้อ จึงไม่มีรายละเอียดรายข้อ</p>
+        )}
+        {detail?.items.map((it) => (
+          <div key={it.no} className={`mb-2 rounded-lg border p-3 text-sm ${it.correct ? "border-green-200 bg-green-50" : "border-red-200 bg-red-50"}`}>
+            <div className="font-semibold">ข้อ {it.no}. {it.questionText} <span className="text-xs">({it.correct ? "ถูก" : "ผิด"})</span></div>
+            <ul className="mt-1 space-y-0.5 text-[13px]">
+              {it.choices.map((c, ci) => (
+                <li key={ci} className={ci === it.correctIndex ? "font-semibold text-green-700" : ci === it.selectedIndex ? "font-semibold text-red-700" : ""}>
+                  {ci === it.selectedIndex ? "● " : "○ "}{c}
+                  {ci === it.correctIndex && " ✓ เฉลย"}
+                </li>
+              ))}
+            </ul>
+            {it.selectedIndex === null && <p className="mt-1 text-xs text-red-700">ไม่ได้ตอบ</p>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function AdminLearningResultsPage() {
   const [query, setQuery] = useState<LearningResultsQuery>({ dateField: "enrolled" });
   const [data, setData] = useState<LearningResultsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [detailRow, setDetailRow] = useState<{ userId: string; courseId: string; title: string; name: string } | null>(null);
   const [searchText, setSearchText] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -332,6 +402,7 @@ export default function AdminLearningResultsPage() {
                 <th className="px-3 py-2 font-semibold">ผลสอบ</th>
                 <th className="px-3 py-2 font-semibold">วันที่สอบล่าสุด</th>
                 <th className="px-3 py-2 font-semibold">ลงทะเบียน</th>
+                <th className="px-3 py-2 font-semibold">รายข้อ</th>
               </tr>
             </thead>
             <tbody>
@@ -358,12 +429,23 @@ export default function AdminLearningResultsPage() {
                   <td className={`px-3 py-2 font-semibold ${EXAM_STYLE[r.exam]}`}>{EXAM_LABEL[r.exam]}</td>
                   <td className="px-3 py-2">{fmtDate(r.lastAttemptAt)}</td>
                   <td className="px-3 py-2">{fmtDate(r.enrolledAt)}</td>
+                  <td className="px-3 py-2">
+                    {r.attemptsCount > 0 ? (
+                      <button
+                        className="text-[12px] font-semibold text-ink underline"
+                        onClick={() => setDetailRow({ userId: r.userId, courseId: r.courseId, title: r.courseTitle, name: r.employeeName })}
+                      >
+                        ดูรายข้อ
+                      </button>
+                    ) : "-"}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
       </div>
+      {detailRow && <AttemptDetailModal {...detailRow} onClose={() => setDetailRow(null)} />}
     </div>
   );
 }

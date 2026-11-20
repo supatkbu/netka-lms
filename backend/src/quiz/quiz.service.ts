@@ -128,7 +128,10 @@ export class QuizService {
       preventBacktrack: settings.preventBacktrack ?? false,
       isScenarioBased: settings.isScenarioBased ?? false,
       issuesCertificate: settings.issuesCertificate ?? true,
-      requireManagerApproval: settings.requireManagerApproval ?? false,
+      // Final certificate approval belongs to admin for every course.
+      // Persist false as well as ignoring legacy true rows during issuance,
+      // so the retired manager gate cannot reappear after an edit.
+      requireManagerApproval: false,
       revealAnswersAfterAttempts: settings.revealAnswersAfterAttempts ?? 3,
       questionsPerSet: settings.questionsPerSet ?? 20,
     });
@@ -621,6 +624,21 @@ export class QuizService {
    * Scoring is now weighted by each question's `points` (Section 5 of the
    * plan) instead of every question counting equally.
    */
+  async getAttemptDetail(attemptId: string) {
+    const a = await this.attemptRepo.findOneBy({ quizAttemptId: attemptId });
+    if (!a) throw new NotFoundException("ไม่พบการสอบครั้งนี้");
+    return {
+      quizAttemptId: a.quizAttemptId,
+      userId: a.userId,
+      courseId: a.courseId,
+      score: a.score,
+      passed: a.passed,
+      attemptedAt: a.attemptedAt,
+      detailAvailable: !!a.answerDetail,
+      items: a.answerDetail ?? [],
+    };
+  }
+
   async submit(params: {
     userId: string;
     userDisplayName: string;
@@ -745,6 +763,23 @@ export class QuizService {
       })
       .filter((x): x is { skill: string; subSkill: string; correct: boolean; weight: number } => x !== null);
 
+    let detailNo = 0;
+    const answerDetail = quiz.questions.flatMap((q, i) => {
+      if (!wasPresented(i) || !this.isQuestionReady(q.status)) return [];
+      const picked = params.answers[i];
+      return [
+        {
+          no: ++detailNo,
+          questionText: q.questionText,
+          choices: q.choices,
+          selectedIndex: typeof picked === "number" && picked >= 0 ? picked : null,
+          correctIndex: q.correctIndex,
+          correct: picked === q.correctIndex,
+          points: q.points ?? 1,
+        },
+      ];
+    });
+
     const savedAttempt = await this.attemptRepo.save({
       userId: params.userId,
       courseId: params.courseId,
@@ -754,6 +789,7 @@ export class QuizService {
       tabSwitchCount: params.tabSwitchCount ?? null,
       setIndex,
       skillBreakdown: skillBreakdown.length > 0 ? skillBreakdown : null,
+      answerDetail: answerDetail.length > 0 ? answerDetail : null,
     });
 
     // The in-progress draft (if any — older clients that never called
@@ -823,13 +859,10 @@ export class QuizService {
       // PracticalService.hasIncompleteRelocatedWorkshop's own comment. Every
       // course other than 72 always gets false back here, unaffected.
       const relocatedWorkshopPending = await this.practicals.hasIncompleteRelocatedWorkshop(params.userId, params.courseId);
-      // Workflow 29 ขั้นตอน "ตรวจ Manager Approval ถ้ากำหนด" — เมื่อ quiz
-      // ตั้ง requireManagerApproval ไว้ ต้องมีแถว ManagerCourseEvaluation
-      // (Workflow 27/28) ของ user+course นี้อยู่จริงก่อน ถ้าไม่ตั้งไว้ ถือว่า
-      // ผ่านเงื่อนไขนี้เสมอ (ไม่มีการอนุมัติให้ตรวจ)
-      const managerApprovalPending =
-        quiz.requireManagerApproval && !(await this.managerEvalRepo.findOneBy({ userId: params.userId, courseId: params.courseId }));
-      if (quiz.issuesCertificate && !practicalPending && !relocatedWorkshopPending && !managerApprovalPending) {
+      // Certificate issuance is now owned by the admin approval queue.
+      // Manager assessment remains useful learning evidence, but no longer
+      // blocks a passed learner from appearing in that queue.
+      if (quiz.issuesCertificate && !practicalPending && !relocatedWorkshopPending) {
         // With keepBestScore, `passed` here reflects the best-EVER attempt,
         // not necessarily this one — so a course already passed once keeps
         // calling submit() "passed" on every later retake, including failing
@@ -863,11 +896,10 @@ export class QuizService {
           quizAttemptId: savedAttempt.quizAttemptId,
         };
       }
-      if (quiz.issuesCertificate && (practicalPending || relocatedWorkshopPending || managerApprovalPending)) {
+      if (quiz.issuesCertificate && (practicalPending || relocatedWorkshopPending)) {
         const certificateBlockedReasons: string[] = [];
         if (practicalPending) certificateBlockedReasons.push("ต้องทำงานปฏิบัติภาคบังคับให้ผ่านก่อนจึงจะได้รับใบประกาศนียบัตร");
         if (relocatedWorkshopPending) certificateBlockedReasons.push("ต้องเข้าร่วม Workshop (NDPP2000) ให้ครบก่อนจึงจะได้รับใบประกาศนียบัตร");
-        if (managerApprovalPending) certificateBlockedReasons.push("รอหัวหน้างานประเมินผล (Manager Assessment) ก่อนจึงจะได้รับใบประกาศนียบัตร");
         return {
           score,
           passed,

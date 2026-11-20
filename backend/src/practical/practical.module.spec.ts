@@ -31,7 +31,9 @@ describe("PracticalService.review — admin-approval-gated certificate issuance"
   };
   const admin = { userId: "reviewer-1", isAdmin: true, isManager: false };
   const manager = { userId: "mgr-1", isAdmin: false, isManager: true };
-  const quiz = { courseId: "course-1", issuesCertificate: true, requireManagerApproval: false };
+  // Legacy rows may still carry requireManagerApproval=true. Admin now owns
+  // certificate approval, so that legacy flag must not block the queue.
+  const quiz = { courseId: "course-1", issuesCertificate: true, requireManagerApproval: true };
 
   beforeEach(() => {
     assessmentRepo = {

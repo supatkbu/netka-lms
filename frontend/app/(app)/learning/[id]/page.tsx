@@ -17,6 +17,13 @@ import { KnowledgeCheckPanel } from "@/components/learning/KnowledgeCheckPanel";
 import { TrainingSessionPicker } from "@/components/learning/TrainingSessionPicker";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
+import {
+  VIDEO_REQUIREMENT_TEXT,
+  getNextNavState,
+  isVideoGateSatisfied,
+  isVideoWatched,
+  pickExamHostLessonId,
+} from "@/lib/lessonGating";
 
 // Browsers have no built-in inline renderer for Office formats — pointing an
 // <iframe> at a blob: URL for one of these just triggers a download instead
@@ -180,6 +187,10 @@ export default function LearningPage() {
   const [completedLessonIds, setCompletedLessonIds] = useState<string[]>([]);
   const [selectedLessonId, setSelectedLessonId] = useState<string | null>(null);
   const [markingLessonComplete, setMarkingLessonComplete] = useState(false);
+  // Round-2 learners (passed/certified this course before, then reset): may
+  // mark lessons as already learned instead of re-watching. Server decides.
+  const [canSkipLessons, setCanSkipLessons] = useState(false);
+  const [lessonActionError, setLessonActionError] = useState<string | null>(null);
   const [quiz, setQuiz] = useState<{
     title?: string;
     passScore: number;
@@ -435,6 +446,18 @@ export default function LearningPage() {
     api.content.getResetStatus(userId, params.id).then(setResetGate);
   }, [userId, params.id]);
 
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    api.content
+      .getSkipEligibility(userId, params.id)
+      .then((r) => !cancelled && setCanSkipLessons(!!r?.eligible))
+      .catch(() => !cancelled && setCanSkipLessons(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, params.id, contentReloadToken]);
+
   const isChapterLocked = (index: number) => index > 0 && !completedChapterIds.includes(chapters[index - 1].chapterId);
   const allChaptersComplete = chapters.length > 0 && chapters.every((ch) => completedChapterIds.includes(ch.chapterId));
 
@@ -460,6 +483,13 @@ export default function LearningPage() {
     }));
 
   const lessonsInChapter = allLessons.filter((l) => l.chapterId === selectedChapterId).sort((a, b) => a.order - b.order);
+
+  // The exam panel lives on the course's Quiz lesson, or on the last lesson
+  // when the course has a published exam but no Quiz-type lesson.
+  const lessonsInCourseOrder = chapters.flatMap((ch) =>
+    allLessons.filter((l) => l.chapterId === ch.chapterId).sort((a, b) => a.order - b.order)
+  );
+  const examHostLessonId = pickExamHostLessonId(lessonsInCourseOrder);
 
   // Workflow 24 ข้อ "ปลดล็อก Lesson ถัดไป" — a Lesson stays locked only when
   // the PREVIOUS Lesson in this Chapter both (a) isn't done yet and (b) has
@@ -511,9 +541,7 @@ export default function LearningPage() {
   // (2026-08-31) จึงรวมกับเงื่อนไขวิดีโอ 100% ของ Lesson ปัจจุบันแยกต่างหาก
   // ด้านล่าง (นิยามหลัง primaryVideo/watchProgress พร้อมใช้งาน) เสมอ ไม่ขึ้นกับ
   // requireSequential เลย
-  const nextLessonLockedBySequenceRule = currentLessonIndex >= 0 ? isLessonLocked(currentLessonIndex + 1) : false;
   const nextChapter = selectedChapterIndex >= 0 ? chapters[selectedChapterIndex + 1] : null;
-  const nextChapterLockedBySequenceRule = selectedChapterIndex >= 0 ? isChapterLocked(selectedChapterIndex + 1) : true;
 
   // Skip ±10s / playback speed — a light custom toolbar next to the native
   // <video controls>, acting directly on the same videoElRef the real
@@ -601,15 +629,65 @@ export default function LearningPage() {
   const handleMarkLessonComplete = async () => {
     if (!userId || !selectedLessonId) return;
     setMarkingLessonComplete(true);
+    setLessonActionError(null);
     try {
-      await api.content.updateLessonProgress(selectedLessonId, userId, params.id);
+      const res = await api.content.updateLessonProgress(selectedLessonId, userId, params.id);
       const progress = await api.content.getLessonProgress(userId, params.id);
       setCompletedLessonIds(progress);
+      // The server answers 200 + completed:false (with a reason) when a gate
+      // such as a required-document acknowledgment is still open — this used
+      // to be swallowed, so the button looked dead.
+      if (!res.completed) {
+        setLessonActionError(res.blockedReason ?? "ยังทำเครื่องหมายว่าเรียนจบไม่ได้");
+        return;
+      }
       const idx = lessonsInChapter.findIndex((l) => l.lessonId === selectedLessonId);
       const next = lessonsInChapter[idx + 1];
       if (next) setSelectedLessonId(next.lessonId);
+    } catch (err: any) {
+      setLessonActionError(err?.message ?? "บันทึกไม่สำเร็จ");
     } finally {
       setMarkingLessonComplete(false);
+    }
+  };
+
+  // Round-2 "ทำเครื่องหมายว่าเรียนแล้ว" — server re-checks that this learner
+  // passed/was certified in this course before (see ContentService.hasPriorCompletion).
+  // Stays on the lesson so the learner can press "บทเรียนถัดไป" themselves.
+  const handleMarkPreviouslyCompleted = async () => {
+    if (!userId || !selectedLessonId) return;
+    setMarkingLessonComplete(true);
+    setLessonActionError(null);
+    try {
+      const res = await api.content.markLessonPreviouslyCompleted(selectedLessonId, userId, params.id);
+      if (!res.completed) {
+        setLessonActionError(res.blockedReason ?? "ยังทำเครื่องหมายว่าเรียนแล้วไม่ได้");
+        return;
+      }
+      setCompletedLessonIds((ids) => (ids.includes(selectedLessonId) ? ids : [...ids, selectedLessonId]));
+    } catch (err: any) {
+      setLessonActionError(err?.message ?? "บันทึกไม่สำเร็จ");
+    } finally {
+      setMarkingLessonComplete(false);
+    }
+  };
+
+  // Completes the current lesson without moving the learner (auto path used
+  // once the video has really been watched to the end).
+  const autoCompleteFiredRef = useRef<string | null>(null);
+  const completeLessonInPlace = async (lessonId: string) => {
+    if (!userId || autoCompleteFiredRef.current === lessonId) return;
+    autoCompleteFiredRef.current = lessonId;
+    try {
+      const res = await api.content.updateLessonProgress(lessonId, userId, params.id);
+      if (res.completed) {
+        setCompletedLessonIds((ids) => (ids.includes(lessonId) ? ids : [...ids, lessonId]));
+      } else {
+        autoCompleteFiredRef.current = null;
+        setLessonActionError(res.blockedReason ?? null);
+      }
+    } catch {
+      autoCompleteFiredRef.current = null;
     }
   };
 
@@ -618,9 +696,16 @@ export default function LearningPage() {
   // <video> timeupdate loop from POSTing repeatedly once already complete).
   const handleVideoWatchProgress = async (percent: number) => {
     if (!userId || !selectedLessonId) return;
-    const res = await api.content.updateLessonProgress(selectedLessonId, userId, params.id, percent);
+    const lessonId = selectedLessonId;
+    const res = await api.content.updateLessonProgress(lessonId, userId, params.id, percent);
     if (res.completed) {
-      setCompletedLessonIds((ids) => (ids.includes(selectedLessonId) ? ids : [...ids, selectedLessonId]));
+      setCompletedLessonIds((ids) => (ids.includes(lessonId) ? ids : [...ids, lessonId]));
+    } else {
+      // Let the next tick/flush retry instead of staying stuck behind the
+      // fired-once guard, and tell the learner why (e.g. required document
+      // acknowledgment still open).
+      watchCompleteFiredRef.current = null;
+      setLessonActionError(res.blockedReason ?? null);
     }
   };
 
@@ -679,6 +764,17 @@ export default function LearningPage() {
   const maxReachedTimeRef = useRef(0);
   const [watchProgress, setWatchProgress] = useState<VideoWatchProgress | null>(null);
   const resumedLessonRef = useRef<string | null>(null);
+  // Responses can arrive late: the flush fired when leaving lesson A resolves
+  // while lesson B is already selected, and two flushes can resolve out of
+  // order. Only accept a response for the lesson on screen, and never let it
+  // lower the percent already known — otherwise lesson B inherited A's
+  // "100% watched" (video gate bypass) or a late 97% hid a real 100%.
+  const selectedLessonIdRef = useRef<string | null>(null);
+  selectedLessonIdRef.current = selectedLessonId;
+  const acceptWatchProgress = (p: VideoWatchProgress | null) => {
+    if (p && p.lessonId !== selectedLessonIdRef.current) return;
+    setWatchProgress((prev) => (p && prev && prev.lessonId === p.lessonId && prev.watchPercent > p.watchPercent ? prev : p));
+  };
 
   // Real bug found 2026-09-02: scrubbing straight to the end of the video
   // (either a fast far seek that clampVideoSeek's onSeeking/onSeeked race
@@ -705,7 +801,7 @@ export default function LearningPage() {
     setWatchProgress(null);
     if (!userId || !selectedLessonId) return;
     const video = videoElRef.current;
-    api.content.getWatchProgress(selectedLessonId, userId, params.id).then(setWatchProgress);
+    api.content.getWatchProgress(selectedLessonId, userId, params.id).then(acceptWatchProgress);
 
     // ออกจาก Lesson นี้ (สลับบท/ออกจากหน้า) — flush ตำแหน่งล่าสุดที่ค้างอยู่
     // ก่อนสลับ (best-effort, ครอบคลุมการนำทางปกติภายในแอป ไม่ครอบคลุม
@@ -759,7 +855,7 @@ export default function LearningPage() {
   // neither keep working exactly as before — this only tightens the 144/271
   // manual Lessons that actually have a document (and, if content ever grows
   // to attach a video to a manual Lesson too — none do today — that as well).
-  const manualVideoSatisfied = !primaryVideo || watchProgress?.status === "completed";
+  const manualVideoSatisfied = !primaryVideo || isVideoWatched(watchProgress?.watchPercent);
   // Only gate a doc's read-progress when it's the lesson's real standalone
   // content (no paired video) or an admin explicitly flagged it as
   // requireReadAcknowledgment — a doc that merely mirrors an already-watched
@@ -768,15 +864,44 @@ export default function LearningPage() {
   const manualDocsSatisfied = gatedDocs.every((f) => docReadProgress[f.contentFileId]?.status === "completed");
   const manualCompletionReady = manualVideoSatisfied && manualDocsSatisfied;
 
+  // Once the video has genuinely been watched to the end, complete the lesson
+  // right away so "บทเรียนถัดไป" appears without a refresh or a second pass:
+  // - watch_percent: the server already completed it when the progress beacon
+  //   crossed the threshold, but this page's completedLessonIds never learned
+  //   about it (only reload or a second playback synced it).
+  // - manual + video (the bulk of lessons): nothing else is left to confirm.
+  useEffect(() => {
+    if (!selectedLesson || !selectedLessonId || !primaryVideo) return;
+    if (completedLessonIds.includes(selectedLessonId)) return;
+    if (!watchProgress || watchProgress.lessonId !== selectedLessonId || !isVideoWatched(watchProgress.watchPercent)) return;
+    if (
+      selectedLesson.completionRule === "watch_percent" ||
+      (selectedLesson.completionRule === "manual" && manualCompletionReady)
+    ) {
+      completeLessonInPlace(selectedLessonId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [watchProgress, selectedLessonId, completedLessonIds, manualCompletionReady]);
+
   // นโยบาย 2026-08-31: ปุ่ม "บทเรียนถัดไป"/"ไปบทถัดไป" ต้องล็อกเมื่อวิดีโอ
   // ของ Lesson ปัจจุบันยังดูไม่ครบ 100% เสมอ ทุกหมวดทุกบทเรียน — ใช้
   // watchPercent ตรงๆ ไม่พึ่ง watchProgress.status (ซึ่งฝั่ง backend อาจตัดสิน
   // "completed" ด้วย threshold ของตัวเองที่ไม่ใช่ 100% ก็ได้) และไม่พึ่ง
   // isLessonLocked/requireSequential เดิม (ค่า default false ทุกคอร์สที่ไม่
   // เคยตั้ง flag นี้ไว้ — แปลว่าที่ผ่านมาปุ่มนี้แทบไม่เคยถูกล็อกจากวิดีโอเลย)
-  const currentLessonVideoDone = !primaryVideo || (watchProgress?.watchPercent ?? 0) >= 100;
-  const nextLessonLocked = nextLessonLockedBySequenceRule || !currentLessonVideoDone;
-  const nextChapterLocked = nextChapterLockedBySequenceRule || !currentLessonVideoDone;
+  const currentLessonCompleted = !!selectedLessonId && completedLessonIds.includes(selectedLessonId);
+  const currentLessonVideoDone = isVideoGateSatisfied({
+    hasVideo: !!primaryVideo,
+    watchPercent: watchProgress?.watchPercent,
+    lessonCompleted: currentLessonCompleted,
+    canSkip: canSkipLessons,
+  });
+  const { nextLessonLocked, nextChapterLocked, nextChapterNeedsMarking } = getNextNavState({
+    lessonCompleted: currentLessonCompleted,
+    videoGateOk: currentLessonVideoDone,
+    allLessonsInChapterComplete,
+    chapterCompleted: !!selectedChapterId && completedChapterIds.includes(selectedChapterId),
+  });
 
   const flushWatchProgress = (position: number, duration?: number) => {
     if (!userId || !selectedLessonId || !primaryVideo) return;
@@ -786,7 +911,7 @@ export default function LearningPage() {
     if (delta <= 0 && position === lastPositionRef.current) return;
     api.content
       .recordWatchProgress(selectedLessonId, userId, params.id, position, delta, duration)
-      .then(setWatchProgress)
+      .then(acceptWatchProgress)
       .catch(() => {});
   };
 
@@ -1164,6 +1289,14 @@ export default function LearningPage() {
         setCompletedLessonIds(progress);
       }
 
+      // Passing the exam finishes the Quiz lesson that hosts it (rule "manual"
+      // — nothing else to confirm), so its "next" button / the chapter gate
+      // open immediately instead of needing a separate confirm click.
+      const hostLesson = allLessons.find((l) => l.lessonId === examHostLessonId);
+      if (res.passed && hostLesson && hostLesson.type === "Quiz" && hostLesson.completionRule === "manual") {
+        completeLessonInPlace(hostLesson.lessonId);
+      }
+
       // Refresh attemptsUsed so the "ใช้สิทธิ์ทำแบบทดสอบครบแล้ว" message
       // (below) shows up as soon as this submission was actually the last
       // one allowed — without this, quiz.attemptsUsed stays stale at its
@@ -1341,7 +1474,14 @@ export default function LearningPage() {
 
             {/* Per-Lesson completion action — driven by that Lesson's own
                 completionRule (Workflow 11), not just the Chapter button above. */}
-            {selectedLesson && !completedLessonIds.includes(selectedLesson.lessonId) && (
+            {selectedLesson &&
+              !completedLessonIds.includes(selectedLesson.lessonId) &&
+              !(
+                selectedLesson.completionRule === "manual" &&
+                !manualCompletionReady &&
+                manualDocsSatisfied &&
+                !canSkipLessons
+              ) && (
               <div className="rounded-xl border border-dashed border-gray-300 px-3 py-2.5 mb-3 flex items-center justify-between gap-3">
                 {selectedLesson.completionRule === "manual" && manualCompletionReady && (
                   <>
@@ -1359,12 +1499,9 @@ export default function LearningPage() {
                   // Real gap fixed 2026-08-18: this button used to be
                   // unconditionally clickable the instant a Lesson opened,
                   // whether or not its video/document had ever been touched.
+                  // Video requirement is stated once, in the banner above the player.
                   <span className="text-[11.5px] text-muted">
-                    {!manualVideoSatisfied && !manualDocsSatisfied
-                      ? "ต้องดูวิดีโอให้ครบ 100% และอ่านเอกสารประกอบให้ครบเวลาก่อน ปุ่มยืนยันว่าเรียนจบจะปรากฏขึ้นเอง"
-                      : !manualVideoSatisfied
-                        ? "ต้องดูวิดีโอให้ครบ 100% ก่อน ปุ่มยืนยันว่าเรียนจบจะปรากฏขึ้นเอง"
-                        : "ต้องเปิดอ่านเอกสารประกอบให้ครบเวลาก่อน ปุ่มยืนยันว่าเรียนจบจะปรากฏขึ้นเอง"}
+                    {!manualDocsSatisfied ? "ต้องเปิดอ่านเอกสารประกอบให้ครบเวลาก่อน ปุ่มยืนยันว่าเรียนจบจะปรากฏขึ้นเอง" : ""}
                   </span>
                 )}
                 {selectedLesson.completionRule === "submit_required" && (
@@ -1380,9 +1517,7 @@ export default function LearningPage() {
                   </>
                 )}
                 {selectedLesson.completionRule === "watch_percent" && (
-                  <span className="text-[11.5px] text-muted">
-                    ต้องดูวิดีโอให้ครบอย่างน้อย {100}% ระบบจะทำเครื่องหมายให้อัตโนมัติ
-                  </span>
+                  <span className="text-[11.5px] text-muted">ระบบจะทำเครื่องหมายว่าเรียนจบให้อัตโนมัติ</span>
                 )}
                 {selectedLesson.completionRule === "quiz_score" && (
                   <span className="text-[11.5px] text-muted">
@@ -1399,6 +1534,23 @@ export default function LearningPage() {
                     Lesson นี้ต้องเข้าร่วมรอบอบรมจริงและถูก Admin เช็คชื่อว่าเข้าร่วมแล้ว ระบบจะทำเครื่องหมายว่าเรียนจบให้อัตโนมัติหลังเช็คชื่อ
                   </span>
                 )}
+                {/* Round 2: only shown to learners the server recognises as having
+                    passed/been certified in this course before. */}
+                {canSkipLessons && (
+                  <button
+                    onClick={handleMarkPreviouslyCompleted}
+                    disabled={markingLessonComplete}
+                    title="คุณเคยเรียนรายวิชานี้จบและสอบผ่านมาแล้ว จึงข้ามบทเรียนนี้ได้โดยไม่ต้องดูซ้ำ"
+                    className="rounded-lg px-3 py-1.5 border border-teal text-teal text-[11.5px] font-bold disabled:opacity-50 shrink-0 ml-auto"
+                  >
+                    {markingLessonComplete ? "กำลังบันทึก..." : "ทำเครื่องหมายว่าเรียนแล้ว"}
+                  </button>
+                )}
+              </div>
+            )}
+            {lessonActionError && (
+              <div role="alert" className="text-[11.5px] text-red mb-2">
+                {lessonActionError}
               </div>
             )}
           </div>
@@ -1417,18 +1569,15 @@ export default function LearningPage() {
             above. Deliberately keyed off completionRule, not the course/lesson
             title, so this covers every course that uses watch_percent, not
             just NDPP100. */}
-        {selectedLesson &&
-          selectedLesson.completionRule === "watch_percent" &&
-          !completedLessonIds.includes(selectedLesson.lessonId) && (
-            <div className="rounded-xl bg-amberbg px-3.5 py-2.5 mb-3 flex items-start gap-2.5">
-              <AlertTriangle size={16} className="text-muted shrink-0 mt-0.5" />
-              <span className="text-[12px] text-ink leading-relaxed">
-                <strong>ต้องดูวิดีโอนี้ให้จบ</strong> (อย่างน้อย {100}%)
-                จึงจะนับว่าเรียนบทเรียนนี้เสร็จสิ้น — หากยังดูไม่ครบ{" "}
-                <strong>แบบทดสอบท้ายบทจะยังไม่ปรากฏ</strong>
-              </span>
-            </div>
-          )}
+        {/* The one and only statement of the video requirement. Shown for every
+            lesson that has a video the learner has not finished yet (was: only
+            watch_percent lessons, plus several longer duplicate hints). */}
+        {selectedLesson && primaryVideo && !currentLessonVideoDone && (
+          <div className="rounded-xl bg-amberbg px-3.5 py-2.5 mb-3 flex items-start gap-2.5">
+            <AlertTriangle size={16} className="text-muted shrink-0 mt-0.5" />
+            <span className="text-[12px] text-ink leading-relaxed">{VIDEO_REQUIREMENT_TEXT}</span>
+          </div>
+        )}
 
         {/* Onsite Training Sessions (ONSITE_TRAINING_SESSION_DESIGN.md §7.2)
             — takes priority over the normal video/placeholder area below:
@@ -1443,8 +1592,13 @@ export default function LearningPage() {
               controls
               src={videoUrl}
               onTimeUpdate={(e) => {
-                handleVideoTimeUpdate(e);
+                // Tracker update MUST run first: the completion check reads
+                // maxReachedTimeRef, and the final timeupdate of a first-time
+                // viewer (currentTime === duration) was otherwise compared
+                // against the previous tick's stale maximum, so the first full
+                // watch never reached 100% and a second pass was needed.
                 handleVideoProgressTick(e);
+                handleVideoTimeUpdate(e);
               }}
               onLoadedMetadata={handleVideoLoadedMetadata}
               onSeeking={clampVideoSeek}
@@ -1749,11 +1903,17 @@ export default function LearningPage() {
               </button>
             ) : nextChapter ? (
               <button
-                onClick={() => !nextChapterLocked && setSelectedChapterId(nextChapter.chapterId)}
-                disabled={nextChapterLocked}
-                title={nextChapterLocked ? "ต้องกดว่าเรียนจบบทนี้ก่อน" : undefined}
+                onClick={() => {
+                  if (nextChapterLocked) return;
+                  // Marks the chapter complete first (server re-checks every lesson),
+                  // which also moves the learner into the next chapter.
+                  if (nextChapterNeedsMarking) handleMarkChapterComplete();
+                  else setSelectedChapterId(nextChapter.chapterId);
+                }}
+                disabled={nextChapterLocked || markingComplete}
+                title={nextChapterLocked ? "ต้องเรียนทุกบทเรียนในบทนี้ให้จบก่อน" : undefined}
                 className={`flex items-center gap-1.5 rounded-lg px-4 py-2 min-h-[44px] text-[14px] font-bold disabled:opacity-40 disabled:cursor-not-allowed ${
-                  completedChapterIds.includes(selectedChapterId!)
+                  !nextChapterLocked
                     ? "bg-teal text-white"
                     : "bg-gray-100 text-ink hover:bg-gray-200"
                 }`}
@@ -1768,14 +1928,13 @@ export default function LearningPage() {
 
             {/* Visible reason for a locked "next" button — the title= tooltip
                 above never shows on touch devices. */}
-            {(nextLessonInChapter ? nextLessonLocked : nextChapter ? nextChapterLocked : false) && (
+            {/* Video requirement is shown once, above the player — only non-video reasons here. */}
+            {currentLessonVideoDone && (nextLessonInChapter ? nextLessonLocked : nextChapter ? nextChapterLocked : false) && (
               <p role="status" className="w-full text-[14px] text-muted">
                 🔒{" "}
                 {nextLessonInChapter
-                  ? currentLessonVideoDone
-                    ? "ต้องเรียนบทเรียนนี้ให้จบก่อน จึงไปบทถัดไปได้"
-                    : "ต้องดูวิดีโอให้ครบ 100% ก่อน จึงไปบทถัดไปได้"
-                  : "ต้องกด \"ทำเครื่องหมายว่าเรียนจบบทนี้\" ก่อน จึงไปบทถัดไปได้"}
+                  ? "ต้องเรียนบทเรียนนี้ให้จบก่อน จึงไปบทถัดไปได้"
+                  : "ต้องเรียนทุกบทเรียนในบทนี้ให้จบก่อน จึงไปบทถัดไปได้"}
               </p>
             )}
           </div>
@@ -1789,7 +1948,7 @@ export default function LearningPage() {
             ทุก Lesson ในคอร์ส: quizPrerequisitesComplete ค้างเป็น true ตลอดไม่ว่ากำลัง
             ดู Lesson ไหนอยู่ ถ้าไม่เช็ค selectedLesson.type ด้วย บล็อกนี้จะโผล่ซ้ำ
             บนทุกบทหลังเรียนจบ ไม่ใช่แค่บทแบบทดสอบบทเดียว */}
-        {quizPrerequisitesComplete && quiz && selectedLesson?.type === "Quiz" && (
+        {quizPrerequisitesComplete && quiz && selectedLessonId === examHostLessonId && (
           <div className="rounded-2xl border border-gray-200 p-5 mt-4">
             <div className="flex items-center gap-2 mb-1">
               <ClipboardCheck size={16} className="text-teal" />
@@ -1852,7 +2011,7 @@ export default function LearningPage() {
             server's isLessonGateOpen in quiz.service.ts), reusing
             incompleteChapterLessons computed near quizPrerequisitesComplete —
             no new fetch, just state already loaded for the sidebar. */}
-        {quiz && selectedLesson?.type === "Quiz" && !quizPrerequisitesComplete && (
+        {quiz && selectedLessonId === examHostLessonId && !quizPrerequisitesComplete && (
           <div className="rounded-2xl border border-dashed border-gray-300 p-5 mt-4 bg-gray-50">
             <div className="flex items-center gap-2 mb-1">
               <Lock size={16} className="text-muted" />
@@ -1870,9 +2029,6 @@ export default function LearningPage() {
                       {lessons.map((l) => (
                         <li key={l.lessonId}>
                           {l.title}
-                          {l.completionRule === "watch_percent" && (
-                            <span> — ต้องดูวิดีโอให้ครบ 100%</span>
-                          )}
                           {l.completionRule === "submit_required" && <span> — ต้องส่งงาน/แลป</span>}
                           {l.completionRule === "session_attendance" && <span> — ต้องเข้าร่วมรอบอบรมและถูกเช็คชื่อ</span>}
                         </li>
@@ -2008,7 +2164,7 @@ export default function LearningPage() {
                             }`}
                           >
                             {lessonLocked ? (
-                              <Lock size={13} className="text-gray-300 shrink-0" />
+                              <Lock size={13} className="text-gray-500 shrink-0" />
                             ) : (
                               <TypeIcon size={13} className={`shrink-0 ${done ? "text-teal" : "text-gray-400"}`} />
                             )}

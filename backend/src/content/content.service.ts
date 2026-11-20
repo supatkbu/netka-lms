@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { In, Not, Repository } from "typeorm";
 import { randomUUID } from "crypto";
@@ -151,6 +151,8 @@ export interface UploadContentFileInput {
 
 @Injectable()
 export class ContentService {
+  private readonly logger = new Logger(ContentService.name);
+
   constructor(
     @InjectRepository(Chapter) private chapterRepo: Repository<Chapter>,
     @InjectRepository(Lesson) private lessonRepo: Repository<Lesson>,
@@ -430,6 +432,54 @@ export class ContentService {
     }
 
     await this.lessonProgressRepo.save(this.lessonProgressRepo.create({ userId, lessonId, chapterId: lesson.chapterId, courseId }));
+    return { completed: true };
+  }
+
+  // Round-2 learner ("เรียนซ้ำ") recognition. A reset wipes lesson_progress /
+  // watch / read progress (see resetChapterProgressAndLog) but deliberately
+  // keeps QuizAttempt rows and only soft-revokes certificates — so a passed
+  // attempt or any certificate row (revoked or not) is the surviving proof
+  // that this person finished the course before. A first-round learner has
+  // neither, so they never qualify.
+  async hasPriorCompletion(userId: string, courseId: string): Promise<boolean> {
+    const passedAttempts = await this.quizAttemptRepo.count({ where: { userId, courseId, passed: true } });
+    if (passedAttempts > 0) return true;
+    return this.certificates.hasEverCertified(userId, courseId);
+  }
+
+  // "ทำเครื่องหมายว่าเรียนแล้ว" for round-2 learners: records LessonProgress
+  // without re-watching/re-reading. Deliberately does NOT touch
+  // VideoWatchProgress (watch stats stay honest) and never skips the course
+  // final exam. Rules that are not self-attested (session_attendance,
+  // quiz_score) still go through their own real check, which prior attendance
+  // / prior attempts already satisfy.
+  async markLessonPreviouslyCompleted(
+    userId: string,
+    lessonId: string,
+    courseId: string
+  ): Promise<{ completed: boolean; blockedReason?: string }> {
+    const lessonCourseId = await this.getCourseIdForLesson(lessonId);
+    if (!lessonCourseId || lessonCourseId !== courseId) {
+      throw new BadRequestException("Lesson นี้ไม่ได้อยู่ในรายวิชาที่ระบุ");
+    }
+    if (!(await this.hasPriorCompletion(userId, courseId))) {
+      throw new ForbiddenException("ใช้ได้เฉพาะผู้ที่เคยเรียนรายวิชานี้จบและสอบผ่านมาก่อนแล้วเท่านั้น");
+    }
+    const lesson = await this.lessonRepo.findOneByOrFail({ lessonId });
+    if (lesson.completionRule === "session_attendance" || lesson.completionRule === "quiz_score") {
+      return this.updateLessonProgress(userId, lessonId, courseId);
+    }
+    const existing = await this.lessonProgressRepo.findOneBy({ userId, lessonId });
+    if (existing) return { completed: true };
+    const unacknowledged = await this.unacknowledgedRequiredFiles(userId, lessonId);
+    if (unacknowledged.length > 0) {
+      return {
+        completed: false,
+        blockedReason: `ต้องกดยืนยันว่าอ่านเอกสารที่กำหนดก่อน: ${unacknowledged.map((f) => f.title).join(", ")}`,
+      };
+    }
+    await this.lessonProgressRepo.save(this.lessonProgressRepo.create({ userId, lessonId, chapterId: lesson.chapterId, courseId }));
+    this.logger.log(`lesson ${lessonId} marked previously-completed (round 2) course=${courseId}`);
     return { completed: true };
   }
 

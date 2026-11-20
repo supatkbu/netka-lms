@@ -283,3 +283,63 @@ describe("CoursesService.updateDetails", () => {
     expect(moodle.updateCourse).not.toHaveBeenCalled();
   });
 });
+
+describe("CoursesService pause / resume (หยุดเผยแพร่ / เผยแพร่คืน)", () => {
+  function make(meta: any, latest?: any) {
+    const metaRepo = { findOne: jest.fn().mockResolvedValue(meta), update: jest.fn().mockResolvedValue({ affected: 1 }) };
+    const historyRepo = { find: jest.fn().mockResolvedValue(latest ? [latest] : []), create: jest.fn((x: any) => x), save: jest.fn().mockResolvedValue({}) };
+    const manager = { getRepository: (e: any) => (e?.name === "CourseMeta" ? metaRepo : historyRepo) };
+    const service = Object.create(CoursesService.prototype) as CoursesService;
+    Object.defineProperty(service, "courseMetaRepo", { value: { manager: { transaction: (fn: any) => fn(manager) } } });
+    return { service, metaRepo, historyRepo };
+  }
+
+  it("pauses a published course: back to ready, hidden, event recorded, reason optional", async () => {
+    const { service, metaRepo, historyRepo } = make({ courseId: "7", status: "published", version: "v1.0" });
+    await expect(service.unpublish("7", undefined, "admin-1", "Admin One")).resolves.toEqual({ courseId: "7", status: "ready", paused: true });
+    expect(metaRepo.update).toHaveBeenCalledWith({ courseId: "7", status: "published" }, expect.objectContaining({ status: "ready", reviewComment: null }));
+    expect(historyRepo.save).toHaveBeenCalledWith(expect.objectContaining({ courseId: "7", version: "v1.0", previousStatus: "published", publishedBy: "admin-1" }));
+  });
+
+  it("keeps a typed reason in the review comment", async () => {
+    const { service, metaRepo } = make({ courseId: "7", status: "published", version: "v1.0" });
+    await service.unpublish("7", "ปรับข้อสอบ", "admin-1");
+    expect(metaRepo.update).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ reviewComment: expect.stringContaining("ปรับข้อสอบ") }));
+  });
+
+  it("refuses to pause a course that is not published", async () => {
+    const { service, historyRepo } = make({ courseId: "7", status: "ready", version: "v1.0" });
+    await expect(service.unpublish("7", "", "admin-1")).rejects.toBeInstanceOf(BadRequestException);
+    expect(historyRepo.save).not.toHaveBeenCalled();
+  });
+
+  it("resumes with one call, without any review or checklist", async () => {
+    const { service, metaRepo, historyRepo } = make({ courseId: "7", status: "ready", version: "v1.0", reviewComment: "ถอนการเผยแพร่โดย a: x" }, { previousStatus: "published" });
+    await expect(service.resume("7", "admin-1")).resolves.toEqual({ courseId: "7", status: "published", paused: false });
+    expect(metaRepo.update).toHaveBeenCalledWith({ courseId: "7" }, expect.objectContaining({ status: "published", reviewComment: null }));
+    expect(historyRepo.save).toHaveBeenCalledWith(expect.objectContaining({ previousStatus: "paused", version: "v1.0" }));
+  });
+
+  it("also resumes a course unpublished by the earlier needs_revision flow", async () => {
+    const { service } = make({ courseId: "153", status: "needs_revision", version: "v1.0", reviewComment: "ถอนการเผยแพร่โดย 28cde71b เมื่อ 2026-11-20" }, { previousStatus: "draft" });
+    await expect(service.resume("153", "admin-1")).resolves.toEqual(expect.objectContaining({ status: "published" }));
+  });
+
+  it("refuses to resume a course that is merely awaiting review (use the normal publish flow)", async () => {
+    const { service, metaRepo } = make({ courseId: "9", status: "ready", version: "v1.0" }, { previousStatus: "draft" });
+    await expect(service.resume("9", "admin-1")).rejects.toBeInstanceOf(BadRequestException);
+    expect(metaRepo.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ status: "published" }, { previousStatus: "published" }, false],
+    [{ status: "ready" }, { previousStatus: "published" }, true],
+    [{ status: "ready" }, { previousStatus: "paused" }, false],
+    [{ status: "draft" }, { previousStatus: "published" }, false],
+    [{ status: "review" }, { previousStatus: "published" }, false],
+    [{ status: "needs_revision", reviewComment: "ถอนการเผยแพร่โดย x" }, undefined, true],
+    [{ status: "needs_revision", reviewComment: "แก้ข้อ 3" }, undefined, false],
+  ])("isPaused(%j, %j) = %s", (meta, latest, expected) => {
+    expect(CoursesService.isPaused(meta as any, latest as any)).toBe(expected);
+  });
+});

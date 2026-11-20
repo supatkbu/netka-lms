@@ -17,8 +17,13 @@ export interface MemberRow {
   position?: string;
   mandatoryTotal: number;
   mandatoryPassed: number;
-  /** The in-progress course touched most recently, if any. */
-  learning?: { code: string; title: string; progress: number };
+  /**
+   * The course the person is actually working on: the open course with the most real
+   * progress. A just-assigned course nobody has started must not hide the one they are
+   * halfway through, so unstarted courses only show when nothing has been started
+   * (notStarted). otherOpen = how many more unfinished courses they have.
+   */
+  learning?: { code: string; title: string; progress: number; notStarted: boolean; otherOpen: number };
   lastActivity?: string;
   health: MemberHealth;
 }
@@ -32,7 +37,12 @@ export function buildMemberRows(summary: TeamDashboardSummary): MemberRow[] {
   const rows = summary.members.map((m): MemberRow => {
     const mine = byUser.get(m.userId) ?? [];
     const mandatory = mine.filter((r) => r.type === "assigned");
-    const open = mine.filter((r) => r.status !== "passed").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const open = mine.filter((r) => r.status !== "passed");
+    const started = open
+      .filter((r) => r.progressPercent > 0)
+      .sort((a, b) => b.progressPercent - a.progressPercent || b.updatedAt.localeCompare(a.updatedAt));
+    const unstarted = open.filter((r) => !(r.progressPercent > 0)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const current = started[0] ?? unstarted[0];
     const last = mine.map((r) => r.updatedAt).sort().at(-1);
     const rowHealth = mine.reduce<MemberHealth>((worst, r) => (SEVERITY[r.health] > SEVERITY[worst] ? r.health : worst), "normal");
     const health = SEVERITY[watch.get(m.userId) ?? "normal"] >= SEVERITY[rowHealth] ? watch.get(m.userId) ?? "normal" : rowHealth;
@@ -42,7 +52,9 @@ export function buildMemberRows(summary: TeamDashboardSummary): MemberRow[] {
       position: m.position,
       mandatoryTotal: mandatory.length,
       mandatoryPassed: mandatory.filter((r) => r.status === "passed").length,
-      learning: open[0] ? { code: open[0].courseCode, title: open[0].courseTitle, progress: open[0].progressPercent } : undefined,
+      learning: current
+        ? { code: current.courseCode, title: current.courseTitle, progress: current.progressPercent, notStarted: !started[0], otherOpen: open.length - 1 }
+        : undefined,
       lastActivity: last,
       health,
     };

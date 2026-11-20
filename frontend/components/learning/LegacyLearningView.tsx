@@ -2076,7 +2076,7 @@ export default function LegacyLearningView() {
                             }`}
                           >
                             {lessonLocked ? (
-                              <Lock size={13} className="text-gray-300 shrink-0" />
+                              <Lock size={13} className="text-gray-500 shrink-0" />
                             ) : (
                               <TypeIcon size={13} className={`shrink-0 ${done ? "text-teal" : "text-gray-400"}`} />
                             )}

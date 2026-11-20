@@ -1,6 +1,6 @@
 import {
   LayoutGrid, ListChecks, Users, Layers, FileQuestion, CalendarClock, UserCog, ClipboardList,
-  FlaskConical, GraduationCap, RefreshCw, Sliders, Target, Sparkles, ShieldCheck, Eye,
+  FlaskConical, GraduationCap, RefreshCw, Sliders, Target, Sparkles, ShieldCheck, Eye, Award,
   MessageCircle, ShieldAlert, Settings, FileBarChart,
 } from "lucide-react";
 import type { NavGroup, NavLeaf, NavSub } from "@/components/ui/SidebarNav";
@@ -97,6 +97,7 @@ export const ADMIN_NAV_V2: NavGroup[] = [
       { href: "/admin/enrollment-requests", label: "คำขอลงทะเบียน", icon: ClipboardList },
       { href: "/admin/practical-review", label: "ตรวจงานปฏิบัติ", icon: FlaskConical },
       { href: "/admin/learning-results", label: "ผลการเรียนและผลสอบ", icon: GraduationCap },
+      { href: "/admin/certificate-approvals", label: "อนุมัติใบประกาศ", icon: Award },
       { href: "/admin/reset-progress", label: "รีเซ็ตความคืบหน้า", icon: RefreshCw },
     ],
   },

@@ -133,6 +133,8 @@ export interface Course {
   // Sum of the course's lesson durations in minutes (server-computed); the
   // source of truth for displayed study time, see lib/course-summary.ts.
   lessonMinutes?: number;
+  // true = เคยเผยแพร่แล้วถูกกด "หยุดเผยแพร่" — เผยแพร่คืนได้ด้วยปุ่มเดียว (admin list)
+  paused?: boolean;
   tag: string;
   passScore: number;
   prerequisiteCourseId?: string;
@@ -1027,6 +1029,25 @@ export interface QuizSetAssignments {
   questionsPerSet: number;
   totalSets: number;
   learners: QuizSetLearner[];
+}
+
+export interface QuizAttemptDetail {
+  quizAttemptId: string;
+  userId: string;
+  courseId: string;
+  score: number;
+  passed: boolean;
+  attemptedAt: string;
+  detailAvailable: boolean;
+  items: {
+    no: number;
+    questionText: string;
+    choices: string[];
+    selectedIndex: number | null;
+    correctIndex: number;
+    correct: boolean;
+    points: number;
+  }[];
 }
 
 export interface QuizAttemptRecord {
@@ -2587,6 +2608,7 @@ export const api = {
   quizAttempts: {
     forUserCourse: (userId: string, courseId: string) =>
       request<QuizAttemptRecord[]>(`/quiz-attempts?userId=${userId}&courseId=${courseId}`),
+    detail: (attemptId: string) => request<QuizAttemptDetail>(`/quiz-attempts/${attemptId}/detail`),
     correct: (attemptId: string, data: { score?: number; passed?: boolean }) =>
       request<QuizAttemptRecord>(`/quiz-attempts/${attemptId}`, { method: "PATCH", body: JSON.stringify(data) }),
     setAssignments: (courseId: string) => request<QuizSetAssignments>(`/courses/${courseId}/quiz/sets`),
@@ -2715,6 +2737,15 @@ export const api = {
         method: "PATCH",
         body: JSON.stringify({ status }),
       }),
+    // หยุดเผยแพร่รายวิชาที่ published อยู่ (เหตุผลไม่บังคับ) — ซ่อนจากแคตตาล็อก
+    unpublishCourse: (courseId: string, reason?: string) =>
+      request<{ courseId: string; status: CourseStatus; paused: boolean }>(`/courses/${courseId}/unpublish`, {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      }),
+    // เผยแพร่คืนรายวิชาที่หยุดเผยแพร่ไว้ — กดทีเดียว ไม่ผ่านการตรวจเนื้อหาใหม่
+    resumeCourse: (courseId: string) =>
+      request<{ courseId: string; status: CourseStatus; paused: boolean }>(`/courses/${courseId}/resume`, { method: "POST" }),
     // Workflow 9 ("Program, Level และ Track") — แก้ level/learningTrack/
     // prerequisiteCourseId ของรายวิชาที่มีอยู่แล้วได้ (เดิมตั้งได้แค่ตอนสร้าง)
     updateCurriculumPlacement: (courseId: string, data: { level?: CourseLevel; learningTrack?: string; prerequisiteCourseId?: string }) =>
@@ -2823,6 +2854,14 @@ export const api = {
       request<{ completed: boolean; blockedReason?: string }>(`/lessons/${lessonId}/progress`, {
         method: "POST",
         body: JSON.stringify({ userId, courseId, watchPercent }),
+      }),
+    // Round 2: server says whether this learner passed/was certified in the course before.
+    getSkipEligibility: (userId: string, courseId: string) =>
+      request<{ eligible: boolean }>(`/lessons/skip-eligibility?userId=${userId}&courseId=${courseId}`),
+    markLessonPreviouslyCompleted: (lessonId: string, userId: string, courseId: string) =>
+      request<{ completed: boolean; blockedReason?: string }>(`/lessons/${lessonId}/mark-previously-completed`, {
+        method: "POST",
+        body: JSON.stringify({ userId, courseId }),
       }),
     // Workflow 26 (การอ่านเอกสาร)
     recordDocumentOpen: (contentFileId: string, userId: string, lessonId: string, courseId: string) =>
@@ -3040,6 +3079,7 @@ export const api = {
     // the backend — same enforcement boundary as forPreview above.
     pendingApprovalsForUser: (userId: string) =>
       request<CertificateApproval[]>(`/certificates/pending-approvals/${encodeURIComponent(userId)}`),
+    pendingApprovals: () => request<CertificateApproval[]>("/certificates/pending-approvals"),
     approve: (approvalId: string) =>
       request<Certificate>(`/certificates/approvals/${encodeURIComponent(approvalId)}/approve`, { method: "POST" }),
   },

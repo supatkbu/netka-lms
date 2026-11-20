@@ -122,7 +122,6 @@ export function QuizBuilderStep({
   const [requireLessonComplete, setRequireLessonComplete] = useState(false);
   const [preventBacktrack, setPreventBacktrack] = useState(false);
   // Workflow 29 (การออก Certificate) ขั้นตอน "ตรวจ Manager Approval ถ้ากำหนด"
-  const [requireManagerApproval, setRequireManagerApproval] = useState(false);
 
   // Section 4 — Question Builder
   const [questions, setQuestions] = useState<AdminQuizQuestion[]>([emptyQuestion()]);
@@ -211,7 +210,6 @@ export function QuizBuilderStep({
         setKeepBestScore(quiz.keepBestScore);
         setRequireLessonComplete(quiz.requireLessonComplete);
         setPreventBacktrack(quiz.preventBacktrack);
-        setRequireManagerApproval(quiz.requireManagerApproval);
         setQuestions(quiz.questions.length ? quiz.questions : [emptyQuestion()]);
       })
       .finally(() => setLoadingExisting(false));
@@ -284,7 +282,6 @@ export function QuizBuilderStep({
         requireLessonComplete,
         preventBacktrack,
         isScenarioBased: questions.some((q) => q.questionType === "Scenario"),
-        requireManagerApproval,
       });
       setSaveResult(`บันทึกชุดข้อสอบสำเร็จ — ${validQuestions.length} ข้อ`);
       setQuizExists(true);
@@ -638,11 +635,7 @@ export function QuizBuilderStep({
               <button onClick={() => setPreventBacktrack((v) => !v)}>
                 <Pill tone={preventBacktrack ? "amber" : "neutral"}>ป้องกันย้อนกลับแก้คำตอบ: {preventBacktrack ? "ป้องกัน" : "ไม่ป้องกัน"}</Pill>
               </button>
-              <button onClick={() => setRequireManagerApproval((v) => !v)}>
-                <Pill tone={requireManagerApproval ? "amber" : "neutral"}>
-                  ต้องหัวหน้าอนุมัติก่อนออก Certificate: {requireManagerApproval ? "ต้อง" : "ไม่ต้อง"}
-                </Pill>
-              </button>
+              <Pill tone="teal">ออก Certificate หลังแอดมินอนุมัติ</Pill>
             </div>
             <div className="text-[10.5px] text-muted mt-2">
               &quot;ต้องเรียนบทเรียนก่อนสอบ&quot; บันทึกจริงแต่ยังไม่บังคับใช้ เพราะยังไม่มีระบบติดตามความคืบหน้าของ Lesson Player
