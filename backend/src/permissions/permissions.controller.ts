@@ -59,6 +59,11 @@ export class PermissionsController {
     return { roleTier: await this.service.getUserRoleTier(userId) };
   }
 
+  @Get(":userId/role-tier/original")
+  async getOriginalRoleTier(@Param("userId") userId: string) {
+    return { originalRoleTier: await this.service.getOriginalRoleTier(userId) };
+  }
+
   // Reassigns a user's role tier — a real Keycloak role-mapping change, not
   // cosmetic, so it's additionally gated behind the same "จัดการสิทธิ์
   // ผู้ใช้งาน" permission key the rest of this admin-only controller's
