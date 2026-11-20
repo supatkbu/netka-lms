@@ -58,6 +58,38 @@ describe("buildMemberRows", () => {
   });
 });
 
+describe("buildMemberRows: the course shown as กำลังเรียน", () => {
+  const current = (rows: Row[]) => buildMemberRows(summary(rows)).find((r) => r.userId === "u1")!.learning;
+
+  it("shows the course actually being studied, not a newer assignment nobody started", () => {
+    const l = current([
+      row({ courseId: "new", courseCode: "ICW101", progressPercent: 0, updatedAt: "2026-11-13T00:00:00Z" }),
+      row({ enrollmentId: "e2", courseId: "old", courseCode: "NDPP300", progressPercent: 73, updatedAt: "2026-10-01T00:00:00Z" }),
+    ]);
+    expect(l).toMatchObject({ code: "NDPP300", progress: 73, notStarted: false, otherOpen: 1 });
+  });
+
+  it("picks the most advanced started course when several are in progress", () => {
+    const l = current([
+      row({ courseId: "a", courseCode: "A", progressPercent: 20, updatedAt: "2026-11-10T00:00:00Z" }),
+      row({ enrollmentId: "e2", courseId: "b", courseCode: "B", progressPercent: 60, updatedAt: "2026-10-01T00:00:00Z" }),
+    ]);
+    expect(l).toMatchObject({ code: "B", progress: 60, notStarted: false, otherOpen: 1 });
+  });
+
+  it("when nothing is started, shows the newest assignment flagged as not started", () => {
+    const l = current([
+      row({ courseCode: "OLD", progressPercent: 0, updatedAt: "2026-10-01T00:00:00Z" }),
+      row({ enrollmentId: "e2", courseId: "c2", courseCode: "ICW101", progressPercent: 0, updatedAt: "2026-11-13T00:00:00Z" }),
+    ]);
+    expect(l).toMatchObject({ code: "ICW101", progress: 0, notStarted: true, otherOpen: 1 });
+  });
+
+  it("shows nothing when every course is passed", () => {
+    expect(current([row({ status: "passed" })])).toBeUndefined();
+  });
+});
+
 describe("buildCareCards", () => {
   it("orders by severity, explains the reason in one line and offers extend only when there is a due date", () => {
     const s = summary([row({ userId: "u2", enrollmentId: "eX", courseId: "c9", status: "overdue", dueDate: "2026-10-01" })], {

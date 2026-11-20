@@ -183,7 +183,10 @@ export function ManagerDashboardV2(p: ManagerDashboardV2Props) {
                           {m.learning ? (
                             <>
                               <div className="truncate text-[13px]" title={m.learning.title}>{m.learning.code}</div>
-                              <div className="text-[12px] text-v2-sub">{Math.round(m.learning.progress)}%</div>
+                              <div className="text-[12px] text-v2-sub">
+                                {m.learning.notStarted ? "ยังไม่เริ่ม" : `${Math.round(m.learning.progress)}%`}
+                                {m.learning.otherOpen > 0 && ` · อีก ${m.learning.otherOpen} วิชา`}
+                              </div>
                             </>
                           ) : <span className="text-v2-sub">—</span>}
                         </td>
