@@ -176,6 +176,18 @@ describe("ExamProtection (full)", () => {
     }
   });
 
+  it("ข้อความต่อหลายจอหายแม้เบราว์เซอร์ไม่ส่งสัญญาณจอเปลี่ยน (อ่านสถานะซ้ำเป็นรอบ)", () => {
+    setFs(false);
+    Object.defineProperty(window.screen, "isExtended", { configurable: true, writable: true, value: true });
+    render(<ExamProtection active level="full" label="x" onEvent={vi.fn()} />);
+    expect(screen.getByTestId("exam-monitor").textContent).toContain("ตรวจพบการต่อหลายจอ");
+    act(() => {
+      Object.defineProperty(window.screen, "isExtended", { configurable: true, writable: true, value: false });
+      vi.advanceTimersByTime(2100);
+    });
+    expect(screen.getByTestId("exam-monitor").textContent).toContain("ไม่พบการต่อหลายจอ");
+  });
+
   it("แสดงว่าไม่พบการต่อหลายจอเมื่อมีจอเดียว", () => {
     setFs(false);
     render(<ExamProtection active level="full" label="x" onEvent={vi.fn()} />);

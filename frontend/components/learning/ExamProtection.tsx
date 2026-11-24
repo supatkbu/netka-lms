@@ -161,6 +161,9 @@ export function ExamProtection({ active, label, onEvent, level = "light" }: Prop
     };
     checkScreens();
     scr?.addEventListener?.("change", checkScreens);
+    // เบราว์เซอร์บางรุ่นไม่ส่งสัญญาณเมื่อถอดจอ จึงอ่านสถานะซ้ำทุก 2 วินาที และเมื่อขนาดหน้าต่างเปลี่ยน
+    const screenPoll = setInterval(checkScreens, 2000);
+    window.addEventListener("resize", checkScreens);
     if (!document.fullscreenEnabled) return;
     setNeedFullscreen(!document.fullscreenElement);
     const onFs = () => {
@@ -171,6 +174,8 @@ export function ExamProtection({ active, label, onEvent, level = "light" }: Prop
     document.addEventListener("fullscreenchange", onFs);
     return () => {
       scr?.removeEventListener?.("change", checkScreens);
+      clearInterval(screenPoll);
+      window.removeEventListener("resize", checkScreens);
       document.removeEventListener("fullscreenchange", onFs);
       setNeedFullscreen(false);
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
