@@ -60,7 +60,7 @@ const EVENT_NAME: Record<string, string> = {
   tab_hidden: "ซ่อนแท็บ", tab_visible: "กลับมาที่แท็บ", window_blur: "หน้าต่างเสียโฟกัส", window_focus: "หน้าต่างได้โฟกัส",
   fullscreen_exit: "ออกจากเต็มจอ", fullscreen_enter: "เข้าเต็มจอ", copy_attempt: "พยายามคัดลอก", context_menu: "คลิกขวา",
   print_attempt: "พยายามพิมพ์", printscreen_key: "กด PrintScreen", shortcut_blocked: "คีย์ลัดที่ถูกปิด",
-  devtools_shortcut: "คีย์ลัดเครื่องมือนักพัฒนา", multi_screen_detected: "ตรวจพบหลายจอ", question_timeout: "หมดเวลาข้อ",
+  devtools_shortcut: "คีย์ลัดเครื่องมือนักพัฒนา", multi_screen_detected: "ตรวจพบหลายจอ", question_timeout: "หมดเวลาข้อ", question_time: "เวลาที่ใช้ต่อข้อ",
 };
 
 // บันทึกเหตุการณ์ระหว่างสอบของพนักงาน 1 คน x 1 วิชา (อ่านอย่างเดียว) — เป็นสัญญาณให้ผู้ตรวจดู ไม่ใช่การตัดสินว่าโกง

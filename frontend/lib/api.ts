@@ -586,6 +586,7 @@ export interface AdminQuiz {
   // Workflow 29 (การออก Certificate) ขั้นตอน "ตรวจ Manager Approval ถ้ากำหนด"
   requireManagerApproval: boolean;
   protectionLevel?: "off" | "light" | "full";
+  secondsPerQuestion?: number | null;
 }
 
 // Ungraded, per-Lesson, mid-content self-check — see backend
@@ -2851,6 +2852,7 @@ export const api = {
         isScenarioBased?: boolean;
         requireManagerApproval?: boolean;
         protectionLevel?: "off" | "light" | "full";
+        secondsPerQuestion?: number | null;
       }
     ) => request<void>(`/courses/${courseId}/quiz`, { method: "POST", body: JSON.stringify(data) }),
     setUserDepartment: (userId: string, department: Department, position?: string, changedByDisplayName?: string) =>
@@ -3011,6 +3013,7 @@ export const api = {
         isScenarioBased: boolean;
         requireLessonComplete: boolean;
         protectionLevel?: "off" | "light" | "full";
+        secondsPerQuestion?: number;
         questionOrder: number[];
         questions: QuizQuestion[];
       } | null>(`/courses/${courseId}/quiz${userId ? `?userId=${userId}` : ""}`),
@@ -3031,6 +3034,7 @@ export const api = {
         isScenarioBased: boolean;
         requireLessonComplete: boolean;
         protectionLevel?: "off" | "light" | "full";
+        secondsPerQuestion?: number;
         questionOrder: number[];
         questions: QuizQuestion[];
         draftId: string;

@@ -18,6 +18,7 @@ export const QUIZ_EVENT_TYPES = [
   "devtools_shortcut",
   "multi_screen_detected",
   "question_timeout",
+  "question_time",
 ] as const;
 export type QuizEventType = (typeof QUIZ_EVENT_TYPES)[number];
 

@@ -15,6 +15,7 @@ import { api, Chapter, ContentFile, Course, DocumentReadProgress, Enrollment, Le
 import { LoopBanner } from "@/components/ui/LoopBanner";
 import { KnowledgeCheckPanel } from "@/components/learning/KnowledgeCheckPanel";
 import { ExamProtection } from "@/components/learning/ExamProtection";
+import { ExamProgress } from "@/components/learning/ExamProgress";
 import { TrainingSessionPicker } from "@/components/learning/TrainingSessionPicker";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
@@ -211,6 +212,7 @@ export default function LearningPage() {
     isScenarioBased: boolean;
     requireLessonComplete: boolean;
     protectionLevel?: "off" | "light" | "full";
+    secondsPerQuestion?: number;
     questionOrder: number[];
     questions: QuizQuestion[];
     draftId?: string;
@@ -1255,6 +1257,25 @@ export default function LearningPage() {
     quizModalOpen && !result && !!quiz && !pdpaExam && (quiz.protectionLevel === "light" || quiz.protectionLevel === "full");
   // One question at a time, no going back — only when the quiz is set to "full".
   const fullMode = protectionActive && quiz?.protectionLevel === "full";
+  const questionStartRef = useRef(Date.now());
+  useEffect(() => {
+    questionStartRef.current = Date.now();
+  }, [currentQ, fullMode]);
+
+  // ไปข้อถัดไปในโหมดเข้มงวด พร้อมบันทึกเวลาที่ใช้ในข้อนั้น (ใช้เป็นข้อมูลให้ผู้ตรวจเท่านั้น ไม่มีผลต่อคะแนน)
+  // หมดเวลา: บันทึกว่าหมดเวลา แล้วข้ามไป (ข้อสุดท้ายหมดเวลา = ส่งคำตอบอัตโนมัติ)
+  const advanceQuestion = (timedOut: boolean, elapsedOverride?: number) => {
+    const secs = elapsedOverride ?? (Date.now() - questionStartRef.current) / 1000;
+    const events = protectionEventsRef.current;
+    if (events.length < 200) events.push({ type: "question_time", questionNo: currentQ + 1, counted: false, detail: `${secs.toFixed(1)} วินาที`, at: Date.now() });
+    if (timedOut && events.length < 200) events.push({ type: "question_timeout", questionNo: currentQ + 1, counted: false, detail: "หมดเวลาข้อนี้", at: Date.now() });
+    if (quiz && currentQ < quiz.questions.length - 1) {
+      setCurrentQ((c) => c + 1);
+      quizModalRef.current?.scrollTo({ top: 0 });
+    } else if (timedOut) {
+      submitQuiz();
+    }
+  };
 
   useEffect(() => {
     if (!protectionActive || !userId) return;
@@ -1302,7 +1323,7 @@ export default function LearningPage() {
       const orderedAnswers = new Array(Math.max(0, ...quiz.questionOrder) + 1).fill(-1);
       quiz.questionOrder.forEach((originalQuestionIndex, displayIndex) => {
         const selectedDisplayChoice = answers[displayIndex];
-        if (selectedDisplayChoice === -1) return;
+        if (selectedDisplayChoice == null || selectedDisplayChoice < 0) return;
         const originalChoiceIndex = quiz.questions[displayIndex].choiceOrder[selectedDisplayChoice];
         orderedAnswers[originalQuestionIndex] = originalChoiceIndex;
       });
@@ -2462,9 +2483,15 @@ export default function LearningPage() {
                       buildPresentedQuestions), a shared static answer key
                       also stops lining up between two learners' attempts. */}
                   {fullMode && (
-                    <div className="mb-2 text-[14px] text-muted">
-                      ข้อ {currentQ + 1} / {quiz.questions.length} — ข้อสอบนี้แสดงทีละข้อ เมื่อไปข้อถัดไปแล้วย้อนกลับไม่ได้
-                    </div>
+                    <>
+                      <ExamProgress
+                        index={currentQ}
+                        total={quiz.questions.length}
+                        secondsPerQuestion={quiz.secondsPerQuestion}
+                        onTimeout={(elapsed) => advanceQuestion(true, elapsed)}
+                      />
+                      <div className="mb-2 text-[14px] text-muted">ข้อสอบนี้แสดงทีละข้อ เมื่อไปข้อถัดไปแล้วย้อนกลับไม่ได้</div>
+                    </>
                   )}
                   <div
                     className="flex flex-col gap-4 mb-4 select-none"
@@ -2522,10 +2549,7 @@ export default function LearningPage() {
                   )}
                   {fullMode && currentQ < quiz.questions.length - 1 ? (
                     <button
-                      onClick={() => {
-                        setCurrentQ((c) => c + 1);
-                        quizModalRef.current?.scrollTo({ top: 0 });
-                      }}
+                      onClick={() => advanceQuestion(false)}
                       disabled={answers[currentQ] == null || answers[currentQ] < 0}
                       className="rounded-lg px-5 py-3 min-h-[44px] bg-teal text-white text-[16px] font-bold disabled:opacity-50"
                     >

@@ -104,6 +104,8 @@ class UpsertQuizDto {
   @IsOptional() @IsBoolean() requireLessonComplete?: boolean;
   @IsOptional() @IsBoolean() preventBacktrack?: boolean;
   @IsOptional() @IsIn(["off", "light", "full"]) protectionLevel?: "off" | "light" | "full";
+  // null = ล้างค่า (ไม่จำกัดเวลาต่อข้อ); ไม่ส่ง = คงค่าเดิม
+  @IsOptional() @IsInt() @Min(5) secondsPerQuestion?: number | null;
   @IsOptional() @IsBoolean() isScenarioBased?: boolean;
   @IsOptional() @IsBoolean() issuesCertificate?: boolean;
   @IsOptional() @IsBoolean() requireManagerApproval?: boolean;
@@ -314,6 +316,7 @@ export class QuizController {
       revealAnswersAfterAttempts: dto.revealAnswersAfterAttempts,
       questionsPerSet: dto.questionsPerSet,
       protectionLevel: dto.protectionLevel,
+      secondsPerQuestion: dto.secondsPerQuestion,
     });
   }
 

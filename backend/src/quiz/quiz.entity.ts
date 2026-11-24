@@ -210,4 +210,9 @@ export class Quiz {
   // ค่าเริ่มต้น light ใช้กับข้อสอบเดิมทุกชุด; วิชา PDPA ถูกบังคับเป็น off ที่ฝั่ง service
   @Column({ type: "varchar", length: 10, default: "light" })
   protectionLevel: QuizProtectionLevel;
+
+  // เวลาต่อข้อ (วินาที) ใช้เฉพาะข้อสอบระดับ "full" — หมดเวลาแล้วข้ามไปข้อถัดไปโดยไม่ตอบข้อนั้น
+  // null = ไม่จำกัดเวลาต่อข้อ (ยังคงมีเวลารวมทั้งชุดตาม timeLimitMinutes ถ้าตั้งไว้)
+  @Column({ type: "int", nullable: true })
+  secondsPerQuestion?: number | null;
 }

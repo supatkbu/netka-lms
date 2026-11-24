@@ -65,6 +65,29 @@ describe("effectiveProtection", () => {
   });
 });
 
+describe("learnerProtection", () => {
+  it("ส่งเวลาต่อข้อเฉพาะข้อสอบระดับ full", async () => {
+    expect(await build({ level: "full" }).svc.learnerProtection({ courseId: "c1", protectionLevel: "full", secondsPerQuestion: 45 } as any)).toEqual({
+      protectionLevel: "full",
+      secondsPerQuestion: 45,
+    });
+    expect(await build({ level: "light" }).svc.learnerProtection({ courseId: "c1", protectionLevel: "light", secondsPerQuestion: 45 } as any)).toEqual({
+      protectionLevel: "light",
+    });
+  });
+
+  it("ไม่ส่งเวลาต่อข้อเมื่อไม่ได้ตั้ง หรือน้อยกว่า 5 วินาที", async () => {
+    const { svc } = build({ level: "full" });
+    expect(await svc.learnerProtection({ courseId: "c1", protectionLevel: "full", secondsPerQuestion: null } as any)).toEqual({ protectionLevel: "full" });
+    expect(await svc.learnerProtection({ courseId: "c1", protectionLevel: "full", secondsPerQuestion: 2 } as any)).toEqual({ protectionLevel: "full" });
+  });
+
+  it("วิชา PDPA ไม่มีเวลาต่อข้อ แม้ตั้งไว้", async () => {
+    const { svc } = build({ code: "PDPA-EXAM", level: "full" });
+    expect(await svc.learnerProtection({ courseId: "c1", protectionLevel: "full", secondsPerQuestion: 45 } as any)).toEqual({ protectionLevel: "off" });
+  });
+});
+
 describe("recordEvents", () => {
   const ev = (type: string, extra: any = {}) => ({ type, ...extra });
 

@@ -51,6 +51,8 @@ export interface QuizSettings {
   questionsPerSet?: number;
   // ไม่ส่ง = คงค่าเดิมของข้อสอบ (ข้อสอบใหม่ได้ค่าเริ่มต้น light จากฐานข้อมูล)
   protectionLevel?: QuizProtectionLevel;
+  // ไม่ส่ง = คงค่าเดิม, null = ล้างค่า
+  secondsPerQuestion?: number | null;
 }
 
 @Injectable()
@@ -140,6 +142,7 @@ export class QuizService {
       revealAnswersAfterAttempts: settings.revealAnswersAfterAttempts ?? 3,
       questionsPerSet: settings.questionsPerSet ?? 20,
       ...(settings.protectionLevel ? { protectionLevel: settings.protectionLevel } : {}),
+      ...(settings.secondsPerQuestion !== undefined ? { secondsPerQuestion: settings.secondsPerQuestion } : {}),
     });
   }
 
@@ -440,6 +443,13 @@ export class QuizService {
     return v === "off" || v === "full" ? v : "light";
   }
 
+  // ค่าป้องกันที่ส่งให้ผู้สอบ: เวลาต่อข้อใช้เฉพาะระดับ full (PDPA เป็น off เสมอจึงไม่มี)
+  async learnerProtection(quiz: Quiz): Promise<{ protectionLevel: QuizProtectionLevel; secondsPerQuestion?: number }> {
+    const protectionLevel = await this.effectiveProtection(quiz);
+    const secs = quiz.secondsPerQuestion;
+    return protectionLevel === "full" && typeof secs === "number" && secs >= 5 ? { protectionLevel, secondsPerQuestion: secs } : { protectionLevel };
+  }
+
   // รับเหตุการณ์จากเบราว์เซอร์เป็นชุด — ตัดชนิดที่ไม่รู้จัก จำกัดจำนวนต่อคำขอและต่อคนต่อวิชา
   // วิชา PDPA และข้อสอบที่ปิดการป้องกันไม่เก็บอะไรเลย
   async recordEvents(
@@ -509,7 +519,7 @@ export class QuizService {
         attemptsUsed: undefined,
         showScoreImmediately: quiz.showScoreImmediately,
         preventBacktrack: quiz.preventBacktrack,
-        protectionLevel: await this.effectiveProtection(quiz),
+        ...(await this.learnerProtection(quiz)),
         isScenarioBased: quiz.isScenarioBased,
         requireLessonComplete: true,
         questionOrder: [],
@@ -543,7 +553,7 @@ export class QuizService {
       attemptsUsed,
       showScoreImmediately: quiz.showScoreImmediately,
       preventBacktrack: quiz.preventBacktrack,
-      protectionLevel: await this.effectiveProtection(quiz),
+      ...(await this.learnerProtection(quiz)),
       isScenarioBased: quiz.isScenarioBased,
       requireLessonComplete: quiz.requireLessonComplete,
       questionOrder,
@@ -583,7 +593,7 @@ export class QuizService {
         attemptsUsed: undefined,
         showScoreImmediately: quiz.showScoreImmediately,
         preventBacktrack: quiz.preventBacktrack,
-        protectionLevel: await this.effectiveProtection(quiz),
+        ...(await this.learnerProtection(quiz)),
         isScenarioBased: quiz.isScenarioBased,
         requireLessonComplete: true,
         questionOrder: [],
@@ -607,7 +617,7 @@ export class QuizService {
         attemptsUsed,
         showScoreImmediately: quiz.showScoreImmediately,
         preventBacktrack: quiz.preventBacktrack,
-        protectionLevel: await this.effectiveProtection(quiz),
+        ...(await this.learnerProtection(quiz)),
         isScenarioBased: quiz.isScenarioBased,
         requireLessonComplete: quiz.requireLessonComplete,
         questionOrder: [],
@@ -656,7 +666,7 @@ export class QuizService {
       attemptsUsed,
       showScoreImmediately: quiz.showScoreImmediately,
       preventBacktrack: quiz.preventBacktrack,
-      protectionLevel: await this.effectiveProtection(quiz),
+      ...(await this.learnerProtection(quiz)),
       isScenarioBased: quiz.isScenarioBased,
       requireLessonComplete: quiz.requireLessonComplete,
       questionOrder,
