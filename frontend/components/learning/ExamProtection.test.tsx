@@ -80,6 +80,24 @@ describe("ExamProtection (light)", () => {
     expect(events.find((e) => e.type === "window_blur")?.counted).toBe(false);
   });
 
+  it("แสดงจำนวนครั้งที่ออกจากหน้าสอบให้ผู้สอบเห็น", () => {
+    render(<ExamProtection active label="x" onEvent={vi.fn()} />);
+    expect(screen.getByTestId("exam-monitor").textContent).toContain("ออกจากหน้าสอบ 0 ครั้ง");
+    const setHidden = (v: boolean) =>
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (v ? "hidden" : "visible") });
+    act(() => {
+      setHidden(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      setHidden(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+      setHidden(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      setHidden(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(screen.getByTestId("exam-monitor").textContent).toContain("ออกจากหน้าสอบ 2 ครั้ง");
+  });
+
   it("ไม่ดักเหตุการณ์ใดเมื่อปิดใช้งาน", () => {
     const onEvent = vi.fn();
     render(<ExamProtection active={false} label="x" onEvent={onEvent} />);
@@ -124,5 +142,18 @@ describe("ExamProtection (full)", () => {
     const onEvent = vi.fn();
     render(<ExamProtection active level="full" label="x" onEvent={onEvent} />);
     expect(onEvent.mock.calls.map((c) => c[0].type)).toContain("multi_screen_detected");
+  });
+
+  it("แสดงข้อความตรวจพบการต่อหลายจอให้ผู้สอบเห็น", () => {
+    setFs(false);
+    Object.defineProperty(window.screen, "isExtended", { configurable: true, value: true });
+    render(<ExamProtection active level="full" label="x" onEvent={vi.fn()} />);
+    expect(screen.getByTestId("exam-monitor").textContent).toContain("ตรวจพบการต่อหลายจอ");
+  });
+
+  it("แสดงว่าไม่พบการต่อหลายจอเมื่อมีจอเดียว", () => {
+    setFs(false);
+    render(<ExamProtection active level="full" label="x" onEvent={vi.fn()} />);
+    expect(screen.getByTestId("exam-monitor").textContent).toContain("ไม่พบการต่อหลายจอ");
   });
 });

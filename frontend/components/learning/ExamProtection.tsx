@@ -35,6 +35,9 @@ export function ExamProtection({ active, label, onEvent, level = "light" }: Prop
   const [stamp, setStamp] = useState(() => new Date());
   const [notice, setNotice] = useState<string | null>(null);
   const [needFullscreen, setNeedFullscreen] = useState(false);
+  // ตัวนับที่ผู้สอบเห็นเอง: ออกจากหน้าสอบกี่ครั้ง และตรวจพบการต่อหลายจอหรือไม่
+  const [leaves, setLeaves] = useState(0);
+  const [multiScreen, setMultiScreen] = useState(false);
   const onEventRef = useRef(onEvent);
   onEventRef.current = onEvent;
 
@@ -47,7 +50,10 @@ export function ExamProtection({ active, label, onEvent, level = "light" }: Prop
 
   useEffect(() => {
     if (!active) return;
-    const emit = (e: QuizProtectionEvent) => onEventRef.current({ ...e, at: e.at ?? Date.now() });
+    const emit = (e: QuizProtectionEvent) => {
+      if (e.counted && (e.type === "tab_hidden" || e.type === "window_blur")) setLeaves((n) => n + 1);
+      onEventRef.current({ ...e, at: e.at ?? Date.now() });
+    };
     let noticeTimer: ReturnType<typeof setTimeout> | undefined;
     const tell = (msg: string) => {
       setNotice(msg);
@@ -143,9 +149,17 @@ export function ExamProtection({ active, label, onEvent, level = "light" }: Prop
   useEffect(() => {
     if (!active || level !== "full") return;
     const emit = (e: QuizProtectionEvent) => onEventRef.current({ ...e, at: e.at ?? Date.now() });
-    if ((window.screen as unknown as { isExtended?: boolean } | undefined)?.isExtended) {
+    const scr = window.screen as unknown as (EventTarget & { isExtended?: boolean }) | undefined;
+    let reported = false;
+    const checkScreens = () => {
+      if (!scr?.isExtended) return;
+      setMultiScreen(true);
+      if (reported) return;
+      reported = true;
       emit({ type: "multi_screen_detected", detail: "ตรวจพบการต่อจอมากกว่า 1 จอ" });
-    }
+    };
+    checkScreens();
+    scr?.addEventListener?.("change", checkScreens);
     if (!document.fullscreenEnabled) return;
     setNeedFullscreen(!document.fullscreenElement);
     const onFs = () => {
@@ -155,6 +169,7 @@ export function ExamProtection({ active, label, onEvent, level = "light" }: Prop
     };
     document.addEventListener("fullscreenchange", onFs);
     return () => {
+      scr?.removeEventListener?.("change", checkScreens);
       document.removeEventListener("fullscreenchange", onFs);
       setNeedFullscreen(false);
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -171,6 +186,18 @@ export function ExamProtection({ active, label, onEvent, level = "light" }: Prop
         className="pointer-events-none fixed inset-0 z-[70] print:hidden"
         style={{ backgroundImage: watermarkImage(text) }}
       />
+      <div
+        role="status"
+        data-testid="exam-monitor"
+        className="pointer-events-none fixed right-3 top-3 z-[80] max-w-[16rem] rounded-lg bg-gray-900/90 px-3 py-2 text-[13px] text-white shadow print:hidden"
+      >
+        <div>ออกจากหน้าสอบ {leaves} ครั้ง{leaves > 0 ? " (บันทึกแล้ว)" : ""}</div>
+        {level === "full" && (
+          <div className={multiScreen ? "font-bold text-red-300" : "text-gray-300"}>
+            {multiScreen ? "ตรวจพบการต่อหลายจอ (บันทึกแล้ว)" : "ไม่พบการต่อหลายจอ"}
+          </div>
+        )}
+      </div>
       {level === "full" && needFullscreen && (
         <div role="alertdialog" aria-modal="true" className="fixed inset-0 z-[90] flex items-center justify-center bg-gray-900/95 p-6 text-center text-white">
           <div className="max-w-sm">
