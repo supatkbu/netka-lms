@@ -151,6 +151,31 @@ describe("ExamProtection (full)", () => {
     expect(screen.getByTestId("exam-monitor").textContent).toContain("ตรวจพบการต่อหลายจอ");
   });
 
+  it("ข้อความต่อหลายจอหายเมื่อถอดจอ แต่บันทึกเหตุการณ์ยังอยู่", () => {
+    setFs(false);
+    const listeners: Array<() => void> = [];
+    const fakeScreen = {
+      isExtended: true,
+      addEventListener: (_: string, fn: () => void) => listeners.push(fn),
+      removeEventListener: () => {},
+    };
+    const orig = window.screen;
+    Object.defineProperty(window, "screen", { configurable: true, value: fakeScreen });
+    try {
+      const onEvent = vi.fn();
+      render(<ExamProtection active level="full" label="x" onEvent={onEvent} />);
+      expect(screen.getByTestId("exam-monitor").textContent).toContain("ตรวจพบการต่อหลายจอ");
+      act(() => {
+        fakeScreen.isExtended = false;
+        listeners.forEach((fn) => fn());
+      });
+      expect(screen.getByTestId("exam-monitor").textContent).toContain("ไม่พบการต่อหลายจอ");
+      expect(onEvent.mock.calls.map((c) => c[0].type)).toContain("multi_screen_detected");
+    } finally {
+      Object.defineProperty(window, "screen", { configurable: true, value: orig });
+    }
+  });
+
   it("แสดงว่าไม่พบการต่อหลายจอเมื่อมีจอเดียว", () => {
     setFs(false);
     render(<ExamProtection active level="full" label="x" onEvent={vi.fn()} />);

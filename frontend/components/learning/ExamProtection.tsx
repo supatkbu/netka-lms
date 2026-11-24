@@ -152,8 +152,9 @@ export function ExamProtection({ active, label, onEvent, level = "light" }: Prop
     const scr = window.screen as unknown as (EventTarget & { isExtended?: boolean }) | undefined;
     let reported = false;
     const checkScreens = () => {
+      // ข้อความบนหน้าจอตามสถานะปัจจุบัน (ถอดจอแล้วหาย) ส่วนบันทึกที่ส่งให้ผู้ตรวจยังอยู่ครบ
+      setMultiScreen(!!scr?.isExtended);
       if (!scr?.isExtended) return;
-      setMultiScreen(true);
       if (reported) return;
       reported = true;
       emit({ type: "multi_screen_detected", detail: "ตรวจพบการต่อจอมากกว่า 1 จอ" });
