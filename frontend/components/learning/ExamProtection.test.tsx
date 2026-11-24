@@ -177,6 +177,7 @@ describe("ExamProtection (full)", () => {
   });
 
   it("ข้อความต่อหลายจอหายแม้เบราว์เซอร์ไม่ส่งสัญญาณจอเปลี่ยน (อ่านสถานะซ้ำเป็นรอบ)", () => {
+    vi.useFakeTimers();
     setFs(false);
     Object.defineProperty(window.screen, "isExtended", { configurable: true, writable: true, value: true });
     render(<ExamProtection active level="full" label="x" onEvent={vi.fn()} />);
@@ -186,6 +187,7 @@ describe("ExamProtection (full)", () => {
       vi.advanceTimersByTime(2100);
     });
     expect(screen.getByTestId("exam-monitor").textContent).toContain("ไม่พบการต่อหลายจอ");
+    vi.useRealTimers();
   });
 
   it("แสดงว่าไม่พบการต่อหลายจอเมื่อมีจอเดียว", () => {
