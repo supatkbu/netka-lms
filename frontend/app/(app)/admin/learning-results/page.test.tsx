@@ -1,10 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), exportXlsx: vi.fn() }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), exportXlsx: vi.fn(), events: vi.fn() }));
 
 vi.mock("@/lib/api", () => ({
-  api: { learningResults: { list: mocks.list, exportXlsx: mocks.exportXlsx } },
+  api: { learningResults: { list: mocks.list, exportXlsx: mocks.exportXlsx }, quiz: { events: mocks.events } },
 }));
 
 import AdminLearningResultsPage from "./page";
@@ -75,5 +75,33 @@ describe("AdminLearningResultsPage individual search", () => {
     fireEvent.focus(box);
     fireEvent.change(box, { target: { value: "somchai@" } });
     expect(within(screen.getByRole("listbox", { name: "รายชื่อพนักงาน" })).getAllByRole("option").map((o) => o.textContent)).toEqual([expect.stringContaining("สมชาย ใจดี")]);
+  });
+});
+
+describe("AdminLearningResultsPage exam integrity", () => {
+  it("shows the exam-check level and counts, and opens the event log", async () => {
+    mocks.events.mockReset().mockResolvedValue([
+      { eventId: "e1", type: "tab_hidden", counted: true, occurredAt: "2026-11-23T07:00:00Z", detail: "" },
+      { eventId: "e2", type: "window_blur", counted: false, occurredAt: "2026-11-23T07:00:01Z", detail: "สั้นกว่า 3 วินาที (ไม่นับ)" },
+    ]);
+    mocks.list.mockReset().mockResolvedValue({
+      ...response,
+      rows: [{ ...response.rows[0], examIntegrity: { tabSwitches: 3, fullscreenExits: 1, copyAttempts: 2, multiScreen: true, events: 9, level: "review" } }],
+    });
+    render(<AdminLearningResultsPage />);
+    await screen.findAllByText("สมชาย ใจดี");
+    expect(screen.getByText("ควรทบทวน")).toBeTruthy();
+    expect(screen.getByText(/ออกจากหน้าจอ 3 · ออกจากเต็มจอ 1 · คัดลอก\/จับภาพ 2 · ต่อหลายจอ/)).toBeTruthy();
+    fireEvent.click(screen.getByText("ดูบันทึก"));
+    await screen.findByText("ซ่อนแท็บ");
+    expect(screen.getByText("ไม่นับ")).toBeTruthy();
+    expect(mocks.events).toHaveBeenCalledWith("10", "u1");
+  });
+
+  it("shows a dash when a row has no exam events", async () => {
+    mocks.list.mockReset().mockResolvedValue(response);
+    render(<AdminLearningResultsPage />);
+    await screen.findAllByText("สมชาย ใจดี");
+    expect(screen.queryByText("ดูบันทึก")).toBeNull();
   });
 });

@@ -2,7 +2,8 @@ import { isPdpaExamCourseId } from "../common/pdpa-exam-course";
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { MoreThan, Repository } from "typeorm";
-import { Quiz, QuizPublishStatus, QuizQuestion } from "./quiz.entity";
+import { Quiz, QuizProtectionLevel, QuizPublishStatus, QuizQuestion } from "./quiz.entity";
+import { QUIZ_EVENT_TYPES, QuizAttemptEvent, QuizEventType } from "./quiz-attempt-event.entity";
 import { QuizAttempt } from "./quiz-attempt.entity";
 import { PresentedQuestion, QuizAttemptDraft } from "./quiz-attempt-draft.entity";
 import { QuizSetAssignment } from "./quiz-set-assignment.entity";
@@ -48,6 +49,8 @@ export interface QuizSettings {
   requireManagerApproval?: boolean;
   revealAnswersAfterAttempts?: number;
   questionsPerSet?: number;
+  // ไม่ส่ง = คงค่าเดิมของข้อสอบ (ข้อสอบใหม่ได้ค่าเริ่มต้น light จากฐานข้อมูล)
+  protectionLevel?: QuizProtectionLevel;
 }
 
 @Injectable()
@@ -64,7 +67,8 @@ export class QuizService {
     private courses: CoursesService,
     private keycloakAdmin: KeycloakAdminClient,
     private practicals: PracticalService,
-    private notifications: NotificationsService
+    private notifications: NotificationsService,
+    @InjectRepository(QuizAttemptEvent) private eventRepo?: Repository<QuizAttemptEvent>
   ) {}
 
   // Admin wizard's "ตั้งแบบทดสอบ" step (Section 0/9 of the plan). `settings`
@@ -135,6 +139,7 @@ export class QuizService {
       requireManagerApproval: false,
       revealAnswersAfterAttempts: settings.revealAnswersAfterAttempts ?? 3,
       questionsPerSet: settings.questionsPerSet ?? 20,
+      ...(settings.protectionLevel ? { protectionLevel: settings.protectionLevel } : {}),
     });
   }
 
@@ -427,6 +432,60 @@ export class QuizService {
     return { questionOrder, questions };
   }
 
+  // ระดับการป้องกันที่ใช้จริง: วิชา PDPA ถูกบังคับเป็น off เสมอ (ไม่แตะข้อสอบ PDPA)
+  // ค่าที่ไม่รู้จักถือเป็น light เพื่อไม่ให้ข้อมูลผิดทำให้ป้องกันหลุด
+  async effectiveProtection(quiz: Quiz): Promise<QuizProtectionLevel> {
+    if (await isPdpaExamCourseId(this.courses, quiz.courseId)) return "off";
+    const v = quiz.protectionLevel;
+    return v === "off" || v === "full" ? v : "light";
+  }
+
+  // รับเหตุการณ์จากเบราว์เซอร์เป็นชุด — ตัดชนิดที่ไม่รู้จัก จำกัดจำนวนต่อคำขอและต่อคนต่อวิชา
+  // วิชา PDPA และข้อสอบที่ปิดการป้องกันไม่เก็บอะไรเลย
+  async recordEvents(
+    courseId: string,
+    userId: string,
+    draftId: string | undefined,
+    events: { type: string; questionNo?: number; counted?: boolean; detail?: string; at?: number }[]
+  ): Promise<{ stored: number }> {
+    if (!this.eventRepo) return { stored: 0 };
+    const quiz = await this.quizRepo.findOneBy({ courseId });
+    if (!quiz || (await this.effectiveProtection(quiz)) === "off") return { stored: 0 };
+    const MAX_PER_USER_COURSE = 2000;
+    const already = await this.eventRepo.count({ where: { courseId, userId } });
+    const room = Math.max(0, MAX_PER_USER_COURSE - already);
+    const now = Date.now();
+    const rows = events
+      .filter((e) => (QUIZ_EVENT_TYPES as readonly string[]).includes(e.type))
+      .slice(0, Math.min(100, room))
+      .map((e) => {
+        const at = typeof e.at === "number" && e.at > now - 6 * 3600_000 && e.at <= now + 60_000 ? e.at : now;
+        return this.eventRepo!.create({
+          userId,
+          courseId,
+          draftId,
+          type: e.type as QuizEventType,
+          questionNo: Number.isInteger(e.questionNo) ? e.questionNo : undefined,
+          counted: e.counted !== false,
+          detail: typeof e.detail === "string" ? e.detail.slice(0, 200) : undefined,
+          occurredAt: new Date(at),
+        });
+      });
+    if (!rows.length) return { stored: 0 };
+    await this.eventRepo.save(rows);
+    return { stored: rows.length };
+  }
+
+  // แอดมินดูเหตุการณ์ของวิชา (กรองตามผู้สอบได้) — อ่านอย่างเดียว
+  async listEvents(courseId: string, userId?: string) {
+    if (!this.eventRepo) return [];
+    return this.eventRepo.find({
+      where: userId ? { courseId, userId } : { courseId },
+      order: { occurredAt: "ASC" },
+      take: 2000,
+    });
+  }
+
   async getForLearner(courseId: string, userId?: string) {
     const quiz = await this.quizRepo.findOneBy({ courseId });
     // A "draft" quiz (not yet Published — Workflow 16 ขั้นตอน 12) is treated
@@ -450,6 +509,7 @@ export class QuizService {
         attemptsUsed: undefined,
         showScoreImmediately: quiz.showScoreImmediately,
         preventBacktrack: quiz.preventBacktrack,
+        protectionLevel: await this.effectiveProtection(quiz),
         isScenarioBased: quiz.isScenarioBased,
         requireLessonComplete: true,
         questionOrder: [],
@@ -483,6 +543,7 @@ export class QuizService {
       attemptsUsed,
       showScoreImmediately: quiz.showScoreImmediately,
       preventBacktrack: quiz.preventBacktrack,
+      protectionLevel: await this.effectiveProtection(quiz),
       isScenarioBased: quiz.isScenarioBased,
       requireLessonComplete: quiz.requireLessonComplete,
       questionOrder,
@@ -522,6 +583,7 @@ export class QuizService {
         attemptsUsed: undefined,
         showScoreImmediately: quiz.showScoreImmediately,
         preventBacktrack: quiz.preventBacktrack,
+        protectionLevel: await this.effectiveProtection(quiz),
         isScenarioBased: quiz.isScenarioBased,
         requireLessonComplete: true,
         questionOrder: [],
@@ -545,6 +607,7 @@ export class QuizService {
         attemptsUsed,
         showScoreImmediately: quiz.showScoreImmediately,
         preventBacktrack: quiz.preventBacktrack,
+        protectionLevel: await this.effectiveProtection(quiz),
         isScenarioBased: quiz.isScenarioBased,
         requireLessonComplete: quiz.requireLessonComplete,
         questionOrder: [],
@@ -593,6 +656,7 @@ export class QuizService {
       attemptsUsed,
       showScoreImmediately: quiz.showScoreImmediately,
       preventBacktrack: quiz.preventBacktrack,
+      protectionLevel: await this.effectiveProtection(quiz),
       isScenarioBased: quiz.isScenarioBased,
       requireLessonComplete: quiz.requireLessonComplete,
       questionOrder,

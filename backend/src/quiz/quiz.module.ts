@@ -3,6 +3,7 @@ import { TypeOrmModule } from "@nestjs/typeorm";
 import { Quiz } from "./quiz.entity";
 import { QuizAttempt } from "./quiz-attempt.entity";
 import { QuizAttemptDraft } from "./quiz-attempt-draft.entity";
+import { QuizAttemptEvent } from "./quiz-attempt-event.entity";
 import { QuizSetAssignment } from "./quiz-set-assignment.entity";
 import { QuizService } from "./quiz.service";
 import { QuizController, QuizAttemptsController } from "./quiz.controller";
@@ -21,7 +22,7 @@ import { ManagerCourseEvaluation } from "../progress/manager-course-evaluation.e
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Quiz, QuizAttempt, QuizAttemptDraft, QuizSetAssignment, ManagerCourseEvaluation]),
+    TypeOrmModule.forFeature([Quiz, QuizAttempt, QuizAttemptDraft, QuizSetAssignment, QuizAttemptEvent, ManagerCourseEvaluation]),
     EnrollmentsModule,
     CertificatesModule,
     ContentModule,

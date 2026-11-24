@@ -585,6 +585,7 @@ export interface AdminQuiz {
   isScenarioBased: boolean;
   // Workflow 29 (การออก Certificate) ขั้นตอน "ตรวจ Manager Approval ถ้ากำหนด"
   requireManagerApproval: boolean;
+  protectionLevel?: "off" | "light" | "full";
 }
 
 // Ungraded, per-Lesson, mid-content self-check — see backend
@@ -1093,6 +1094,26 @@ export interface LearningResultRow {
   passedAt?: string;
   certificateNumber?: string;
   certificateIssuedAt?: string;
+  /** สรุปความเรียบร้อยของการสอบจากเหตุการณ์ระหว่างสอบ (ว่าง = ไม่มีข้อมูล) */
+  examIntegrity?: ExamIntegritySummary;
+}
+
+export interface ExamIntegritySummary {
+  tabSwitches: number;
+  fullscreenExits: number;
+  copyAttempts: number;
+  multiScreen: boolean;
+  events: number;
+  level: "ok" | "watch" | "review";
+}
+
+export interface QuizEventRecord {
+  eventId: string;
+  type: string;
+  counted: boolean;
+  detail?: string;
+  questionNo?: number;
+  occurredAt: string;
 }
 
 export interface LearningResultsQuery {
@@ -2353,6 +2374,15 @@ export interface PdpaDataSubjectRequest {
 
 // ---- Endpoints (mirrors LMS_Project_Readiness_Package.docx section 1) ----
 
+
+export interface QuizProtectionEvent {
+  type: string;
+  questionNo?: number;
+  counted?: boolean;
+  detail?: string;
+  at?: number;
+}
+
 export const api = {
   pdpa: {
     getMyConsent: () => request<{
@@ -2820,6 +2850,7 @@ export const api = {
         preventBacktrack?: boolean;
         isScenarioBased?: boolean;
         requireManagerApproval?: boolean;
+        protectionLevel?: "off" | "light" | "full";
       }
     ) => request<void>(`/courses/${courseId}/quiz`, { method: "POST", body: JSON.stringify(data) }),
     setUserDepartment: (userId: string, department: Department, position?: string, changedByDisplayName?: string) =>
@@ -2979,6 +3010,7 @@ export const api = {
         preventBacktrack: boolean;
         isScenarioBased: boolean;
         requireLessonComplete: boolean;
+        protectionLevel?: "off" | "light" | "full";
         questionOrder: number[];
         questions: QuizQuestion[];
       } | null>(`/courses/${courseId}/quiz${userId ? `?userId=${userId}` : ""}`),
@@ -2998,6 +3030,7 @@ export const api = {
         preventBacktrack: boolean;
         isScenarioBased: boolean;
         requireLessonComplete: boolean;
+        protectionLevel?: "off" | "light" | "full";
         questionOrder: number[];
         questions: QuizQuestion[];
         draftId: string;
@@ -3011,6 +3044,13 @@ export const api = {
         method: "PATCH",
         body: JSON.stringify({ userId, questionIndex, choiceIndex }),
       }),
+    // Browser-observed exam events (tab switch, copy attempt, ...) — review signal only,
+    // never affects the score. The server ignores PDPA and protection-off quizzes.
+    recordEvents: (courseId: string, data: { userId: string; draftId?: string; events: QuizProtectionEvent[] }) =>
+      request<{ stored: number }>(`/courses/${courseId}/quiz/events`, { method: "POST", body: JSON.stringify(data) }),
+    // Admin only: the exam-event log of one learner in one course (read-only).
+    events: (courseId: string, userId: string) =>
+      request<QuizEventRecord[]>(`/courses/${courseId}/quiz/events?userId=${encodeURIComponent(userId)}`),
     // Learner closed the quiz modal without submitting — discards the
     // in-progress draft so the next open draws a fresh question/choice
     // shuffle instead of resuming the same frozen order (see backend
@@ -3227,6 +3267,8 @@ export const api = {
       userId: string,
       data: { roleTier: RoleTier; changedByDisplayName?: string; targetUserDisplayName?: string }
     ) => request<void>(`/permissions/${userId}/role-tier`, { method: "POST", body: JSON.stringify(data) }),
+    resetPassword: (userId: string) =>
+      request<{ temporaryPassword: string }>(`/permissions/${userId}/reset-password`, { method: "POST" }),
   },
   // Real-time "online" status (see components/PresenceHeartbeat.tsx) — a
   // Postgres last-seen heartbeat, not Redis/WebSocket. Every logged-in role

@@ -4,6 +4,7 @@ export type QuestionType = "Multiple Choice" | "True/False" | "Scenario";
 export type QuestionDifficulty = "easy" | "medium" | "hard";
 export type QuestionStatus = "draft" | "ready" | "need_review";
 export type QuizPublishStatus = "draft" | "published";
+export type QuizProtectionLevel = "off" | "light" | "full";
 
 export interface QuizQuestion {
   questionText: string;
@@ -203,4 +204,10 @@ export class Quiz {
   // explicit Publish action before learners can see it.
   @Column({ type: "enum", enum: ["draft", "published"], default: "published" })
   status: QuizPublishStatus;
+
+  // ระดับการป้องกันหน้าทำข้อสอบ: off = ไม่มี, light = ลายน้ำ + บล็อกคัดลอก/พิมพ์ +
+  // บันทึกเหตุการณ์, full = light + แสดงทีละข้อ/เต็มจอ (ยังไม่เปิดใช้ในขั้นนี้)
+  // ค่าเริ่มต้น light ใช้กับข้อสอบเดิมทุกชุด; วิชา PDPA ถูกบังคับเป็น off ที่ฝั่ง service
+  @Column({ type: "varchar", length: 10, default: "light" })
+  protectionLevel: QuizProtectionLevel;
 }

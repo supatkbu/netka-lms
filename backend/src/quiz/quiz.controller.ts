@@ -35,6 +35,43 @@ class QuestionDto {
   @IsOptional() @IsString() sourceQuestionId?: string;
 }
 
+class QuizEventDto {
+  @IsString()
+  @IsNotEmpty()
+  type: string;
+
+  @IsOptional()
+  @IsInt()
+  questionNo?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  counted?: boolean;
+
+  @IsOptional()
+  @IsString()
+  detail?: string;
+
+  @IsOptional()
+  @IsNumber()
+  at?: number;
+}
+
+class RecordQuizEventsDto {
+  @IsString()
+  @IsNotEmpty()
+  userId: string;
+
+  @IsOptional()
+  @IsString()
+  draftId?: string;
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => QuizEventDto)
+  events: QuizEventDto[];
+}
+
 class UpsertQuizDto {
   @IsOptional()
   @IsNumber()
@@ -66,6 +103,7 @@ class UpsertQuizDto {
   @IsOptional() @IsBoolean() keepBestScore?: boolean;
   @IsOptional() @IsBoolean() requireLessonComplete?: boolean;
   @IsOptional() @IsBoolean() preventBacktrack?: boolean;
+  @IsOptional() @IsIn(["off", "light", "full"]) protectionLevel?: "off" | "light" | "full";
   @IsOptional() @IsBoolean() isScenarioBased?: boolean;
   @IsOptional() @IsBoolean() issuesCertificate?: boolean;
   @IsOptional() @IsBoolean() requireManagerApproval?: boolean;
@@ -275,6 +313,7 @@ export class QuizController {
       requireManagerApproval: dto.requireManagerApproval,
       revealAnswersAfterAttempts: dto.revealAnswersAfterAttempts,
       questionsPerSet: dto.questionsPerSet,
+      protectionLevel: dto.protectionLevel,
     });
   }
 
@@ -322,6 +361,20 @@ export class QuizController {
   async abandon(@Param("id") courseId: string, @Body() dto: AbandonQuizDto, @Req() req: any) {
     await this.assertLearnerAccess(req, dto.userId, courseId);
     return this.service.abandonDraft(courseId, dto.userId);
+  }
+
+  // เบราว์เซอร์รายงานเหตุการณ์ระหว่างทำข้อสอบเป็นชุด (ไม่มีผลต่อคะแนน)
+  @Post("events")
+  async recordEvents(@Param("id") courseId: string, @Body() dto: RecordQuizEventsDto, @Req() req: any) {
+    await this.assertLearnerAccess(req, dto.userId, courseId);
+    return this.service.recordEvents(courseId, dto.userId, dto.draftId, dto.events ?? []);
+  }
+
+  // แอดมินดูเหตุการณ์ของวิชา (กรองตามผู้สอบด้วย ?userId=)
+  @Get("events")
+  @Roles("admin")
+  listEvents(@Param("id") courseId: string, @Query("userId") userId?: string) {
+    return this.service.listEvents(courseId, userId);
   }
 
   @Post("submit")

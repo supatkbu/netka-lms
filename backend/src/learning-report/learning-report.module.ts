@@ -8,6 +8,8 @@ import { Roles } from "../auth/roles.guard";
 import { Enrollment } from "../enrollments/enrollment.entity";
 import { QuizAttempt } from "../quiz/quiz-attempt.entity";
 import { Quiz } from "../quiz/quiz.entity";
+import { QuizAttemptEvent } from "../quiz/quiz-attempt-event.entity";
+import { ExamIntegrity, INTEGRITY_LABEL, summarizeIntegrity } from "../quiz/exam-integrity";
 import { Certificate } from "../certificates/certificate.entity";
 import { Chapter } from "../content/chapter.entity";
 import { Lesson } from "../content/lesson.entity";
@@ -66,6 +68,8 @@ export interface LearningResultRow {
   passedAt?: Date;
   certificateNumber?: string;
   certificateIssuedAt?: Date;
+  // สรุปความเรียบร้อยของการสอบจากเหตุการณ์ระหว่างสอบ (ไม่มี = ไม่มีข้อมูล เช่นข้อสอบที่ปิดการป้องกัน)
+  examIntegrity?: ExamIntegrity;
 }
 
 export interface LearningResultsResponse {
@@ -135,7 +139,8 @@ export class LearningReportService {
     private keycloakAdmin: KeycloakAdminClient,
     @InjectRepository(Chapter) private chapterRepo: Repository<Chapter>,
     @InjectRepository(Lesson) private lessonRepo: Repository<Lesson>,
-    @InjectRepository(LessonProgress) private lessonProgressRepo: Repository<LessonProgress>
+    @InjectRepository(LessonProgress) private lessonProgressRepo: Repository<LessonProgress>,
+    @InjectRepository(QuizAttemptEvent) private eventRepo?: Repository<QuizAttemptEvent>
   ) {}
 
   /**
@@ -146,7 +151,7 @@ export class LearningReportService {
    * exclusion list as the executive/manager dashboards.
    */
   async getResults(query: LearningResultsQueryDto, now = new Date()): Promise<LearningResultsResponse> {
-    const [rawEnrollments, rawAttempts, quizzes, rawCertificates, allCourses, userDepts, keycloakUsers, chapters, lessons, lessonProgress] = await Promise.all([
+    const [rawEnrollments, rawAttempts, quizzes, rawCertificates, allCourses, userDepts, keycloakUsers, chapters, lessons, lessonProgress, examEvents] = await Promise.all([
       this.enrollmentRepo.find(),
       this.attemptRepo.find({ order: { attemptedAt: "DESC" } }),
       this.quizRepo.find(),
@@ -157,6 +162,9 @@ export class LearningReportService {
       this.chapterRepo.find(),
       this.lessonRepo.find(),
       this.lessonProgressRepo.find(),
+      this.eventRepo
+        ? this.eventRepo.find({ select: { userId: true, courseId: true, type: true, counted: true } })
+        : Promise.resolve([] as QuizAttemptEvent[]),
     ]);
 
     const kcById = new Map(keycloakUsers.map((u) => [u.id, u]));
@@ -202,6 +210,12 @@ export class LearningReportService {
       const computed = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
       return Math.max(e.progressPercent ?? 0, computed);
     };
+
+    const eventsByKey = new Map<string, { type: string; counted: boolean }[]>();
+    for (const ev of examEvents) {
+      const k = key(ev.userId, ev.courseId);
+      (eventsByKey.get(k) ?? eventsByKey.set(k, []).get(k)!).push({ type: ev.type, counted: ev.counted });
+    }
 
     const certByKey = new Map<string, Certificate>();
     for (const c of rawCertificates) {
@@ -250,6 +264,7 @@ export class LearningReportService {
         passedAt: firstPassedAt(attempts),
         certificateNumber: cert?.certificateNumber,
         certificateIssuedAt: cert?.issuedAt,
+        examIntegrity: summarizeIntegrity(eventsByKey.get(key(e.userId, e.courseId)) ?? []),
       };
     });
 
@@ -353,12 +368,23 @@ export class LearningReportService {
       { header: "วันที่ออกใบรับรอง", key: "certificateIssuedAt", width: 16, style: { numFmt: "dd/mm/yyyy" } },
       // ต่อท้ายสุดเพื่อไม่ให้คอลัมน์เดิมเลื่อน เป็นข้อความเวลาไทย (Asia/Bangkok) ไม่ใช่ Date
       { header: "วัน-เวลาที่สอบผ่าน", key: "passedAtText", width: 20 },
+      // ความเรียบร้อยของการสอบ (จากเหตุการณ์ที่เบราว์เซอร์รายงาน) ต่อท้ายสุดเช่นกัน
+      { header: "ผลตรวจการสอบ", key: "integrityLevel", width: 14 },
+      { header: "ออกจากหน้าจอ (ครั้ง)", key: "integrityTabs", width: 16 },
+      { header: "ออกจากเต็มจอ (ครั้ง)", key: "integrityFs", width: 16 },
+      { header: "คัดลอก/จับภาพ (ครั้ง)", key: "integrityCopy", width: 16 },
+      { header: "ต่อหลายจอ", key: "integrityMulti", width: 12 },
     ];
     for (const r of rows) {
       detail.addRow({
         ...r,
         lastAttemptAtText: r.lastAttemptAt ? formatDateTimeThai(r.lastAttemptAt) : undefined,
         passedAtText: r.passedAt ? formatDateTimeThai(r.passedAt) : undefined,
+        integrityLevel: r.examIntegrity ? INTEGRITY_LABEL[r.examIntegrity.level] : undefined,
+        integrityTabs: r.examIntegrity?.tabSwitches,
+        integrityFs: r.examIntegrity?.fullscreenExits,
+        integrityCopy: r.examIntegrity?.copyAttempts,
+        integrityMulti: r.examIntegrity ? (r.examIntegrity.multiScreen ? "พบ" : "ไม่พบ") : undefined,
         dueDate: r.dueDate ? new Date(r.dueDate) : undefined,
         enrollmentType: r.enrollmentType === "assigned" ? `มอบหมาย${r.assignmentType === "mandatory" ? " (บังคับ)" : ""}` : "ลงทะเบียนเอง",
         status: STATUS_LABEL[r.status],
@@ -427,7 +453,7 @@ export class LearningReportController {
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Enrollment, QuizAttempt, Quiz, Certificate, Chapter, Lesson, LessonProgress]),
+    TypeOrmModule.forFeature([Enrollment, QuizAttempt, Quiz, Certificate, Chapter, Lesson, LessonProgress, QuizAttemptEvent]),
     CoursesModule,
     DepartmentModule,
     KeycloakAdminModule,

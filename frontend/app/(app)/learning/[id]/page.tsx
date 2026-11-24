@@ -11,9 +11,10 @@ import {
   TrendingUp, AlertTriangle, X, ChevronDown, ChevronRight, ChevronLeft, SkipBack, SkipForward,
   Target, Sparkles, NotebookPen, Clock, ArrowRight, BookOpen, Calendar,
 } from "lucide-react";
-import { api, Chapter, ContentFile, Course, DocumentReadProgress, Enrollment, Lesson, QuizQuestion, ResetGate, SkillBreakdownEntry, VideoWatchProgress } from "@/lib/api";
+import { api, Chapter, ContentFile, Course, DocumentReadProgress, Enrollment, Lesson, QuizProtectionEvent, QuizQuestion, ResetGate, SkillBreakdownEntry, VideoWatchProgress } from "@/lib/api";
 import { LoopBanner } from "@/components/ui/LoopBanner";
 import { KnowledgeCheckPanel } from "@/components/learning/KnowledgeCheckPanel";
+import { ExamProtection } from "@/components/learning/ExamProtection";
 import { TrainingSessionPicker } from "@/components/learning/TrainingSessionPicker";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
@@ -209,6 +210,7 @@ export default function LearningPage() {
     showScoreImmediately: boolean;
     isScenarioBased: boolean;
     requireLessonComplete: boolean;
+    protectionLevel?: "off" | "light" | "full";
     questionOrder: number[];
     questions: QuizQuestion[];
     draftId?: string;
@@ -248,6 +250,12 @@ export default function LearningPage() {
   // person can legitimately alt-tab once for an unrelated reason, so this is
   // a review signal for a manager/admin, not an automatic penalty.
   const [tabSwitchCount, setTabSwitchCount] = useState(0);
+  // Light exam protection (watermark + copy block + event log). Events are
+  // buffered here and sent in small batches; they are a review signal only and
+  // never change the score. Never active for the PDPA exam course.
+  const protectionEventsRef = useRef<QuizProtectionEvent[]>([]);
+  // "full" level only: the question shown now (one at a time, no way back).
+  const [currentQ, setCurrentQ] = useState(0);
   // Popup shown once the whole course's Lessons are done (Workflow: "แบบ
   // ทดสอบจะแสดงผลหลังจากพนักงานได้เรียนเนื้อหาบทสุดท้ายไปแล้ว") — separate
   // from the doc-viewer popup above, same modal-overlay pattern.
@@ -1243,6 +1251,27 @@ export default function LearningPage() {
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [quizModalOpen, result]);
 
+  const protectionActive =
+    quizModalOpen && !result && !!quiz && !pdpaExam && (quiz.protectionLevel === "light" || quiz.protectionLevel === "full");
+  // One question at a time, no going back — only when the quiz is set to "full".
+  const fullMode = protectionActive && quiz?.protectionLevel === "full";
+
+  useEffect(() => {
+    if (!protectionActive || !userId) return;
+    const draftId = quiz?.draftId;
+    const flush = () => {
+      const batch = protectionEventsRef.current.splice(0);
+      if (!batch.length) return;
+      api.quiz.recordEvents(params.id, { userId, draftId, events: batch }).catch(() => {});
+    };
+    const t = setInterval(flush, 20000);
+    return () => {
+      clearInterval(t);
+      flush();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [protectionActive, userId, params.id, quiz?.draftId]);
+
   const nextUnlockedCourse = allCourses.find((c) => c.prerequisiteCourseId === params.id);
 
   const submitQuiz = async () => {
@@ -1338,10 +1367,18 @@ export default function LearningPage() {
     if (!q) return;
     setQuiz(q);
     setAnswers(q.answers);
+    const firstOpen = q.answers.findIndex((a: number) => a == null || a < 0);
+    setCurrentQ(firstOpen < 0 ? Math.max(0, q.questions.length - 1) : firstOpen);
     // ปัดเป็นวินาทีเต็ม: backend ใหม่ส่งเวลาที่เหลือจริง (ทศนิยมนาที) ให้วิชา PDPA ที่กลับมาทำต่อ; วิชาอื่นเป็นจำนวนเต็มเหมือนเดิม
     setSecondsLeft(q.timeLimitMinutes ? Math.ceil(q.timeLimitMinutes * 60) : null);
     setTabSwitchCount(0);
     setQuizModalOpen(true);
+    // "full" level: go fullscreen right away from the click that started the
+    // exam (the browser only allows it right after a user action). If it is
+    // refused, ExamProtection shows its own "enter fullscreen" gate instead.
+    if (q.protectionLevel === "full" && !pdpaExam) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
   };
 
   const handleAnswerSelect = (displayIndex: number, choiceIndex: number) => {
@@ -2289,12 +2326,20 @@ export default function LearningPage() {
         // No backdrop onClick: a stray click outside the box used to abandon
         // the whole attempt. Closing now only happens via the X + confirm.
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <ExamProtection
+            active={protectionActive}
+            level={quiz.protectionLevel === "full" ? "full" : "light"}
+            label={`${effectiveDisplayName || "ผู้สอบ"} · ${String(userId ?? "").slice(0, 8)}`}
+            onEvent={(e) => {
+              if (protectionEventsRef.current.length < 200) protectionEventsRef.current.push(e);
+            }}
+          />
           <div
             ref={quizModalRef}
             role="dialog"
             aria-modal="true"
             aria-label={quiz.title || "แบบทดสอบท้ายรายวิชา"}
-            className="relative flex h-[85vh] w-full max-w-2xl flex-col overflow-y-auto rounded-2xl bg-white"
+            className={`relative flex h-[85vh] w-full max-w-2xl flex-col overflow-y-auto rounded-2xl bg-white${protectionActive ? " select-none" : ""}`}
           >
             <div className="sticky top-0 z-10 flex items-center justify-between border-b border-gray-100 bg-white px-5 py-3.5">
               <span className="flex items-center gap-2 text-[13.5px] font-bold text-ink">
@@ -2416,12 +2461,17 @@ export default function LearningPage() {
                       order per attempt (see quiz.service.ts's
                       buildPresentedQuestions), a shared static answer key
                       also stops lining up between two learners' attempts. */}
+                  {fullMode && (
+                    <div className="mb-2 text-[14px] text-muted">
+                      ข้อ {currentQ + 1} / {quiz.questions.length} — ข้อสอบนี้แสดงทีละข้อ เมื่อไปข้อถัดไปแล้วย้อนกลับไม่ได้
+                    </div>
+                  )}
                   <div
                     className="flex flex-col gap-4 mb-4 select-none"
                     onCopy={(e) => e.preventDefault()}
                     onContextMenu={(e) => e.preventDefault()}
                   >
-                    {quiz.questions.map((q, i) => (
+                    {quiz.questions.map((q, i) => (fullMode && i !== currentQ ? null : (
                       <div key={i} id={pdpaExam ? `pdpa-q-${i + 1}` : undefined} className="rounded-xl border border-gray-100 p-3.5">
                         <div className="text-[16px] font-semibold text-ink mb-2.5">
                           {i + 1}. {q.questionText}
@@ -2442,7 +2492,7 @@ export default function LearningPage() {
                           ))}
                         </div>
                       </div>
-                    ))}
+                    )))}
                   </div>
                   {draftSaveFailed && (
                     <div role="alert" className="text-[14px] text-red mb-3">
@@ -2470,6 +2520,18 @@ export default function LearningPage() {
                       ))}
                     </div>
                   )}
+                  {fullMode && currentQ < quiz.questions.length - 1 ? (
+                    <button
+                      onClick={() => {
+                        setCurrentQ((c) => c + 1);
+                        quizModalRef.current?.scrollTo({ top: 0 });
+                      }}
+                      disabled={answers[currentQ] == null || answers[currentQ] < 0}
+                      className="rounded-lg px-5 py-3 min-h-[44px] bg-teal text-white text-[16px] font-bold disabled:opacity-50"
+                    >
+                      ข้อถัดไป
+                    </button>
+                  ) : (
                   <button
                     onClick={() => setConfirmSubmitOpen(true)}
                     disabled={submitting || !canSubmitExam(course, answers, quiz.questions.length)}
@@ -2477,6 +2539,7 @@ export default function LearningPage() {
                   >
                     {submitting ? "กำลังส่งคำตอบ..." : "ส่งคำตอบ"}
                   </button>
+                  )}
                 </>
               )}
             </div>
