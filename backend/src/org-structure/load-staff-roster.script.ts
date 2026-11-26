@@ -54,6 +54,11 @@ export interface RosterRow {
   supervisorConfirmed: boolean;
 }
 
+// Roster sources prefix English names with Mr./Mrs./Ms./Miss; the system shows plain names.
+export function stripHonorific(name: string): string {
+  return name.replace(/^\s*(Mr|Mrs|Ms|Miss)\.?\s+/i, "").trim();
+}
+
 // Pure so it can be tested: resolves org unit and the supervisor's empId.
 export function buildRosterRows(input: RosterInput[]): { rows: RosterRow[]; warnings: string[] } {
   const warnings: string[] = [];
@@ -87,7 +92,7 @@ export function buildRosterRows(input: RosterInput[]): { rows: RosterRow[]; warn
     if (!resolveDepartment(p.department)) warnings.push(`${p.nameEn}: ฝ่าย "${p.department ?? ""}" ไม่ตรงกับฝ่ายในระบบ จะรอแอดมิน`);
     rows.push({
       empId: p.empId,
-      nameEn: p.nameEn,
+      nameEn: stripHonorific(p.nameEn),
       nameTh: p.nameTh || undefined,
       nickname: p.nickname || undefined,
       department: p.department || undefined,
@@ -95,7 +100,7 @@ export function buildRosterRows(input: RosterInput[]): { rows: RosterRow[]; warn
       position: p.position || undefined,
       orgUnitId,
       supervisorEmpId: supervisor?.empId,
-      supervisorNameEn: p.supervisorEn || undefined,
+      supervisorNameEn: p.supervisorEn ? stripHonorific(p.supervisorEn) : undefined,
       supervisorConfirmed: confirmed,
     });
   }
