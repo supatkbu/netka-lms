@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { Award, ArrowLeft, History, ShieldCheck, UserPlus, UserX, Users } from "lucide-react";
+import { Award, ArrowLeft, History, KeyRound, ShieldCheck, UserPlus, UserX, Users } from "lucide-react";
 import Link from "next/link";
 import { api, CertificateApproval, DEPARTMENTS, Department, RoleTier } from "@/lib/api";
 import { Pill } from "@/components/ui/Pill";
@@ -72,6 +72,12 @@ export default function AdminUserDetailPage() {
   const [pendingRole, setPendingRole] = useState<RoleTier | "">("");
   const [roleSaving, setRoleSaving] = useState(false);
   const [roleResult, setRoleResult] = useState<string | null>(null);
+  // Admin password reset — the temporary password is shown once and kept only
+  // in this component's memory (never persisted or logged).
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [tempPassword, setTempPassword] = useState<string | null>(null);
+  const [resetError, setResetError] = useState<string | null>(null);
   const [confirmingRole, setConfirmingRole] = useState(false);
   // Role tier this user held before any admin ever changed it via this app
   // (org_audit_logs' oldest "role" row — see PermissionsService.
@@ -300,6 +306,21 @@ export default function AdminUserDetailPage() {
       setRoleResult(`เปลี่ยนบทบาทไม่สำเร็จ: ${err.message}`);
     } finally {
       setRoleSaving(false);
+    }
+  };
+
+  const resetPassword = async () => {
+    setResetting(true);
+    setResetError(null);
+    setTempPassword(null);
+    try {
+      const res = await api.permissions.resetPassword(userId);
+      setTempPassword(res.temporaryPassword);
+      setConfirmingReset(false);
+    } catch (err: any) {
+      setResetError(`รีเซ็ตรหัสผ่านไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -647,6 +668,73 @@ export default function AdminUserDetailPage() {
             </div>
           )}
           {roleResult && <p className="text-xs text-muted mt-3">{roleResult}</p>}
+        </div>
+
+        <div className="rounded-2xl border border-gray-200 p-6 bg-white">
+          <div className="flex items-center gap-2 mb-2">
+            <KeyRound size={18} className="text-teal" />
+            <span className="text-[14px] font-bold text-ink">รีเซ็ตรหัสผ่าน</span>
+          </div>
+          <p className="text-[12px] text-muted mb-4">
+            ตั้งรหัสผ่านชั่วคราวใหม่ให้บัญชีนี้ — ผู้ใช้ต้องเปลี่ยนรหัสเมื่อ login ครั้งถัดไป (เป็นรหัสของบัญชี LMS ไม่ใช่รหัส Microsoft)
+            บทบาท ทีม และข้อมูลการเรียนไม่เปลี่ยน
+          </p>
+          {!confirmingReset ? (
+            <button
+              onClick={() => {
+                setConfirmingReset(true);
+                setTempPassword(null);
+                setResetError(null);
+              }}
+              className="rounded-lg px-4 py-2 border border-teal text-teal text-[13px] font-semibold"
+            >
+              รีเซ็ตรหัสผ่าน
+            </button>
+          ) : (
+            <div className="rounded-xl border border-teal bg-white p-4">
+              <p className="text-[13px] text-ink mb-3">
+                ยืนยันรีเซ็ตรหัสผ่านของ <strong>{userDisplayName ?? userId}</strong>? รหัสเดิมจะใช้ไม่ได้ทันที
+              </p>
+              <div className="flex gap-2">
+                <button
+                  onClick={resetPassword}
+                  disabled={resetting}
+                  className="rounded-lg px-4 py-2 bg-teal text-white text-[13px] font-semibold disabled:opacity-50"
+                >
+                  {resetting ? "กำลังรีเซ็ต..." : "ยืนยันรีเซ็ตรหัสผ่าน"}
+                </button>
+                <button
+                  onClick={() => setConfirmingReset(false)}
+                  className="rounded-lg px-4 py-2 border border-gray-200 text-[13px] font-semibold"
+                >
+                  ยกเลิก
+                </button>
+              </div>
+            </div>
+          )}
+          {tempPassword && (
+            <div className="rounded-xl border border-teal bg-white p-4 mt-3">
+              <p className="text-[12px] text-muted mb-2">รหัสผ่านชั่วคราว (แสดงครั้งเดียว ส่งให้เจ้าของบัญชีทางช่องทางส่วนตัว)</p>
+              <div className="flex items-center gap-2 flex-wrap">
+                <code className="rounded bg-gray-100 px-3 py-2 text-[14px] font-mono select-all" data-testid="temp-password">
+                  {tempPassword}
+                </code>
+                <button
+                  onClick={() => navigator.clipboard?.writeText(tempPassword).catch(() => {})}
+                  className="rounded-lg px-3 py-2 border border-gray-200 text-[12px] font-semibold"
+                >
+                  คัดลอก
+                </button>
+                <button
+                  onClick={() => setTempPassword(null)}
+                  className="rounded-lg px-3 py-2 border border-gray-200 text-[12px] font-semibold"
+                >
+                  ซ่อน
+                </button>
+              </div>
+            </div>
+          )}
+          {resetError && <p className="text-xs text-red mt-3">{resetError}</p>}
         </div>
 
         <div className="rounded-2xl border border-red p-6 bg-redbg">

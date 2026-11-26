@@ -199,6 +199,28 @@ export class KeycloakAdminClient {
   }
 
   /**
+   * Admin password reset: sets a fresh cryptographically random TEMPORARY
+   * password on an existing account (Keycloak adds UPDATE_PASSWORD, so the
+   * owner must replace it at the next login — for a Microsoft SSO first
+   * login this is the "verify existing account" password). Nothing else on
+   * the account (roles, enrollments, team, federated links) is touched.
+   * Returns the password so the calling endpoint can show it ONCE to the
+   * admin; it is never stored or logged.
+   */
+  async resetPassword(userId: string): Promise<{ temporaryPassword: string }> {
+    const token = await this.getToken();
+    const temporaryPassword = generateTemporaryPassword();
+    const res = await fetch(`${this.baseUrl}/admin/realms/${this.realm}/users/${userId}/reset-password`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "password", value: temporaryPassword, temporary: true }),
+    });
+    if (res.status === 404) throw new Error(`ไม่พบผู้ใช้ Keycloak (userId: ${userId})`);
+    if (!res.ok) throw new Error(`รีเซ็ตรหัสผ่านไม่สำเร็จ (${res.status})`);
+    return { temporaryPassword };
+  }
+
+  /**
    * Rollback path for the single-user create endpoint: if role/department/
    * org-unit provisioning fails *after* the Keycloak account already exists,
    * this removes it rather than leaving a half-provisioned account with no
