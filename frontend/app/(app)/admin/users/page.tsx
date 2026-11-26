@@ -206,28 +206,29 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="ค้นหาชื่อ / ตำแหน่ง / แผนก..."
-          className="text-[12.5px] outline-none flex-1"
+          className="text-[14px] outline-none flex-1 min-h-[36px]"
         />
       </div>
       {deletionResult && <div className="px-5 py-2 border-b border-gray-100 text-[12px] text-muted">{deletionResult}</div>}
       {loading ? (
         <div className="px-5 py-8 text-center text-[12.5px] text-muted">กำลังโหลด...</div>
       ) : (
-        <table className="w-full text-[12.5px]">
+        <div className="overflow-x-auto">
+        <table className="w-full min-w-[860px] text-[14px]">
           <thead>
             <tr className="text-left text-muted border-b border-gray-100">
-              <th className="px-5 py-2">ชื่อ</th>
-              <th className="py-2">บทบาท</th>
-              <th className="py-2">แผนก</th>
-              <th className="py-2">ตำแหน่ง</th>
-              <th className="py-2">ออนไลน์</th>
-              <th className="py-2 pr-5">การดำเนินการ</th>
+              <th className="px-5 py-3 whitespace-nowrap">ชื่อ</th>
+              <th className="py-3 pr-4 whitespace-nowrap">บทบาท</th>
+              <th className="py-3 pr-4 whitespace-nowrap">แผนก</th>
+              <th className="py-3 pr-4">ตำแหน่ง</th>
+              <th className="py-3 pr-4 whitespace-nowrap">สถานะ</th>
+              <th className="py-3 pr-5 whitespace-nowrap">การดำเนินการ</th>
             </tr>
           </thead>
           <tbody>
             {filtered.map((r) => (
               <tr key={r.userId} className="border-b border-line last:border-0">
-                <td className="px-5 py-2.5 font-semibold text-ink">
+                <td className="px-5 py-3 font-semibold text-ink">
                   {r.userDisplayName}
                   {r.deletionStatus ? (
                     <span className="ml-2">
@@ -241,11 +242,11 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
                     </span>
                   )}
                 </td>
-                <td className="py-2.5" title={r.roles && r.roles.length > 1 ? `มีหลายบทบาท: ${r.roles.map((x) => ROLE_LABEL[x]).join(", ")}` : undefined}><Pill tone="neutral">{ROLE_LABEL[r.roleTier]}</Pill>{r.roles && r.roles.length > 1 && <span className="ml-1 text-[10.5px] text-muted">+{r.roles.length - 1}</span>}</td>
-                <td className="py-2.5 text-muted">{r.department ?? "-"}</td>
-                <td className="py-2.5 text-muted">{r.position ?? "-"}</td>
-                <td className="py-2.5">
-                  <span className="inline-flex items-center gap-1.5">
+                <td className="py-3 pr-4 whitespace-nowrap" title={r.roles && r.roles.length > 1 ? `มีหลายบทบาท: ${r.roles.map((x) => ROLE_LABEL[x]).join(", ")}` : undefined}><Pill tone="neutral">{ROLE_LABEL[r.roleTier]}</Pill>{r.roles && r.roles.length > 1 && <span className="ml-1 text-[12px] text-muted">+{r.roles.length - 1}</span>}</td>
+                <td className="py-3 pr-4 text-muted whitespace-nowrap">{r.department ?? "-"}</td>
+                <td className="py-3 pr-4 text-muted">{r.position ?? "-"}</td>
+                <td className="py-3 pr-4 whitespace-nowrap">
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                     <span
                       className={`inline-block w-2 h-2 rounded-full ${r.online ? "bg-ok" : "bg-gray-300"}`}
                       aria-hidden="true"
@@ -255,16 +256,16 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
                     </span>
                   </span>
                 </td>
-                <td className="py-2.5 pr-5">
+                <td className="py-3 pr-5 whitespace-nowrap">
                   <div className="flex items-center gap-3">
-                    <Link href={`/admin/users/${r.userId}`} className="text-[11.5px] font-semibold text-teal">
+                    <Link href={`/admin/users/${r.userId}`} className="inline-flex min-h-[36px] items-center text-[14px] font-semibold text-teal hover:underline">
                       แก้ไข
                     </Link>
                     {r.deletionStatus ? (
                       <button
                         onClick={() => void cancelDeletion(r)}
                         disabled={deletionActionUserId === r.userId || r.deletionStatus === "processing"}
-                        className="text-[11.5px] font-semibold text-amber disabled:opacity-50"
+                        className="min-h-[36px] text-[14px] font-semibold text-amber disabled:opacity-50"
                       >
                         {r.deletionStatus === "processing" ? "กำลังลบ" : "ยกเลิกการลบ"}
                       </button>
@@ -286,6 +287,7 @@ function UserDirectory({ refreshKey }: { refreshKey: number }) {
             )}
           </tbody>
         </table>
+        </div>
       )}
       {confirmDialog}
     </div>
@@ -332,7 +334,7 @@ export default function AdminUsersPage() {
 
       <UserDirectory refreshKey={directoryRefreshKey} />
 
-      <div className="flex gap-2 mb-8">
+      <div className="flex flex-col sm:flex-row gap-2 mb-8">
         {TABS.map((t) => (
           <button
             key={t.key}
@@ -341,8 +343,8 @@ export default function AdminUsersPage() {
             style={{ borderColor: tab === t.key ? "rgb(var(--c-amber))" : "rgb(var(--c-line))", background: tab === t.key ? "rgb(var(--c-amberbg))" : "rgb(var(--c-card))" }}
           >
             <t.icon size={19} className="mx-auto mb-2" color={tab === t.key ? "rgb(var(--c-amber))" : "rgb(var(--c-ok))"} />
-            <div className="text-[11.5px] font-bold text-ink">{t.label}</div>
-            <div className="text-[9.5px] text-muted mt-0.5">{t.desc}</div>
+            <div className="text-[14px] font-bold text-ink">{t.label}</div>
+            <div className="text-[12px] text-muted mt-0.5">{t.desc}</div>
           </button>
         ))}
       </div>
