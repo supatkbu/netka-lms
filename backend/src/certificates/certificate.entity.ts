@@ -48,7 +48,7 @@ export class Certificate {
   @CreateDateColumn()
   issuedAt: Date;
 
-  // Fixed at issuance (issuedAt + 6 months) rather than computed fresh on
+  // Fixed at issuance (issuedAt + 1 year) rather than computed fresh on
   // every render — if the validity period rule ever changes later, already-
   // issued certificates keep the expiry they were actually granted instead
   // of silently shifting.

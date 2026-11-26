@@ -111,7 +111,9 @@ export default function CertificatesPage() {
     try {
       const blob = await api.certificates.downloadPdf(certificateId);
       const blobUrl = URL.createObjectURL(blob);
-      window.open(blobUrl, "_blank");
+      // "#zoom=page-fit" makes the browser's PDF viewer show the whole
+      // landscape page in the window instead of its default zoom.
+      window.open(`${blobUrl}#zoom=page-fit&navpanes=0`, "_blank");
       setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
     } catch (err: any) {
       setDownloadError(err.message);
