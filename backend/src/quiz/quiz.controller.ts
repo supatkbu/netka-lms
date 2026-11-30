@@ -4,6 +4,10 @@ import { Type } from "class-transformer";
 import { QuizService } from "./quiz.service";
 import { Roles } from "../auth/roles.guard";
 import { EnrollmentsService } from "../enrollments/enrollments.service";
+import { DepartmentService } from "../department/department.service";
+
+const DEPARTMENT_RESTRICTED_EXAM_COURSE_IDS = new Set(["157", "158"]);
+const EXAM_ALLOWED_DEPARTMENTS = new Set(["Solution", "Sales&Business"]);
 
 const QUESTION_TYPES = ["Multiple Choice", "True/False", "Scenario"];
 const DIFFICULTIES = ["easy", "medium", "hard"];
@@ -238,7 +242,8 @@ export class QuizAttemptsController {
 export class QuizController {
   constructor(
     private readonly service: QuizService,
-    private readonly enrollments: EnrollmentsService
+    private readonly enrollments: EnrollmentsService,
+    private readonly departments: DepartmentService
   ) {}
 
   // Deployment-scoped lock: stable course IDs survive shortname changes.
@@ -265,6 +270,12 @@ export class QuizController {
     }
     if (!isAdmin && !(await this.enrollments.isEnrolled(userId, courseId))) {
       throw new ForbiddenException("ต้องลงทะเบียนเรียนรายวิชานี้ก่อนทำแบบทดสอบ");
+    }
+    if (!isAdmin && DEPARTMENT_RESTRICTED_EXAM_COURSE_IDS.has(courseId)) {
+      const membership = await this.departments.getUserDepartment(userId);
+      if (!membership || !EXAM_ALLOWED_DEPARTMENTS.has(membership.department)) {
+        throw new ForbiddenException("แบบทดสอบนี้เปิดให้เฉพาะพนักงานแผนก Solution (SO) และ Sales&Business (Presales) เท่านั้น");
+      }
     }
   }
 

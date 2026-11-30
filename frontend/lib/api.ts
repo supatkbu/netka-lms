@@ -1043,6 +1043,7 @@ export interface QuizAttemptDetail {
   passed: boolean;
   attemptedAt: string;
   detailAvailable: boolean;
+  skillBreakdown: { skill: string; subSkill: string; correct: boolean; weight?: number }[] | null;
   items: {
     no: number;
     questionText: string;
@@ -1052,6 +1053,32 @@ export interface QuizAttemptDetail {
     correct: boolean;
     points: number;
   }[];
+}
+
+export interface SkillAssessmentQuery {
+  courseId: string;
+  from?: string;
+  to?: string;
+  search?: string;
+  result?: "passed" | "failed";
+  skillStatus?: "strong" | "partial" | "gap" | "insufficient";
+}
+
+export interface SkillAssessmentCourseOption {
+  courseId: string;
+  code?: string;
+  title: string;
+  attemptCount: number;
+  evidenceAttemptCount: number;
+  evidenceAvailable: boolean;
+}
+
+export interface SkillAssessmentResponse {
+  course: { courseId: string; code?: string; title: string };
+  summary: { peopleAttempted: number; passed: number; failed: number; passRate: number; gaps: number };
+  learners: Array<{ quizAttemptId: string; userId: string; employeeName: string; email?: string; score: number; passed: boolean; attemptedAt: string; tabSwitchCount: number | null; evidenceAvailable: boolean; evidence: import("./skill-assessment").SkillEvidenceGroup[]; counts: Record<"strong" | "partial" | "gap" | "insufficient", number> }>;
+  skills: Array<{ skill: string; subSkill: string; learnersAssessed: number; averagePercentage: number; strong: number; partial: number; gap: number; insufficient: number; gapRate: number }>;
+  attemptsByUser: Record<string, Array<QuizAttemptRecord & { skillBreakdown: { skill: string; subSkill: string; correct: boolean; weight?: number }[] | null; evidence: import("./skill-assessment").SkillEvidenceGroup[] }>>;
 }
 
 export interface QuizAttemptRecord {
@@ -2671,6 +2698,11 @@ export const api = {
   learningResults: {
     list: (query: LearningResultsQuery) => request<LearningResultsResponse>(`/admin/learning-results${toQueryString(query)}`),
     exportXlsx: (query: LearningResultsQuery) => requestBlob(`/admin/learning-results/export${toQueryString(query)}`),
+  },
+  skillAssessments: {
+    courses: () => request<SkillAssessmentCourseOption[]>(`/admin/skill-assessments/courses`),
+    get: (query: SkillAssessmentQuery) => request<SkillAssessmentResponse>(`/admin/skill-assessments${toQueryString(query)}`),
+    exportXlsx: (query: SkillAssessmentQuery) => requestBlob(`/admin/skill-assessments/export${toQueryString(query)}`),
   },
   analytics: {
     get: (query: AnalyticsQuery) => request<AdminAnalytics>(`/admin/analytics${toQueryString(query)}`),

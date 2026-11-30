@@ -13,6 +13,8 @@ import {
   QuizEventRecord,
   QuizAttemptRecord,
 } from "@/lib/api";
+import { AttemptSkillEvidence } from "@/components/skills/AttemptSkillEvidence";
+import { groupAttemptEvidence } from "@/lib/skill-assessment";
 import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 const STATUS_OPTIONS: { value: LearningStatus; label: string }[] = [
@@ -164,6 +166,7 @@ function AttemptDetailModal({ userId, courseId, title, name, onClose }: { userId
             <span>{detail.tabSwitchCount == null ? "ไม่มีข้อมูลบันทึก" : `${detail.tabSwitchCount} ครั้ง`}</span>
           </div>
         )}
+        {detail && <div className="mb-4"><AttemptSkillEvidence groups={groupAttemptEvidence(detail.skillBreakdown)} /></div>}
         {detail && !detail.detailAvailable && (
           <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">การสอบครั้งนี้ทำก่อนเริ่มเก็บคำตอบรายข้อ จึงไม่มีรายละเอียดรายข้อ</p>
         )}

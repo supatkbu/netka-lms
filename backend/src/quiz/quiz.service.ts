@@ -787,6 +787,7 @@ export class QuizService {
       passed: a.passed,
       attemptedAt: a.attemptedAt,
       tabSwitchCount: a.tabSwitchCount ?? null,
+      skillBreakdown: a.skillBreakdown ?? null,
       detailAvailable: !!a.answerDetail,
       items: a.answerDetail ?? [],
     };

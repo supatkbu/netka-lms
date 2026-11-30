@@ -1,4 +1,4 @@
-import { Controller, Get, Injectable, Module, Query, Res } from "@nestjs/common";
+import { BadRequestException, Controller, Get, Injectable, Module, Query, Res } from "@nestjs/common";
 import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
 import { Response } from "express";
 import { Repository } from "typeorm";
@@ -21,6 +21,7 @@ import { KeycloakAdminModule } from "../common/keycloak/keycloak-admin.module";
 import { KeycloakAdminClient, KeycloakUser, displayName } from "../common/keycloak/keycloak-admin.client";
 import { EXCLUDED_ANALYTICS_USER_IDS } from "../common/excluded-analytics-users";
 import { attemptCounts, attemptPassRate } from "../common/exam-metrics";
+import { SkillAssessmentQuery, SkillAssessmentService } from "./skill-assessment.service";
 
 const LEARNING_STATUSES = ["in-progress", "passed", "overdue", "withdrawn"] as const;
 const EXAM_RESULTS = ["passed", "failed", "not-attempted"] as const;
@@ -451,6 +452,38 @@ export class LearningReportController {
   }
 }
 
+@Controller("admin/skill-assessments")
+export class SkillAssessmentController {
+  constructor(private readonly service: SkillAssessmentService) {}
+
+  private query(courseId?: string, from?: string, to?: string, search?: string, result?: "passed" | "failed", skillStatus?: any): SkillAssessmentQuery {
+    if (!courseId) throw new BadRequestException("courseId is required");
+    return { courseId, from, to, search, result, skillStatus };
+  }
+
+  @Get("courses")
+  @Roles("admin")
+  courses() {
+    return this.service.listCourses();
+  }
+
+  @Get()
+  @Roles("admin")
+  list(@Query("courseId") courseId?: string, @Query("from") from?: string, @Query("to") to?: string, @Query("search") search?: string, @Query("result") result?: "passed" | "failed", @Query("skillStatus") skillStatus?: any) {
+    return this.service.getReport(this.query(courseId, from, to, search, result, skillStatus));
+  }
+
+  @Get("export")
+  @Roles("admin")
+  async export(@Res() res: Response, @Query("courseId") courseId?: string, @Query("from") from?: string, @Query("to") to?: string, @Query("search") search?: string, @Query("result") result?: "passed" | "failed", @Query("skillStatus") skillStatus?: any) {
+    const workbook = await this.service.buildWorkbook(this.query(courseId, from, to, search, result, skillStatus));
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", `attachment; filename="skill-assessment-${courseId}.xlsx"`);
+    await workbook.xlsx.write(res);
+    res.end();
+  }
+}
+
 @Module({
   imports: [
     TypeOrmModule.forFeature([Enrollment, QuizAttempt, Quiz, Certificate, Chapter, Lesson, LessonProgress, QuizAttemptEvent]),
@@ -458,7 +491,7 @@ export class LearningReportController {
     DepartmentModule,
     KeycloakAdminModule,
   ],
-  controllers: [LearningReportController],
-  providers: [LearningReportService],
+  controllers: [LearningReportController, SkillAssessmentController],
+  providers: [LearningReportService, SkillAssessmentService],
 })
 export class LearningReportModule {}

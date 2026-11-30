@@ -105,6 +105,7 @@ export const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
         { href: "/admin/skill-targets", label: "ตั้ง Target Level ทักษะ", icon: Target },
         { href: "/admin/skill-mapping", label: "Skill Mapping", icon: Sliders },
         { href: "/admin/skill-workspace", label: "Skill Workspace", icon: Sparkles },
+        { href: "/admin/so-skill-assessment", label: "ผลทักษะ", icon: FileBarChart },
       ],
     },
     {

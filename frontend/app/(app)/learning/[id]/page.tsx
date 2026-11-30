@@ -26,7 +26,8 @@ import {
   isVideoWatched,
   pickExamHostLessonId,
 } from "@/lib/lessonGating";
-import { isPdpaExamCourse, isPdpaQuizOnlyCourse } from "@/lib/pdpaExamCourse";
+import { isPdpaExamCourse } from "@/lib/pdpaExamCourse";
+import { getLearningPageMode } from "@/lib/learningPageMode";
 import {
   PDPA_EXAM_ALREADY_TAKEN_NOTICE,
   PDPA_EXAM_ONE_TIME_NOTICE,
@@ -482,12 +483,13 @@ export default function LearningPage() {
 
   // A Quiz Lesson is the assessment gateway, not its own prerequisite.
   const quizPrerequisiteLessons = allLessons.filter((lesson) => lesson.type !== "Quiz");
-  // OR แบบแคบ: วิชาแบบทดสอบ PDPA ประจำปี 2569 มีแต่บท Quiz จึงไม่มี prerequisite ให้ครบ
-  // (isPdpaQuizOnlyCourse เทียบ Moodle shortname ตรงตัว fail-closed) วิชาอื่นผลเท่าเดิม
+  const quizOnlyCourse = getLearningPageMode(allLessons) === "exam-first";
+  // Quiz-only courses have no learning prerequisite; missing/empty lesson data
+  // fails closed in getLearningPageMode and keeps the normal course flow.
   const quizPrerequisitesComplete =
     (quizPrerequisiteLessons.length > 0 &&
       quizPrerequisiteLessons.every((lesson) => completedLessonIds.includes(lesson.lessonId))) ||
-    isPdpaQuizOnlyCourse(course, allLessons);
+    quizOnlyCourse;
   // วิชาแบบทดสอบ PDPA เท่านั้น: สอบครั้งเดียว + ตอบครบทุกข้อ (วิชาอื่นเป็น false ทุกจุดที่ใช้)
   const pdpaExam = isPdpaExamCourse(course);
 
@@ -1498,7 +1500,7 @@ export default function LearningPage() {
         )}
         {selfResetError && <div className="text-[12px] text-red mb-4">รีเซ็ตไม่สำเร็จ: {selfResetError}</div>}
 
-        {chapters.length > 0 && selectedChapterId && (
+        {!quizOnlyCourse && chapters.length > 0 && selectedChapterId && (
           <div className="mb-3">
             <div className="flex items-center justify-between mb-2">
               <div className="text-[14px] font-semibold text-ink">{selectedChapterObj?.title}</div>
@@ -1828,11 +1830,13 @@ export default function LearningPage() {
           <div className="rounded-2xl border border-gray-200 mb-4 overflow-hidden">
             <div className="flex border-b border-gray-100">
               {(
-                [
-                  { key: "overview", label: "ภาพรวม", icon: BookOpen },
-                  { key: "docs", label: `เอกสารประกอบ${otherFiles.length > 0 ? ` (${otherFiles.length})` : ""}`, icon: FileText },
-                  { key: "notes", label: "โน้ตของฉัน", icon: NotebookPen },
-                ] as const
+                quizOnlyCourse
+                  ? ([{ key: "overview", label: "ภาพรวมแบบทดสอบ", icon: ClipboardCheck }] as const)
+                  : ([
+                      { key: "overview", label: "ภาพรวม", icon: BookOpen },
+                      { key: "docs", label: `เอกสารประกอบ${otherFiles.length > 0 ? ` (${otherFiles.length})` : ""}`, icon: FileText },
+                      { key: "notes", label: "โน้ตของฉัน", icon: NotebookPen },
+                    ] as const)
               ).map((tab) => (
                 <button
                   key={tab.key}
@@ -1870,6 +1874,18 @@ export default function LearningPage() {
                       </ul>
                     </div>
                   )}
+                  {quizOnlyCourse && !pdpaExam && quiz && (
+                    <div className="rounded-xl bg-tealbg px-4 py-3" data-testid="quiz-only-exam-overview">
+                      <div className="text-[14px] font-bold text-ink">{quiz.title ?? course?.title ?? "แบบทดสอบ"}</div>
+                      <div className="text-[12.5px] text-muted mb-2">พร้อมเริ่มทำแบบทดสอบได้ทันที โดยไม่มีบทเรียนก่อนสอบ</div>
+                      <dl className="grid grid-cols-[170px_1fr] gap-x-3 gap-y-1.5 text-[12.5px] text-ink">
+                        <div className="contents"><dt className="font-bold text-teal">จำนวนข้อ</dt><dd>{quiz.questions.length} ข้อ</dd></div>
+                        <div className="contents"><dt className="font-bold text-teal">เวลาทำแบบทดสอบ</dt><dd>{quiz.timeLimitMinutes ? `${quiz.timeLimitMinutes} นาที` : "ไม่จำกัดเวลา"}</dd></div>
+                        <div className="contents"><dt className="font-bold text-teal">เกณฑ์ผ่าน</dt><dd>{quiz.passScore}%</dd></div>
+                        <div className="contents"><dt className="font-bold text-teal">จำนวนครั้ง</dt><dd>{quiz.maxAttempts ? `${quiz.maxAttempts} ครั้ง` : "ทำซ้ำได้"}</dd></div>
+                      </dl>
+                    </div>
+                  )}
                   {selectedChapterObj?.objective && (
                     <div className="rounded-xl bg-tealbg px-4 py-3">
                       <div className="flex items-center gap-1.5 text-[12px] font-bold text-teal mb-1.5">
@@ -1897,7 +1913,7 @@ export default function LearningPage() {
                       </ul>
                     </div>
                   )}
-                  {!pdpaExam && !selectedChapterObj?.objective && !primaryVideo?.description && (
+                  {!quizOnlyCourse && !pdpaExam && !selectedChapterObj?.objective && !primaryVideo?.description && (
                     <p className="text-[12.5px] text-muted">ยังไม่มีคำอธิบายเพิ่มเติมสำหรับบทเรียนนี้</p>
                   )}
                 </div>
@@ -1976,12 +1992,12 @@ export default function LearningPage() {
             Quiz/Exam ด้านล่าง) แสดงต่อจากเนื้อหาหลักของ Lesson ที่กำลังดูอยู่
             เสมอเมื่อมีข้อมูลจริง (ไม่ผูกกับ allChaptersComplete/completion
             เหมือนแบบทดสอบท้ายรายวิชา) — self-check ไม่มีคะแนน ไม่บังคับ */}
-        {selectedLessonId && <KnowledgeCheckPanel lessonId={selectedLessonId} />}
+        {!quizOnlyCourse && selectedLessonId && <KnowledgeCheckPanel lessonId={selectedLessonId} />}
 
         {/* บทเรียนก่อนหน้า / ถัดไป — ใช้กติกาล็อกเดียวกับ sidebar ทุกประการ
             (isLessonLocked/isChapterLocked) ปุ่มจะไม่มีทางพาไปยังเนื้อหาที่
             sidebar เองยังล็อกอยู่ */}
-        {selectedLesson && (
+        {!quizOnlyCourse && selectedLesson && (
           <div className="rounded-2xl border border-gray-200 px-4 py-3 mb-4 flex flex-wrap items-center justify-between gap-3">
             <button
               onClick={() => prevLessonInChapter && setSelectedLessonId(prevLessonInChapter.lessonId)}
@@ -2058,7 +2074,7 @@ export default function LearningPage() {
               <span className="text-[13.5px] font-bold text-ink">แบบทดสอบท้ายรายวิชา</span>
             </div>
             <p className="text-[12px] text-muted mb-3">
-              เรียนครบทุกบทเรียนแล้ว — ทำแบบทดสอบเพื่อผ่านรายวิชานี้ (เกณฑ์ผ่าน {quiz.passScore}%)
+              {quizOnlyCourse ? "พร้อมทำแบบทดสอบได้ทันที" : "เรียนครบทุกบทเรียนแล้ว — ทำแบบทดสอบเพื่อผ่านรายวิชานี้"} (เกณฑ์ผ่าน {quiz.passScore}%)
               {pdpaExam ? (
                 <> · {PDPA_EXAM_ONE_TIME_NOTICE}</>
               ) : (
@@ -2156,7 +2172,7 @@ export default function LearningPage() {
           accordion content/behavior as before (see the "Section header"
           comment inside), just relocated: border-r -> border-l since it's
           now the trailing column. */}
-      {chapters.length > 0 && (
+      {!quizOnlyCourse && chapters.length > 0 && (
         <div className="w-80 border-l border-gray-200 bg-white overflow-y-auto shrink-0">
           {/* "กำหนดวันครบกำหนดของใบรับรอง" widget — only renders once we have
               a real enrollment row to store the date on (self-service, see

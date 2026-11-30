@@ -9,4 +9,12 @@ describe("Quiz attempt detail: tab switches", () => {
     expect(result.tabSwitchCount).toBe(count ?? null);
     expect(result.detailAvailable).toBe(false);
   });
+
+  it("returns the immutable stored skill breakdown to an admin detail request", async () => {
+    const skillBreakdown = [{ skill: "Network", subSkill: "DNS", correct: true, weight: 1 }];
+    const attempt = { quizAttemptId: "a1", userId: "u1", courseId: "158", score: 80, passed: true, attemptedAt: new Date(), tabSwitchCount: 0, answerDetail: [], skillBreakdown };
+    const attemptRepo = { findOneBy: jest.fn().mockResolvedValue(attempt) };
+    const result = await QuizService.prototype.getAttemptDetail.call({ attemptRepo }, "a1");
+    expect(result.skillBreakdown).toEqual(skillBreakdown);
+  });
 });

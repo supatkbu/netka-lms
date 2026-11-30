@@ -17,7 +17,11 @@ describe("QuizController course-specific admin-only lock", () => {
       abandonDraft: async () => { writes++; return { abandoned: true }; },
       submit: async () => { writes++; return { score: 100 }; },
     };
-    const controller = new QuizController(service as any, { isEnrolled: async () => true } as any);
+    const controller = new QuizController(
+      service as any,
+      { isEnrolled: async () => true } as any,
+      { getUserDepartment: async () => ({ department: "Solution" }) } as any
+    );
     const req = { user: { sub: "u", roles } };
     const dto = { userId: "u", questionIndex: 0, choiceIndex: 0, answers: [0], userDisplayName: "U", courseTitle: "T", enrollmentId: "e" };
     return { controller, req, dto, writes: () => writes };

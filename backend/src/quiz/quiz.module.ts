@@ -19,6 +19,7 @@ import { NotificationsModule } from "../notifications/notifications.module";
 // PracticalModule, which this module also imports, so the reverse import
 // would be circular).
 import { ManagerCourseEvaluation } from "../progress/manager-course-evaluation.entity";
+import { DepartmentModule } from "../department/department.module";
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { ManagerCourseEvaluation } from "../progress/manager-course-evaluation.e
     KeycloakAdminModule,
     PracticalModule,
     NotificationsModule,
+    DepartmentModule,
   ],
   controllers: [QuizController, QuizAttemptsController],
   providers: [QuizService],
