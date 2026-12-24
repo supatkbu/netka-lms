@@ -64,15 +64,15 @@ export class SystemSettingsController {
     return this.service.get();
   }
 
+  // null = ตรวจไม่ได้ (Keycloak admin ล้มเหลว) ให้ frontend ซ่อนปุ่มไว้ก่อน ไม่ fail-open
   @Get("my-login")
-  async myLogin(@Req() req: any): Promise<{ identityProviders: string[] }> {
+  async myLogin(@Req() req: any): Promise<{ identityProviders: string[] | null; hasPassword: boolean | null }> {
     const userId: string | undefined = req.user?.sub;
-    if (!userId) return { identityProviders: [] };
+    if (!userId) return { identityProviders: null, hasPassword: null };
     try {
-      const links = await this.keycloak.getUserFederatedIdentities(userId);
-      return { identityProviders: links.map((l) => l.identityProvider) };
+      return await this.keycloak.getUserLoginMethods(userId);
     } catch {
-      return { identityProviders: [] };
+      return { identityProviders: null, hasPassword: null };
     }
   }
 

@@ -138,6 +138,31 @@ export class KeycloakAdminClient {
     return (await res.json()) as { identityProvider: string; userId: string; userName: string }[];
   }
 
+  /**
+   * How this user can sign in: linked identity providers (e.g. "microsoft")
+   * and whether a Keycloak password credential exists. Unlike
+   * getUserFederatedIdentities this throws on any non-OK response, so a
+   * caller can tell "no links" apart from "could not check" (2FA setup must
+   * not fail open for Microsoft-only accounts).
+   */
+  async getUserLoginMethods(userId: string): Promise<{ identityProviders: string[]; hasPassword: boolean }> {
+    const token = await this.getToken();
+    const headers = { Authorization: `Bearer ${token}` };
+    const base = `${this.baseUrl}/admin/realms/${this.realm}/users/${encodeURIComponent(userId)}`;
+    const [linksRes, credsRes] = await Promise.all([
+      fetch(`${base}/federated-identity`, { headers }),
+      fetch(`${base}/credentials`, { headers }),
+    ]);
+    if (!linksRes.ok) throw new Error(`Keycloak federated-identity lookup failed (${linksRes.status})`);
+    if (!credsRes.ok) throw new Error(`Keycloak credentials lookup failed (${credsRes.status})`);
+    const links = (await linksRes.json()) as { identityProvider: string }[];
+    const creds = (await credsRes.json()) as { type?: string }[];
+    return {
+      identityProviders: links.map((l) => l.identityProvider),
+      hasPassword: creds.some((c) => c.type === "password"),
+    };
+  }
+
   /** Users holding a given realm role (e.g. "manager") — real role membership, not a guess. */
   async listUsersWithRole(role: string): Promise<KeycloakUser[]> {
     return this.fetchAllPages(`/roles/${role}/users`);

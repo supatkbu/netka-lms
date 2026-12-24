@@ -48,14 +48,22 @@ export default function AccountSettingsPage() {
   const [supervisor, setSupervisor] = useState<string | undefined>();
   const [prefs, setPrefs] = useState<NotificationPreferences>(DEFAULT_PREFS);
   const [otpSetupEnabled, setOtpSetupEnabled] = useState(true);
-  const [identityProviders, setIdentityProviders] = useState<string[]>([]);
+  // undefined = still loading, null = server could not check: both keep the 2FA setup button hidden
+  const [identityProviders, setIdentityProviders] = useState<string[] | null | undefined>(undefined);
+  const [hasPassword, setHasPassword] = useState<boolean | null | undefined>(undefined);
 
   useEffect(() => {
     api.systemSettings.get().then((s) => setOtpSetupEnabled(s.otpSetupEnabled));
     api.systemSettings
       .myLogin()
-      .then((r) => setIdentityProviders(r.identityProviders))
-      .catch(() => {});
+      .then((r) => {
+        setIdentityProviders(r.identityProviders);
+        setHasPassword(r.hasPassword);
+      })
+      .catch(() => {
+        setIdentityProviders(null);
+        setHasPassword(null);
+      });
   }, []);
 
   useEffect(() => {
@@ -144,6 +152,7 @@ export default function AccountSettingsPage() {
         accountConsoleUrl={accountConsoleUrl}
         otpSetupEnabled={otpSetupEnabled}
         identityProviders={identityProviders}
+        hasPassword={hasPassword}
       />
       <NotificationSettingsCard prefs={prefs} onChange={updatePrefs} />
     </div>

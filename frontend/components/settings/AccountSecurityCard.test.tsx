@@ -28,6 +28,25 @@ describe("AccountSecurityCard", () => {
     expect(screen.getByRole("link", { name: /ยกเลิกการใช้ OTP/ }).getAttribute("href")).toBe(`${URL}/account-security/signing-in`);
   });
 
+  it("keeps the setup button hidden while the login method is unknown", () => {
+    const { rerender } = render(<AccountSecurityCard accountConsoleUrl={URL} otpSetupEnabled />);
+    expect(screen.queryByRole("button", { name: "ตั้งค่า 2FA" })).toBeNull();
+    rerender(<AccountSecurityCard accountConsoleUrl={URL} otpSetupEnabled identityProviders={null} hasPassword={null} />);
+    expect(screen.queryByRole("button", { name: "ตั้งค่า 2FA" })).toBeNull();
+  });
+
+  it("shows the setup button and the Microsoft note for Microsoft accounts that also have a password", () => {
+    render(<AccountSecurityCard accountConsoleUrl={URL} otpSetupEnabled identityProviders={["microsoft"]} hasPassword />);
+    expect(screen.getByRole("button", { name: "ตั้งค่า 2FA" })).toBeTruthy();
+    expect(screen.getByText(/บัญชีนี้มีรหัสผ่านของระบบด้วย/)).toBeTruthy();
+  });
+
+  it("hides the setup button for Microsoft-only accounts (no password)", () => {
+    render(<AccountSecurityCard accountConsoleUrl={URL} otpSetupEnabled identityProviders={["microsoft"]} hasPassword={false} />);
+    expect(screen.queryByRole("button", { name: "ตั้งค่า 2FA" })).toBeNull();
+    expect(screen.queryByText(/บัญชีนี้มีรหัสผ่านของระบบด้วย/)).toBeNull();
+  });
+
   it("hides the setup button when the admin toggle is off", () => {
     render(<AccountSecurityCard accountConsoleUrl={URL} otpSetupEnabled={false} identityProviders={[]} />);
     expect(screen.queryByRole("button", { name: "ตั้งค่า 2FA" })).toBeNull();

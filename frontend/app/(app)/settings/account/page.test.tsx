@@ -31,7 +31,7 @@ vi.mock("@/lib/api", () => ({
       getPreferences: (...args: unknown[]) => mocks.getPreferences(...args),
       updatePreferences: (...args: unknown[]) => mocks.updatePreferences(...args),
     },
-    systemSettings: { get: () => mocks.systemSettingsGet(), myLogin: () => Promise.resolve({ identityProviders: [] }) },
+    systemSettings: { get: () => mocks.systemSettingsGet(), myLogin: () => Promise.resolve({ identityProviders: [], hasPassword: true }) },
   },
 }));
 // Stubbed so this test asserts on the real prop it receives (the id this

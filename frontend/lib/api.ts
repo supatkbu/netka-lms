@@ -3570,7 +3570,9 @@ export const api = {
   systemSettings: {
     get: () => request<SystemSettings>("/system-settings"),
     // Identity providers (e.g. "microsoft") linked to the signed-in account.
-    myLogin: () => request<{ identityProviders: string[] }>("/system-settings/my-login"),
+    // null = the server could not check (Keycloak admin lookup failed).
+    myLogin: () =>
+      request<{ identityProviders: string[] | null; hasPassword: boolean | null }>("/system-settings/my-login"),
     update: (data: {
       orgName?: string;
       orgLogoUrl?: string;
