@@ -22,6 +22,12 @@ describe("AccountSecurityCard", () => {
     );
   });
 
+  it("links to the Keycloak 25 account-console routes", () => {
+    render(<AccountSecurityCard accountConsoleUrl={URL} otpSetupEnabled identityProviders={[]} />);
+    expect(screen.getByRole("link", { name: /ดูอุปกรณ์/ }).getAttribute("href")).toBe(`${URL}/account-security/device-activity`);
+    expect(screen.getByRole("link", { name: /ยกเลิกการใช้ OTP/ }).getAttribute("href")).toBe(`${URL}/account-security/signing-in`);
+  });
+
   it("hides the setup button when the admin toggle is off", () => {
     render(<AccountSecurityCard accountConsoleUrl={URL} otpSetupEnabled={false} identityProviders={[]} />);
     expect(screen.queryByRole("button", { name: "ตั้งค่า 2FA" })).toBeNull();

@@ -60,7 +60,7 @@ export function AccountSecurityCard({ accountConsoleUrl, otpSetupEnabled, identi
             </button>
           )}
           <a
-            href={`${accountConsoleUrl}/#/security/device-activity`}
+            href={`${accountConsoleUrl}/account-security/device-activity`}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 border border-gray-300 text-gray-700 text-[12.5px] font-semibold"
@@ -75,7 +75,7 @@ export function AccountSecurityCard({ accountConsoleUrl, otpSetupEnabled, identi
               already a real, safe, self-service action (same reasoning as the
               device-activity link above: don't fabricate a parallel control here). */}
           <a
-            href={`${accountConsoleUrl}/#/security/signing-in`}
+            href={`${accountConsoleUrl}/account-security/signing-in`}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 border border-gray-300 text-gray-700 text-[12.5px] font-semibold"
