@@ -23,7 +23,15 @@ const DEFAULT_PREFS: NotificationPreferences = { newCourseAssigned: true, discus
 
 export default function AccountSettingsPage() {
   const { data: session } = useSession();
-  const accountConsoleUrl = KEYCLOAK_ISSUER ? `${KEYCLOAK_ISSUER}/account` : undefined;
+  const [accountConsoleUrl, setAccountConsoleUrl] = useState<string | undefined>(
+    KEYCLOAK_ISSUER && !KEYCLOAK_ISSUER.includes("localhost") ? `${KEYCLOAK_ISSUER}/account` : undefined,
+  );
+  useEffect(() => {
+    fetch("/api/keycloak-account")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d?.accountConsoleUrl) setAccountConsoleUrl(d.accountConsoleUrl); })
+      .catch(() => {});
+  }, []);
 
   // Department/position/supervisor, external learning, and notification
   // preferences follow whichever user is being viewed right now (same
