@@ -3569,6 +3569,8 @@ export const api = {
   },
   systemSettings: {
     get: () => request<SystemSettings>("/system-settings"),
+    // Identity providers (e.g. "microsoft") linked to the signed-in account.
+    myLogin: () => request<{ identityProviders: string[] }>("/system-settings/my-login"),
     update: (data: {
       orgName?: string;
       orgLogoUrl?: string;

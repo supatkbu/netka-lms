@@ -48,9 +48,14 @@ export default function AccountSettingsPage() {
   const [supervisor, setSupervisor] = useState<string | undefined>();
   const [prefs, setPrefs] = useState<NotificationPreferences>(DEFAULT_PREFS);
   const [otpSetupEnabled, setOtpSetupEnabled] = useState(true);
+  const [identityProviders, setIdentityProviders] = useState<string[]>([]);
 
   useEffect(() => {
     api.systemSettings.get().then((s) => setOtpSetupEnabled(s.otpSetupEnabled));
+    api.systemSettings
+      .myLogin()
+      .then((r) => setIdentityProviders(r.identityProviders))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -135,7 +140,11 @@ export default function AccountSettingsPage() {
 
       <EmployeeInfoCard department={department} position={position} supervisor={supervisor} />
       {userId && <ExternalLearningCard userId={userId} />}
-      <AccountSecurityCard accountConsoleUrl={accountConsoleUrl} otpSetupEnabled={otpSetupEnabled} />
+      <AccountSecurityCard
+        accountConsoleUrl={accountConsoleUrl}
+        otpSetupEnabled={otpSetupEnabled}
+        identityProviders={identityProviders}
+      />
       <NotificationSettingsCard prefs={prefs} onChange={updatePrefs} />
     </div>
   );

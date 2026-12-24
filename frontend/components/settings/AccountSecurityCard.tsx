@@ -9,6 +9,11 @@ export type AccountSecurityCardProps = {
   // TOTP — see the comment on that entity field for why this is a
   // deliberately app-level-only gate, not org-wide enforcement/revocation.
   otpSetupEnabled: boolean;
+  // Identity providers linked to this account (from /system-settings/my-login).
+  // Logins through an IdP (Microsoft) skip Keycloak's OTP form entirely, so a
+  // Keycloak TOTP would never be asked for — hide the setup button for them
+  // and point them at Microsoft 365 MFA instead.
+  identityProviders?: string[];
 };
 
 // No login-audit or 2FA logic lives in this app at all — identity and
@@ -17,7 +22,8 @@ export type AccountSecurityCardProps = {
 // Rather than fabricate lastLogin/device/IP/2FA data this app never
 // tracks, this deep-links into Keycloak's own Account Console security
 // pages, which already do all of this for real.
-export function AccountSecurityCard({ accountConsoleUrl, otpSetupEnabled }: AccountSecurityCardProps) {
+export function AccountSecurityCard({ accountConsoleUrl, otpSetupEnabled, identityProviders = [] }: AccountSecurityCardProps) {
+  const viaMicrosoft = identityProviders.includes("microsoft");
   // Lands the user directly on Keycloak's "Set up Authenticator Application"
   // screen instead of the general Signing-In tab (one fewer click) — this is
   // Keycloak's own "Application Initiated Action" mechanism (kc_action=
@@ -34,9 +40,18 @@ export function AccountSecurityCard({ accountConsoleUrl, otpSetupEnabled }: Acco
       <p className="text-[12.5px] text-muted mb-4 leading-relaxed">
         การยืนยันตัวตนสองขั้นตอน (2FA), ประวัติการเข้าสู่ระบบ และอุปกรณ์ที่ใช้งานอยู่ จัดการผ่านระบบยืนยันตัวตนกลาง (Keycloak)
       </p>
+      {viaMicrosoft && (
+        <p className="text-[12.5px] text-gray-700 mb-3 leading-relaxed">
+          บัญชีนี้เข้าสู่ระบบผ่าน Microsoft — การยืนยันตัวตนสองขั้นตอนใช้ MFA ของ Microsoft 365
+          (Microsoft Authenticator) ตั้งค่าได้ที่{" "}
+          <a href="https://mysignins.microsoft.com/security-info" target="_blank" rel="noopener noreferrer" className="underline font-semibold">
+            mysignins.microsoft.com
+          </a>
+        </p>
+      )}
       {accountConsoleUrl ? (
         <div className="flex flex-wrap gap-2">
-          {otpSetupEnabled && (
+          {otpSetupEnabled && !viaMicrosoft && (
             <button
               onClick={setup2FA}
               className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold"
