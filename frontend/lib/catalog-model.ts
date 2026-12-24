@@ -1,4 +1,5 @@
 import type { Course, Enrollment, RecommendedCourse } from "./api";
+import { isPdpaExamCourse } from "./pdpaExamCourse";
 
 export type CatalogQuickFilter = "ทั้งหมด" | "แนะนำสำหรับคุณ" | "ต้องเรียน" | "กำลังเรียน" | "จบแล้ว";
 export type CatalogDuration = "ทั้งหมด" | "ต่ำกว่า 2 ชม." | "2-5 ชม." | "มากกว่า 5 ชม.";
@@ -93,6 +94,8 @@ export function filterAndSortCatalog(
     if (filters.sortBy === "ชื่อ A-Z") return left.title.localeCompare(right.title, "th");
     if (filters.sortBy === "ระยะเวลา") return left.hours - right.hours;
     if (filters.sortBy === "ใหม่ล่าสุด") return new Date(right.createdAt ?? 0).getTime() - new Date(left.createdAt ?? 0).getTime();
+    const byPdpa = Number(isPdpaExamCourse(right)) - Number(isPdpaExamCourse(left));
+    if (byPdpa !== 0) return byPdpa;
     const rank = (course: Course) => {
       if (index.recommendedCourseIds.has(course.courseId)) return 0;
       const enrollment = index.enrollmentByCourse[course.courseId];

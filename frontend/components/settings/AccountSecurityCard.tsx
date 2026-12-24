@@ -9,6 +9,17 @@ export type AccountSecurityCardProps = {
   // TOTP — see the comment on that entity field for why this is a
   // deliberately app-level-only gate, not org-wide enforcement/revocation.
   otpSetupEnabled: boolean;
+  // Identity providers linked to this account (from /system-settings/my-login).
+  // Logins through an IdP (Microsoft) skip Keycloak's OTP form entirely, so a
+  // Keycloak TOTP would never be asked for — hide the setup button for them
+  // and point them at Microsoft 365 MFA instead. undefined/null = not known
+  // yet (still loading, or the Keycloak lookup failed): the setup button stays
+  // hidden until it is known, so it never fails open for Microsoft-only users.
+  identityProviders?: string[] | null;
+  // Whether the account also has a Keycloak password. A Microsoft-linked
+  // account with a password (e.g. after an admin reset) can sign in on the
+  // username/password form, which skips Microsoft MFA, so it keeps the button.
+  hasPassword?: boolean | null;
 };
 
 // No login-audit or 2FA logic lives in this app at all — identity and
@@ -17,7 +28,11 @@ export type AccountSecurityCardProps = {
 // Rather than fabricate lastLogin/device/IP/2FA data this app never
 // tracks, this deep-links into Keycloak's own Account Console security
 // pages, which already do all of this for real.
-export function AccountSecurityCard({ accountConsoleUrl, otpSetupEnabled }: AccountSecurityCardProps) {
+export function AccountSecurityCard({ accountConsoleUrl, otpSetupEnabled, identityProviders, hasPassword }: AccountSecurityCardProps) {
+  const loginKnown = Array.isArray(identityProviders);
+  const viaMicrosoft = loginKnown && identityProviders.includes("microsoft");
+  const microsoftWithPassword = viaMicrosoft && hasPassword === true;
+  const canSetup2FA = otpSetupEnabled && loginKnown && (!viaMicrosoft || microsoftWithPassword);
   // Lands the user directly on Keycloak's "Set up Authenticator Application"
   // screen instead of the general Signing-In tab (one fewer click) — this is
   // Keycloak's own "Application Initiated Action" mechanism (kc_action=
@@ -34,9 +49,23 @@ export function AccountSecurityCard({ accountConsoleUrl, otpSetupEnabled }: Acco
       <p className="text-[12.5px] text-muted mb-4 leading-relaxed">
         การยืนยันตัวตนสองขั้นตอน (2FA), ประวัติการเข้าสู่ระบบ และอุปกรณ์ที่ใช้งานอยู่ จัดการผ่านระบบยืนยันตัวตนกลาง (Keycloak)
       </p>
+      {viaMicrosoft && (
+        <p className="text-[12.5px] text-gray-700 mb-3 leading-relaxed">
+          บัญชีนี้เข้าสู่ระบบผ่าน Microsoft — การยืนยันตัวตนสองขั้นตอนใช้ MFA ของ Microsoft 365
+          (Microsoft Authenticator) ตั้งค่าได้ที่{" "}
+          <a href="https://mysignins.microsoft.com/security-info" target="_blank" rel="noopener noreferrer" className="underline font-semibold">
+            mysignins.microsoft.com
+          </a>
+          {microsoftWithPassword && (
+            <>
+              {" "}บัญชีนี้มีรหัสผ่านของระบบด้วย ควรตั้งค่า 2FA ด้านล่างไว้สำหรับการเข้าสู่ระบบด้วยอีเมล/รหัสผ่าน
+            </>
+          )}
+        </p>
+      )}
       {accountConsoleUrl ? (
         <div className="flex flex-wrap gap-2">
-          {otpSetupEnabled && (
+          {canSetup2FA && (
             <button
               onClick={setup2FA}
               className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 bg-primary text-primary-fg text-[12.5px] font-semibold"
@@ -45,7 +74,7 @@ export function AccountSecurityCard({ accountConsoleUrl, otpSetupEnabled }: Acco
             </button>
           )}
           <a
-            href={`${accountConsoleUrl}/#/security/device-activity`}
+            href={`${accountConsoleUrl}/account-security/device-activity`}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 border border-gray-300 text-gray-700 text-[12.5px] font-semibold"
@@ -60,7 +89,7 @@ export function AccountSecurityCard({ accountConsoleUrl, otpSetupEnabled }: Acco
               already a real, safe, self-service action (same reasoning as the
               device-activity link above: don't fabricate a parallel control here). */}
           <a
-            href={`${accountConsoleUrl}/#/security/signing-in`}
+            href={`${accountConsoleUrl}/account-security/signing-in`}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 border border-gray-300 text-gray-700 text-[12.5px] font-semibold"

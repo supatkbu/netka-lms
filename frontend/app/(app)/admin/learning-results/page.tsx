@@ -10,8 +10,11 @@ import {
   LearningResultsResponse,
   LearningStatus,
   QuizAttemptDetail,
+  QuizEventRecord,
   QuizAttemptRecord,
 } from "@/lib/api";
+import { AttemptSkillEvidence } from "@/components/skills/AttemptSkillEvidence";
+import { groupAttemptEvidence } from "@/lib/skill-assessment";
 import { ThaiDateInput } from "@/components/ui/ThaiDateInput";
 
 const STATUS_OPTIONS: { value: LearningStatus; label: string }[] = [
@@ -40,7 +43,72 @@ const EXAM_STYLE: Record<LearningExamResult, string> = {
 };
 
 const fmtDate = (v?: string) => (v ? new Date(v).toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok" }) : "-");
+// วัน/เดือน/ปี พ.ศ. + HH:mm เวลาไทย เช่น 19/11/2569 14:35 (ไม่มีค่า = "-")
+const fmtDateTime = (v?: string) => {
+  if (!v) return "-";
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return "-";
+  const parts = new Intl.DateTimeFormat("th-TH-u-ca-buddhist", {
+    timeZone: "Asia/Bangkok", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(d);
+  const p = (t: string) => parts.find((x) => x.type === t)?.value ?? "";
+  return `${p("day")}/${p("month")}/${p("year")} ${p("hour")}:${p("minute")}`;
+};
 const fmtScore = (v?: number) => (v === undefined || v === null ? "-" : `${Math.round(v * 10) / 10}%`);
+
+const INTEGRITY_LABEL = { ok: "ปกติ", watch: "ควรดู", review: "ควรทบทวน" } as const;
+const INTEGRITY_STYLE = { ok: "bg-green-50 text-green-700", watch: "bg-amber-50 text-amber-700", review: "bg-red-50 text-red-700" } as const;
+const EVENT_NAME: Record<string, string> = {
+  tab_hidden: "ซ่อนแท็บ", tab_visible: "กลับมาที่แท็บ", window_blur: "หน้าต่างเสียโฟกัส", window_focus: "หน้าต่างได้โฟกัส",
+  fullscreen_exit: "ออกจากเต็มจอ", fullscreen_enter: "เข้าเต็มจอ", copy_attempt: "พยายามคัดลอก", context_menu: "คลิกขวา",
+  print_attempt: "พยายามพิมพ์", printscreen_key: "กด PrintScreen", shortcut_blocked: "คีย์ลัดที่ถูกปิด",
+  devtools_shortcut: "คีย์ลัดเครื่องมือนักพัฒนา", multi_screen_detected: "ตรวจพบหลายจอ", question_timeout: "หมดเวลาข้อ", question_time: "เวลาที่ใช้ต่อข้อ",
+};
+
+// บันทึกเหตุการณ์ระหว่างสอบของพนักงาน 1 คน x 1 วิชา (อ่านอย่างเดียว) — เป็นสัญญาณให้ผู้ตรวจดู ไม่ใช่การตัดสินว่าโกง
+function ExamEventsModal({ userId, courseId, title, name, onClose }: { userId: string; courseId: string; title: string; name: string; onClose: () => void }) {
+  const [events, setEvents] = useState<QuizEventRecord[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.quiz.events(courseId, userId).then(setEvents).catch((e) => setError(e instanceof Error ? e.message : "โหลดบันทึกไม่สำเร็จ"));
+  }, [userId, courseId]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="บันทึกเหตุการณ์ระหว่างสอบ">
+      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl bg-white">
+        <div className="flex items-start justify-between gap-3 border-b border-gray-100 px-5 py-3.5">
+          <div>
+            <div className="text-[14px] font-bold text-ink">บันทึกเหตุการณ์ระหว่างสอบ</div>
+            <div className="text-[12px] text-muted">{name} · {title}</div>
+          </div>
+          <button onClick={onClose} aria-label="ปิด" className="p-1 text-muted hover:text-ink"><X size={18} /></button>
+        </div>
+        <div className="overflow-auto p-5">
+          <p className="mb-3 text-[12px] text-muted">เหตุการณ์ที่เบราว์เซอร์รายงานระหว่างทำข้อสอบ ไม่มีผลต่อคะแนน และเหตุการณ์อาจเกิดโดยไม่ตั้งใจได้ ควรให้ผู้ตรวจพิจารณาประกอบก่อนตัดสินใด ๆ</p>
+          {error && <div role="alert" className="text-[13px] text-red-700">{error}</div>}
+          {!events && !error && <div className="text-[13px] text-muted">กำลังโหลด…</div>}
+          {events && events.length === 0 && <div className="text-[13px] text-muted">ไม่มีบันทึกเหตุการณ์</div>}
+          {events && events.length > 0 && (
+            <table className="w-full text-[12.5px]">
+              <thead className="text-left text-muted">
+                <tr><th className="py-1.5 pr-3 font-semibold">เวลา</th><th className="py-1.5 pr-3 font-semibold">เหตุการณ์</th><th className="py-1.5 pr-3 font-semibold">นับ</th><th className="py-1.5 font-semibold">รายละเอียด</th></tr>
+              </thead>
+              <tbody>
+                {events.map((e) => (
+                  <tr key={e.eventId} className="border-t border-gray-100">
+                    <td className="py-1.5 pr-3 whitespace-nowrap">{fmtDateTime(e.occurredAt)}</td>
+                    <td className="py-1.5 pr-3">{EVENT_NAME[e.type] ?? e.type}</td>
+                    <td className="py-1.5 pr-3">{e.counted ? "นับ" : <span className="text-muted">ไม่นับ</span>}</td>
+                    <td className="py-1.5 text-muted">{e.detail ?? ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 const selectClass = "rounded-lg border border-gray-200 px-3 py-2 text-[12.5px] bg-white";
 
@@ -92,6 +160,13 @@ function AttemptDetailModal({ userId, courseId, title, name, onClose }: { userId
             ))}
           </div>
         )}
+        {detail && (
+          <div className="mb-3 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm">
+            <span className="font-semibold">ออกจากหน้าจอระหว่างสอบ: </span>
+            <span>{detail.tabSwitchCount == null ? "ไม่มีข้อมูลบันทึก" : `${detail.tabSwitchCount} ครั้ง`}</span>
+          </div>
+        )}
+        {detail && <div className="mb-4"><AttemptSkillEvidence groups={groupAttemptEvidence(detail.skillBreakdown)} /></div>}
         {detail && !detail.detailAvailable && (
           <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">การสอบครั้งนี้ทำก่อนเริ่มเก็บคำตอบรายข้อ จึงไม่มีรายละเอียดรายข้อ</p>
         )}
@@ -121,6 +196,7 @@ export default function AdminLearningResultsPage() {
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [detailRow, setDetailRow] = useState<{ userId: string; courseId: string; title: string; name: string } | null>(null);
+  const [eventsRow, setEventsRow] = useState<{ userId: string; courseId: string; title: string; name: string } | null>(null);
   const [searchText, setSearchText] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -388,7 +464,7 @@ export default function AdminLearningResultsPage() {
         ) : !data || data.rows.length === 0 ? (
           <div className="p-8 text-sm text-muted">ไม่พบข้อมูลตามตัวกรองที่เลือก</div>
         ) : (
-          <table className="w-full text-[12.5px]">
+          <table className="w-full text-[12.5px] whitespace-nowrap">
             <thead className="bg-gray-50 text-left text-muted">
               <tr>
                 <th className="px-3 py-2 font-semibold">พนักงาน</th>
@@ -401,8 +477,10 @@ export default function AdminLearningResultsPage() {
                 <th className="px-3 py-2 font-semibold text-right">ครั้งที่สอบ</th>
                 <th className="px-3 py-2 font-semibold">ผลสอบ</th>
                 <th className="px-3 py-2 font-semibold">วันที่สอบล่าสุด</th>
+                <th className="px-3 py-2 font-semibold">วัน-เวลาที่สอบผ่าน</th>
                 <th className="px-3 py-2 font-semibold">ลงทะเบียน</th>
                 <th className="px-3 py-2 font-semibold">รายข้อ</th>
+                <th className="px-3 py-2 font-semibold">ตรวจการสอบ</th>
               </tr>
             </thead>
             <tbody>
@@ -416,7 +494,7 @@ export default function AdminLearningResultsPage() {
                   </td>
                   <td className="px-3 py-2">{r.department ?? "-"}</td>
                   <td className="px-3 py-2">
-                    {r.courseTitle}
+                    <div className="max-w-[280px] truncate" title={r.courseTitle}>{r.courseTitle}</div>
                     {r.courseCode && <div className="text-[11px] text-muted">{r.courseCode}</div>}
                   </td>
                   <td className="px-3 py-2">
@@ -428,6 +506,7 @@ export default function AdminLearningResultsPage() {
                   <td className="px-3 py-2 text-right">{r.attemptsCount}</td>
                   <td className={`px-3 py-2 font-semibold ${EXAM_STYLE[r.exam]}`}>{EXAM_LABEL[r.exam]}</td>
                   <td className="px-3 py-2">{fmtDate(r.lastAttemptAt)}</td>
+                  <td className="px-3 py-2 whitespace-nowrap">{fmtDateTime(r.passedAt)}</td>
                   <td className="px-3 py-2">{fmtDate(r.enrolledAt)}</td>
                   <td className="px-3 py-2">
                     {r.attemptsCount > 0 ? (
@@ -439,6 +518,24 @@ export default function AdminLearningResultsPage() {
                       </button>
                     ) : "-"}
                   </td>
+                  <td className="px-3 py-2">
+                    {r.examIntegrity ? (
+                      <div>
+                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${INTEGRITY_STYLE[r.examIntegrity.level]}`}>
+                          {INTEGRITY_LABEL[r.examIntegrity.level]}
+                        </span>
+                        <div className="mt-1 text-[11px] text-muted whitespace-nowrap">
+                          ออกจากหน้าจอ {r.examIntegrity.tabSwitches} · ออกจากเต็มจอ {r.examIntegrity.fullscreenExits} · คัดลอก/จับภาพ {r.examIntegrity.copyAttempts} · {r.examIntegrity.multiScreen ? "ต่อหลายจอ" : "จอเดียว"}
+                        </div>
+                        <button
+                          className="text-[12px] font-semibold text-ink underline"
+                          onClick={() => setEventsRow({ userId: r.userId, courseId: r.courseId, title: r.courseTitle, name: r.employeeName })}
+                        >
+                          ดูบันทึก
+                        </button>
+                      </div>
+                    ) : <span className="text-muted">-</span>}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -446,6 +543,7 @@ export default function AdminLearningResultsPage() {
         )}
       </div>
       {detailRow && <AttemptDetailModal {...detailRow} onClose={() => setDetailRow(null)} />}
+      {eventsRow && <ExamEventsModal {...eventsRow} onClose={() => setEventsRow(null)} />}
     </div>
   );
 }

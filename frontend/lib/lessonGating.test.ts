@@ -74,6 +74,16 @@ describe("next navigation", () => {
     expect(getNextNavState({ ...base, lessonCompleted: false }).nextLessonLocked).toBe(true);
     expect(getNextNavState({ ...base, videoGateOk: false }).nextLessonLocked).toBe(true);
   });
+  it("first pass stays locked until the lesson is complete; round-2 learner (canSkip) can move on freely", () => {
+    const notDone = { ...base, lessonCompleted: false, videoGateOk: false };
+    expect(getNextNavState(notDone).nextLessonLocked).toBe(true);
+    expect(getNextNavState({ ...notDone, canSkip: false }).nextLessonLocked).toBe(true);
+    expect(getNextNavState({ ...notDone, canSkip: true }).nextLessonLocked).toBe(false);
+  });
+  it("round-2 does not relax the chapter gate (every lesson must still be complete)", () => {
+    const s = getNextNavState({ ...base, allLessonsInChapterComplete: false, canSkip: true });
+    expect(s.nextChapterLocked).toBe(true);
+  });
   it("last lesson of chapter: next-chapter unlocked without separate chapter click, and flags that it must mark the chapter", () => {
     const s = getNextNavState(base);
     expect(s.nextChapterLocked).toBe(false);

@@ -50,6 +50,17 @@ describe("QuizRateLimitGuard", () => {
     expect(res.setHeader).toHaveBeenCalledWith("Retry-After", expect.any(String));
   });
 
+  it("allows a 40-question exam to autosave every answer without consuming the submit limit", () => {
+    const draft = makeContext({ path: "/courses/course-1/quiz/draft", method: "PATCH" });
+    const submit = makeContext({ path: "/courses/course-1/quiz/submit", method: "POST" });
+
+    for (let i = 0; i < 40; i++) expect(guard.canActivate(draft.context)).toBe(true);
+
+    expect(draft.res.setHeader).toHaveBeenCalledWith("RateLimit-Limit", "120");
+    expect(guard.canActivate(submit.context)).toBe(true);
+    expect(submit.res.setHeader).toHaveBeenCalledWith("RateLimit-Remaining", "29");
+  });
+
   it("uses distinct authenticated-token buckets behind the same frontend proxy", () => {
     const tokenA = makeContext({ token: "valid-token-a", ip: "10.0.0.2" });
     const tokenB = makeContext({ token: "valid-token-b", ip: "10.0.0.2" });

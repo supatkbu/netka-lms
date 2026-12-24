@@ -1,4 +1,4 @@
-import { Controller, Get, Injectable, Module, Query, Res } from "@nestjs/common";
+import { BadRequestException, Controller, Get, Injectable, Module, Query, Res } from "@nestjs/common";
 import { InjectRepository, TypeOrmModule } from "@nestjs/typeorm";
 import { Response } from "express";
 import { Repository } from "typeorm";
@@ -8,6 +8,8 @@ import { Roles } from "../auth/roles.guard";
 import { Enrollment } from "../enrollments/enrollment.entity";
 import { QuizAttempt } from "../quiz/quiz-attempt.entity";
 import { Quiz } from "../quiz/quiz.entity";
+import { QuizAttemptEvent } from "../quiz/quiz-attempt-event.entity";
+import { ExamIntegrity, INTEGRITY_LABEL, summarizeIntegrity } from "../quiz/exam-integrity";
 import { Certificate } from "../certificates/certificate.entity";
 import { Chapter } from "../content/chapter.entity";
 import { Lesson } from "../content/lesson.entity";
@@ -19,6 +21,7 @@ import { KeycloakAdminModule } from "../common/keycloak/keycloak-admin.module";
 import { KeycloakAdminClient, KeycloakUser, displayName } from "../common/keycloak/keycloak-admin.client";
 import { EXCLUDED_ANALYTICS_USER_IDS } from "../common/excluded-analytics-users";
 import { attemptCounts, attemptPassRate } from "../common/exam-metrics";
+import { SkillAssessmentQuery, SkillAssessmentService } from "./skill-assessment.service";
 
 const LEARNING_STATUSES = ["in-progress", "passed", "overdue", "withdrawn"] as const;
 const EXAM_RESULTS = ["passed", "failed", "not-attempted"] as const;
@@ -61,8 +64,13 @@ export interface LearningResultRow {
   passScore?: number;
   exam: ExamResult;
   lastAttemptAt?: Date;
+  // เวลาที่สอบผ่าน = attemptedAt ของครั้งแรก (เก่าสุด) ที่ passed=true ของคน x วิชา
+  // ถ้าผ่านหลายครั้งใช้ครั้งแรก ไม่เคยผ่านเป็น undefined (เพิ่มฟิลด์ใหม่ ไม่กระทบ lastAttemptAt)
+  passedAt?: Date;
   certificateNumber?: string;
   certificateIssuedAt?: Date;
+  // สรุปความเรียบร้อยของการสอบจากเหตุการณ์ระหว่างสอบ (ไม่มี = ไม่มีข้อมูล เช่นข้อสอบที่ปิดการป้องกัน)
+  examIntegrity?: ExamIntegrity;
 }
 
 export interface LearningResultsResponse {
@@ -82,6 +90,35 @@ const STATUS_LABEL: Record<LearningStatus, string> = {
   withdrawn: "ถอนตัว",
 };
 const EXAM_LABEL: Record<ExamResult, string> = { passed: "ผ่าน", failed: "ไม่ผ่าน", "not-attempted": "ยังไม่สอบ" };
+
+/** attemptedAt ของครั้งแรกที่ passed=true (ไม่ขึ้นกับลำดับของ input) หรือ undefined ถ้าไม่เคยผ่าน */
+export function firstPassedAt(attempts: Array<{ passed: boolean; attemptedAt: Date }>): Date | undefined {
+  let first: Date | undefined;
+  for (const a of attempts) {
+    if (!a.passed) continue;
+    const t = new Date(a.attemptedAt);
+    if (!first || t.getTime() < first.getTime()) first = t;
+  }
+  return first;
+}
+
+/** dd/mm/yyyy(พ.ศ.) HH:mm เวลา Asia/Bangkok เช่น 19/11/2569 14:35 ; ไม่มีค่า = "-" */
+export function formatDateTimeThai(value?: Date | string | null): string {
+  if (!value) return "-";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "-";
+  const parts = new Intl.DateTimeFormat("th-TH-u-ca-buddhist", {
+    timeZone: "Asia/Bangkok",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(d);
+  const p = (t: string) => parts.find((x) => x.type === t)?.value ?? "";
+  return `${p("day")}/${p("month")}/${p("year")} ${p("hour")}:${p("minute")}`;
+}
 
 // The date-only "to" filter means "through the end of that day", so a
 // row stamped 2026-10-01T15:00 still matches to=2026-10-01.
@@ -103,7 +140,8 @@ export class LearningReportService {
     private keycloakAdmin: KeycloakAdminClient,
     @InjectRepository(Chapter) private chapterRepo: Repository<Chapter>,
     @InjectRepository(Lesson) private lessonRepo: Repository<Lesson>,
-    @InjectRepository(LessonProgress) private lessonProgressRepo: Repository<LessonProgress>
+    @InjectRepository(LessonProgress) private lessonProgressRepo: Repository<LessonProgress>,
+    @InjectRepository(QuizAttemptEvent) private eventRepo?: Repository<QuizAttemptEvent>
   ) {}
 
   /**
@@ -114,7 +152,7 @@ export class LearningReportService {
    * exclusion list as the executive/manager dashboards.
    */
   async getResults(query: LearningResultsQueryDto, now = new Date()): Promise<LearningResultsResponse> {
-    const [rawEnrollments, rawAttempts, quizzes, rawCertificates, allCourses, userDepts, keycloakUsers, chapters, lessons, lessonProgress] = await Promise.all([
+    const [rawEnrollments, rawAttempts, quizzes, rawCertificates, allCourses, userDepts, keycloakUsers, chapters, lessons, lessonProgress, examEvents] = await Promise.all([
       this.enrollmentRepo.find(),
       this.attemptRepo.find({ order: { attemptedAt: "DESC" } }),
       this.quizRepo.find(),
@@ -125,6 +163,9 @@ export class LearningReportService {
       this.chapterRepo.find(),
       this.lessonRepo.find(),
       this.lessonProgressRepo.find(),
+      this.eventRepo
+        ? this.eventRepo.find({ select: { userId: true, courseId: true, type: true, counted: true } })
+        : Promise.resolve([] as QuizAttemptEvent[]),
     ]);
 
     const kcById = new Map(keycloakUsers.map((u) => [u.id, u]));
@@ -171,6 +212,12 @@ export class LearningReportService {
       return Math.max(e.progressPercent ?? 0, computed);
     };
 
+    const eventsByKey = new Map<string, { type: string; counted: boolean }[]>();
+    for (const ev of examEvents) {
+      const k = key(ev.userId, ev.courseId);
+      (eventsByKey.get(k) ?? eventsByKey.set(k, []).get(k)!).push({ type: ev.type, counted: ev.counted });
+    }
+
     const certByKey = new Map<string, Certificate>();
     for (const c of rawCertificates) {
       if (c.revoked) continue;
@@ -215,8 +262,10 @@ export class LearningReportService {
         passScore: quiz?.passScore,
         exam,
         lastAttemptAt: attempts[0]?.attemptedAt,
+        passedAt: firstPassedAt(attempts),
         certificateNumber: cert?.certificateNumber,
         certificateIssuedAt: cert?.issuedAt,
+        examIntegrity: summarizeIntegrity(eventsByKey.get(key(e.userId, e.courseId)) ?? []),
       };
     });
 
@@ -249,6 +298,18 @@ export class LearningReportService {
 
     const rowAttempts = [...new Set(rows.map((r) => key(r.userId, r.courseId)))].flatMap((k) => attemptsByKey.get(k) ?? []);
 
+    // Newly published exams must be selectable before the first employee enrolls.
+    // Retain historical enrolled courses too; this changes options, not result rows or KPIs.
+    const courseOptions = new Map(allRows.map((r) => [r.courseId, { courseId: r.courseId, title: r.courseTitle }]));
+    for (const course of allCourses) {
+      if (course.status !== "published" && !courseOptions.has(course.courseId)) continue;
+      const title = course.titleTh || course.title || course.courseId;
+      courseOptions.set(course.courseId, {
+        courseId: course.courseId,
+        title: course.code ? `${course.code} — ${title}` : title,
+      });
+    }
+
     return {
       rows,
       summary: {
@@ -271,7 +332,7 @@ export class LearningReportService {
         employees: [...new Map(allRows.map((r) => [r.userId, { userId: r.userId, name: r.employeeName, email: r.email, department: r.department }])).values()].sort(
           (a, b) => a.name.localeCompare(b.name, "th")
         ),
-        courses: [...new Map(allRows.map((r) => [r.courseId, { courseId: r.courseId, title: r.courseTitle }])).values()].sort((a, b) =>
+        courses: [...courseOptions.values()].sort((a, b) =>
           a.title.localeCompare(b.title, "th")
         ),
       },
@@ -302,13 +363,29 @@ export class LearningReportService {
       { header: "คะแนนสูงสุด (%)", key: "bestScore", width: 14 },
       { header: "เกณฑ์ผ่าน (%)", key: "passScore", width: 12 },
       { header: "ผลสอบ", key: "exam", width: 12 },
-      { header: "วันที่สอบล่าสุด", key: "lastAttemptAt", width: 16, style: { numFmt: "dd/mm/yyyy hh:mm" } },
+      // Excel dates have no timezone; use the same explicit Bangkok text as passedAt.
+      { header: "วันที่สอบล่าสุด", key: "lastAttemptAtText", width: 22 },
       { header: "เลขที่ใบรับรอง", key: "certificateNumber", width: 20 },
       { header: "วันที่ออกใบรับรอง", key: "certificateIssuedAt", width: 16, style: { numFmt: "dd/mm/yyyy" } },
+      // ต่อท้ายสุดเพื่อไม่ให้คอลัมน์เดิมเลื่อน เป็นข้อความเวลาไทย (Asia/Bangkok) ไม่ใช่ Date
+      { header: "วัน-เวลาที่สอบผ่าน", key: "passedAtText", width: 20 },
+      // ความเรียบร้อยของการสอบ (จากเหตุการณ์ที่เบราว์เซอร์รายงาน) ต่อท้ายสุดเช่นกัน
+      { header: "ผลตรวจการสอบ", key: "integrityLevel", width: 14 },
+      { header: "ออกจากหน้าจอ (ครั้ง)", key: "integrityTabs", width: 16 },
+      { header: "ออกจากเต็มจอ (ครั้ง)", key: "integrityFs", width: 16 },
+      { header: "คัดลอก/จับภาพ (ครั้ง)", key: "integrityCopy", width: 16 },
+      { header: "ต่อหลายจอ", key: "integrityMulti", width: 12 },
     ];
     for (const r of rows) {
       detail.addRow({
         ...r,
+        lastAttemptAtText: r.lastAttemptAt ? formatDateTimeThai(r.lastAttemptAt) : undefined,
+        passedAtText: r.passedAt ? formatDateTimeThai(r.passedAt) : undefined,
+        integrityLevel: r.examIntegrity ? INTEGRITY_LABEL[r.examIntegrity.level] : undefined,
+        integrityTabs: r.examIntegrity?.tabSwitches,
+        integrityFs: r.examIntegrity?.fullscreenExits,
+        integrityCopy: r.examIntegrity?.copyAttempts,
+        integrityMulti: r.examIntegrity ? (r.examIntegrity.multiScreen ? "พบ" : "ไม่พบ") : undefined,
         dueDate: r.dueDate ? new Date(r.dueDate) : undefined,
         enrollmentType: r.enrollmentType === "assigned" ? `มอบหมาย${r.assignmentType === "mandatory" ? " (บังคับ)" : ""}` : "ลงทะเบียนเอง",
         status: STATUS_LABEL[r.status],
@@ -375,14 +452,46 @@ export class LearningReportController {
   }
 }
 
+@Controller("admin/skill-assessments")
+export class SkillAssessmentController {
+  constructor(private readonly service: SkillAssessmentService) {}
+
+  private query(courseId?: string, from?: string, to?: string, search?: string, result?: "passed" | "failed", skillStatus?: any): SkillAssessmentQuery {
+    if (!courseId) throw new BadRequestException("courseId is required");
+    return { courseId, from, to, search, result, skillStatus };
+  }
+
+  @Get("courses")
+  @Roles("admin")
+  courses() {
+    return this.service.listCourses();
+  }
+
+  @Get()
+  @Roles("admin")
+  list(@Query("courseId") courseId?: string, @Query("from") from?: string, @Query("to") to?: string, @Query("search") search?: string, @Query("result") result?: "passed" | "failed", @Query("skillStatus") skillStatus?: any) {
+    return this.service.getReport(this.query(courseId, from, to, search, result, skillStatus));
+  }
+
+  @Get("export")
+  @Roles("admin")
+  async export(@Res() res: Response, @Query("courseId") courseId?: string, @Query("from") from?: string, @Query("to") to?: string, @Query("search") search?: string, @Query("result") result?: "passed" | "failed", @Query("skillStatus") skillStatus?: any) {
+    const workbook = await this.service.buildWorkbook(this.query(courseId, from, to, search, result, skillStatus));
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", `attachment; filename="skill-assessment-${courseId}.xlsx"`);
+    await workbook.xlsx.write(res);
+    res.end();
+  }
+}
+
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Enrollment, QuizAttempt, Quiz, Certificate, Chapter, Lesson, LessonProgress]),
+    TypeOrmModule.forFeature([Enrollment, QuizAttempt, Quiz, Certificate, Chapter, Lesson, LessonProgress, QuizAttemptEvent]),
     CoursesModule,
     DepartmentModule,
     KeycloakAdminModule,
   ],
-  controllers: [LearningReportController],
-  providers: [LearningReportService],
+  controllers: [LearningReportController, SkillAssessmentController],
+  providers: [LearningReportService, SkillAssessmentService],
 })
 export class LearningReportModule {}

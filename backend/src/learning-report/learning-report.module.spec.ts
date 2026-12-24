@@ -1,5 +1,5 @@
 import ExcelJS = require("exceljs");
-import { LearningReportService } from "./learning-report.module";
+import { LearningReportService, firstPassedAt, formatDateTimeThai } from "./learning-report.module";
 
 const repo = (rows: any[]) => ({ find: jest.fn().mockResolvedValue(rows) });
 
@@ -26,7 +26,7 @@ function build(overrides: Partial<Record<string, any[]>> = {}) {
     { userId: "u1", courseId: "20", certificateNumber: "OLD", issuedAt: new Date("2026-09-01"), revoked: true },
     { userId: "u1", courseId: "20", certificateNumber: "NKA-1", issuedAt: new Date("2026-09-19"), revoked: false },
   ];
-  const courses = { listAll: jest.fn().mockResolvedValue([
+  const courses = { listAll: jest.fn().mockResolvedValue(overrides.courses ?? [
     { courseId: "10", title: "Privacy", titleTh: "ความเป็นส่วนตัว", code: "P101" },
     { courseId: "20", title: "Security", code: "S101" },
   ]) };
@@ -55,6 +55,35 @@ function build(overrides: Partial<Record<string, any[]>> = {}) {
 const NOW = new Date("2026-10-01T05:00:00Z");
 
 describe("LearningReportService", () => {
+  const pdpaCourse = { courseId: "139", code: "PDPA-EXAM-2569", title: "แบบทดสอบ PDPA ประจำปี 2569", status: "published" };
+
+  it("lists a published PDPA exam before employee enrollments exist without fabricating result rows", async () => {
+    const result = await build({ courses: [pdpaCourse], enrollments: [], attempts: [] }).getResults({ courseId: "139" }, NOW);
+    expect(result.options.courses).toContainEqual({ courseId: "139", title: "PDPA-EXAM-2569 — แบบทดสอบ PDPA ประจำปี 2569" });
+    expect(result.rows).toEqual([]);
+    expect(result.summary.enrollments).toBe(0);
+  });
+
+  it("keeps enrolled courses in the filter while omitting unrelated drafts and deduplicating published courses", async () => {
+    const result = await build({ courses: [pdpaCourse, { courseId: "999", title: "Unreleased", status: "draft" }] }).getResults({}, NOW);
+    expect(result.options.courses.map(c => c.courseId).sort()).toEqual(["10", "139", "20"]);
+  });
+
+  it("includes actual PDPA employee exam results in the report and Excel", async () => {
+    const svc = build({
+      courses: [pdpaCourse],
+      enrollments: [{ userId: "u1", courseId: "139", type: "self", status: "passed", createdAt: NOW }],
+      attempts: [{ userId: "u1", courseId: "139", score: 80, passed: true, attemptedAt: NOW }],
+      quizzes: [{ courseId: "139", passScore: 75, keepBestScore: false }],
+    });
+    const result = await svc.getResults({ courseId: "139" }, NOW);
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]).toMatchObject({ courseCode: "PDPA-EXAM-2569", exam: "passed", latestScore: 80, attemptsCount: 1, passScore: 75 });
+    expect(result.options.courses.filter(c => c.courseId === "139")).toHaveLength(1);
+    const workbook = await svc.buildWorkbook({ courseId: "139" });
+    expect(workbook.getWorksheet("ผลการเรียนรายบุคคล")!.getRow(2).getCell(5).value).toBe("PDPA-EXAM-2569");
+  });
+
   it("builds one row per enrollment with effective exam result and excludes analytics-excluded users", async () => {
     const { rows, summary } = await build().getResults({}, NOW);
     expect(rows).toHaveLength(3);
@@ -143,5 +172,83 @@ describe("LearningReportService", () => {
     const statuses = [2, 3, 4].map((i) => detail.getRow(i).getCell(8).value);
     expect(statuses).toEqual(expect.arrayContaining(["เกินกำหนด", "ผ่าน", "กำลังเรียน"]));
     expect(reread.getWorksheet("สรุป")).toBeDefined();
+  });
+  it.each([
+    ["2026-11-19T07:35:00Z", "19/11/2569 14:35"],
+    ["2026-11-19T18:05:00Z", "20/11/2569 01:05"],
+    ["2026-12-31T18:05:00Z", "01/01/2570 01:05"],
+  ])("exports latest exam time %s in Bangkok time, matching passed time", async (iso, expected) => {
+    const svc = build({
+      enrollments: [{ userId: "u1", courseId: "10", type: "self", status: "passed", createdAt: NOW }],
+      attempts: [{ userId: "u1", courseId: "10", score: 90, passed: true, attemptedAt: new Date(iso) }],
+    });
+    const wb = await svc.buildWorkbook({});
+    const reread = new ExcelJS.Workbook();
+    await reread.xlsx.load((await wb.xlsx.writeBuffer()) as ArrayBuffer);
+    const row = reread.getWorksheet("ผลการเรียนรายบุคคล")!.getRow(2);
+    expect(row.getCell(17).value).toBe(expected);
+    expect(row.getCell(20).value).toBe(expected);
+  });
+
+  it("leaves latest exam time blank for employees who have not taken the exam", async () => {
+    const wb = await build({ attempts: [] }).buildWorkbook({});
+    const reread = new ExcelJS.Workbook();
+    await reread.xlsx.load((await wb.xlsx.writeBuffer()) as ArrayBuffer);
+    expect(reread.getWorksheet("ผลการเรียนรายบุคคล")!.getRow(2).getCell(17).value).toBeNull();
+  });
+  describe("passedAt (วัน-เวลาที่สอบผ่าน = attemptedAt ครั้งแรกที่ passed)", () => {
+    const att = (passed: boolean, iso: string, courseId = "10", userId = "u1") => ({ userId, courseId, score: passed ? 90 : 40, passed, attemptedAt: new Date(iso) });
+    const rowOf = async (attempts: any[]) =>
+      (await build({ attempts, enrollments: [{ userId: "u1", courseId: "10", type: "self", status: "in-progress", createdAt: new Date("2026-08-01T00:00:00Z") }] }).getResults({}, NOW)).rows[0];
+
+    it("ผ่านครั้งแรก", async () => {
+      const r = await rowOf([att(true, "2026-09-01T07:35:00Z")]);
+      expect(r.passedAt).toEqual(new Date("2026-09-01T07:35:00Z"));
+    });
+    it("ตกก่อนแล้วผ่านทีหลัง ใช้ครั้งผ่านครั้งแรก ไม่ใช่ครั้งล่าสุด (input เรียง DESC เหมือนจริง)", async () => {
+      const r = await rowOf([att(true, "2026-09-10T00:00:00Z"), att(true, "2026-09-05T00:00:00Z"), att(false, "2026-09-02T00:00:00Z")]);
+      expect(r.passedAt).toEqual(new Date("2026-09-05T00:00:00Z"));
+      expect(r.lastAttemptAt).toEqual(new Date("2026-09-10T00:00:00Z"));
+    });
+    it("ไม่เคยผ่านหรือไม่เคยสอบ = ว่าง", async () => {
+      expect((await rowOf([att(false, "2026-09-02T00:00:00Z")])).passedAt).toBeUndefined();
+      expect((await rowOf([])).passedAt).toBeUndefined();
+      expect(firstPassedAt([])).toBeUndefined();
+    });
+    it("ฟิลด์เดิมและสรุปยอดไม่เปลี่ยนจากการเพิ่ม passedAt", async () => {
+      const { rows, summary } = await build().getResults({}, NOW);
+      const u1 = rows.find((r) => r.userId === "u1" && r.courseId === "20")!;
+      expect(u1).toMatchObject({ exam: "passed", latestScore: 60, bestScore: 90, attemptsCount: 2, lastAttemptAt: new Date("2026-09-20T00:00:00Z") });
+      expect(u1.passedAt).toEqual(new Date("2026-09-18T00:00:00Z"));
+      expect(rows.find((r) => r.userId === "u2")!.passedAt).toBeUndefined();
+      expect(summary).toMatchObject({ employees: 2, enrollments: 3, examPassed: 1, examFailed: 1, attempts: 3, attemptsPassed: 1, attemptsFailed: 2, attemptPassRate: 33.3 });
+      // ตัวกรองวันที่สอบล่าสุดยังใช้ lastAttemptAt เหมือนเดิม
+      expect((await build().getResults({ dateField: "attempted", from: "2026-09-21" }, NOW)).rows.map((r) => r.userId)).toEqual(["u2"]);
+    });
+    it("แสดงเวลาไทย dd/mm/พ.ศ. HH:mm และข้ามวัน", () => {
+      expect(formatDateTimeThai(new Date("2026-11-19T07:35:00Z"))).toBe("19/11/2569 14:35");
+      // 16:30Z = 23:30 ไทยวันเดียวกัน
+      expect(formatDateTimeThai(new Date("2026-11-19T16:30:00Z"))).toBe("19/11/2569 23:30");
+      // 17:05Z = 00:05 ไทยของวันถัดไป (ข้ามวัน/ข้ามเดือน/ข้ามปี)
+      expect(formatDateTimeThai(new Date("2026-11-19T17:05:00Z"))).toBe("20/11/2569 00:05");
+      expect(formatDateTimeThai(new Date("2026-12-31T17:00:00Z"))).toBe("01/01/2570 00:00");
+      expect(formatDateTimeThai(undefined)).toBe("-");
+      expect(formatDateTimeThai("not a date")).toBe("-");
+    });
+    it("Excel: เพิ่มคอลัมน์ท้ายสุด คอลัมน์เดิมไม่เลื่อน", async () => {
+      const wb = await build().buildWorkbook({});
+      const reread = new ExcelJS.Workbook();
+      await reread.xlsx.load((await wb.xlsx.writeBuffer()) as ArrayBuffer);
+      const detail = reread.getWorksheet("ผลการเรียนรายบุคคล")!;
+      const headers = detail.getRow(1).values as any[];
+      expect(headers.slice(1)).toEqual([
+        "ชื่อพนักงาน", "อีเมล", "แผนก", "ตำแหน่ง", "รหัสคอร์ส", "คอร์ส", "ประเภทการลงทะเบียน", "สถานะการเรียน", "ความคืบหน้า (%)",
+        "วันที่ลงทะเบียน", "กำหนดส่ง", "จำนวนครั้งที่สอบ", "คะแนนล่าสุด (%)", "คะแนนสูงสุด (%)", "เกณฑ์ผ่าน (%)", "ผลสอบ",
+        "วันที่สอบล่าสุด", "เลขที่ใบรับรอง", "วันที่ออกใบรับรอง", "วัน-เวลาที่สอบผ่าน",
+        "ผลตรวจการสอบ", "ออกจากหน้าจอ (ครั้ง)", "ออกจากเต็มจอ (ครั้ง)", "คัดลอก/จับภาพ (ครั้ง)", "ต่อหลายจอ",
+      ]);
+      const passedRow = [2, 3, 4].map((i) => detail.getRow(i)).find((r) => r.getCell(18).value === "NKA-1")!;
+      expect(passedRow.getCell(20).value).toBe("18/09/2569 07:00");
+    });
   });
 });

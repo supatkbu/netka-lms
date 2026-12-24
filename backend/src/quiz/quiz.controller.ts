@@ -4,6 +4,10 @@ import { Type } from "class-transformer";
 import { QuizService } from "./quiz.service";
 import { Roles } from "../auth/roles.guard";
 import { EnrollmentsService } from "../enrollments/enrollments.service";
+import { DepartmentService } from "../department/department.service";
+
+const DEPARTMENT_RESTRICTED_EXAM_COURSE_IDS = new Set(["157", "158"]);
+const EXAM_ALLOWED_DEPARTMENTS = new Set(["Solution", "Sales&Business"]);
 
 const QUESTION_TYPES = ["Multiple Choice", "True/False", "Scenario"];
 const DIFFICULTIES = ["easy", "medium", "hard"];
@@ -33,6 +37,43 @@ class QuestionDto {
   @IsOptional() @IsString() explanation?: string;
   @IsOptional() @IsIn(QUESTION_STATUSES) status?: string;
   @IsOptional() @IsString() sourceQuestionId?: string;
+}
+
+class QuizEventDto {
+  @IsString()
+  @IsNotEmpty()
+  type: string;
+
+  @IsOptional()
+  @IsInt()
+  questionNo?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  counted?: boolean;
+
+  @IsOptional()
+  @IsString()
+  detail?: string;
+
+  @IsOptional()
+  @IsNumber()
+  at?: number;
+}
+
+class RecordQuizEventsDto {
+  @IsString()
+  @IsNotEmpty()
+  userId: string;
+
+  @IsOptional()
+  @IsString()
+  draftId?: string;
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => QuizEventDto)
+  events: QuizEventDto[];
 }
 
 class UpsertQuizDto {
@@ -66,6 +107,9 @@ class UpsertQuizDto {
   @IsOptional() @IsBoolean() keepBestScore?: boolean;
   @IsOptional() @IsBoolean() requireLessonComplete?: boolean;
   @IsOptional() @IsBoolean() preventBacktrack?: boolean;
+  @IsOptional() @IsIn(["off", "light", "full"]) protectionLevel?: "off" | "light" | "full";
+  // null = ล้างค่า (ไม่จำกัดเวลาต่อข้อ); ไม่ส่ง = คงค่าเดิม
+  @IsOptional() @IsInt() @Min(5) secondsPerQuestion?: number | null;
   @IsOptional() @IsBoolean() isScenarioBased?: boolean;
   @IsOptional() @IsBoolean() issuesCertificate?: boolean;
   @IsOptional() @IsBoolean() requireManagerApproval?: boolean;
@@ -198,8 +242,19 @@ export class QuizAttemptsController {
 export class QuizController {
   constructor(
     private readonly service: QuizService,
-    private readonly enrollments: EnrollmentsService
+    private readonly enrollments: EnrollmentsService,
+    private readonly departments: DepartmentService
   ) {}
+
+  // Deployment-scoped lock: stable course IDs survive shortname changes.
+  // Enforce against authenticated roles, not the userId supplied in a request.
+  private assertExamAvailability(req: any, courseId: string): void {
+    const locked = (process.env.QUIZ_ADMIN_ONLY_COURSE_IDS ?? "").split(",").map((id) => id.trim()).filter(Boolean);
+    const isAdmin = Array.isArray(req.user?.roles) && req.user.roles.includes("admin");
+    if (locked.includes(courseId) && !isAdmin) {
+      throw new ForbiddenException("แบบทดสอบนี้เปิดให้เฉพาะผู้ดูแลระบบ (admin) เท่านั้น");
+    }
+  }
 
   // Shared ownership+enrollment gate for every learner-facing route below:
   // a caller may only act as themselves (unless admin), and — unless
@@ -208,6 +263,7 @@ export class QuizController {
   // userId in the query/body and view or submit answers on someone else's
   // behalf, including for a course they were never enrolled in themselves.
   private async assertLearnerAccess(req: any, userId: string, courseId: string): Promise<void> {
+    this.assertExamAvailability(req, courseId);
     const isAdmin = req.user?.roles?.includes("admin");
     if (userId !== req.user?.sub && !isAdmin) {
       throw new ForbiddenException("ทำแบบทดสอบแทนผู้อื่นไม่ได้");
@@ -215,10 +271,17 @@ export class QuizController {
     if (!isAdmin && !(await this.enrollments.isEnrolled(userId, courseId))) {
       throw new ForbiddenException("ต้องลงทะเบียนเรียนรายวิชานี้ก่อนทำแบบทดสอบ");
     }
+    if (!isAdmin && DEPARTMENT_RESTRICTED_EXAM_COURSE_IDS.has(courseId)) {
+      const membership = await this.departments.getUserDepartment(userId);
+      if (!membership || !EXAM_ALLOWED_DEPARTMENTS.has(membership.department)) {
+        throw new ForbiddenException("แบบทดสอบนี้เปิดให้เฉพาะพนักงานแผนก Solution (SO) และ Sales&Business (Presales) เท่านั้น");
+      }
+    }
   }
 
   @Get()
   async getForLearner(@Param("id") courseId: string, @Query("userId") userId: string | undefined, @Req() req: any) {
+    this.assertExamAvailability(req, courseId);
     if (userId) await this.assertLearnerAccess(req, userId, courseId);
     return this.service.getForLearner(courseId, userId);
   }
@@ -263,6 +326,8 @@ export class QuizController {
       requireManagerApproval: dto.requireManagerApproval,
       revealAnswersAfterAttempts: dto.revealAnswersAfterAttempts,
       questionsPerSet: dto.questionsPerSet,
+      protectionLevel: dto.protectionLevel,
+      secondsPerQuestion: dto.secondsPerQuestion,
     });
   }
 
@@ -310,6 +375,20 @@ export class QuizController {
   async abandon(@Param("id") courseId: string, @Body() dto: AbandonQuizDto, @Req() req: any) {
     await this.assertLearnerAccess(req, dto.userId, courseId);
     return this.service.abandonDraft(courseId, dto.userId);
+  }
+
+  // เบราว์เซอร์รายงานเหตุการณ์ระหว่างทำข้อสอบเป็นชุด (ไม่มีผลต่อคะแนน)
+  @Post("events")
+  async recordEvents(@Param("id") courseId: string, @Body() dto: RecordQuizEventsDto, @Req() req: any) {
+    await this.assertLearnerAccess(req, dto.userId, courseId);
+    return this.service.recordEvents(courseId, dto.userId, dto.draftId, dto.events ?? []);
+  }
+
+  // แอดมินดูเหตุการณ์ของวิชา (กรองตามผู้สอบด้วย ?userId=)
+  @Get("events")
+  @Roles("admin")
+  listEvents(@Param("id") courseId: string, @Query("userId") userId?: string) {
+    return this.service.listEvents(courseId, userId);
   }
 
   @Post("submit")

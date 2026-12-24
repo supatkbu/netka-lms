@@ -2,6 +2,7 @@
 // Thin fetch wrapper to talk to the NestJS backend (proxied via /api/* in next.config.js)
 
 import { getAccessToken, invalidateAccessToken } from "@/lib/session-token";
+import { prioritizePdpaExam } from "./pdpaExamCourse";
 
 const BASE = "/api";
 
@@ -584,6 +585,8 @@ export interface AdminQuiz {
   isScenarioBased: boolean;
   // Workflow 29 (การออก Certificate) ขั้นตอน "ตรวจ Manager Approval ถ้ากำหนด"
   requireManagerApproval: boolean;
+  protectionLevel?: "off" | "light" | "full";
+  secondsPerQuestion?: number | null;
 }
 
 // Ungraded, per-Lesson, mid-content self-check — see backend
@@ -1032,6 +1035,7 @@ export interface QuizSetAssignments {
 }
 
 export interface QuizAttemptDetail {
+  tabSwitchCount: number | null;
   quizAttemptId: string;
   userId: string;
   courseId: string;
@@ -1039,6 +1043,7 @@ export interface QuizAttemptDetail {
   passed: boolean;
   attemptedAt: string;
   detailAvailable: boolean;
+  skillBreakdown: { skill: string; subSkill: string; correct: boolean; weight?: number }[] | null;
   items: {
     no: number;
     questionText: string;
@@ -1048,6 +1053,32 @@ export interface QuizAttemptDetail {
     correct: boolean;
     points: number;
   }[];
+}
+
+export interface SkillAssessmentQuery {
+  courseId: string;
+  from?: string;
+  to?: string;
+  search?: string;
+  result?: "passed" | "failed";
+  skillStatus?: "strong" | "partial" | "gap" | "insufficient";
+}
+
+export interface SkillAssessmentCourseOption {
+  courseId: string;
+  code?: string;
+  title: string;
+  attemptCount: number;
+  evidenceAttemptCount: number;
+  evidenceAvailable: boolean;
+}
+
+export interface SkillAssessmentResponse {
+  course: { courseId: string; code?: string; title: string };
+  summary: { peopleAttempted: number; passed: number; failed: number; passRate: number; gaps: number };
+  learners: Array<{ quizAttemptId: string; userId: string; employeeName: string; email?: string; score: number; passed: boolean; attemptedAt: string; tabSwitchCount: number | null; evidenceAvailable: boolean; evidence: import("./skill-assessment").SkillEvidenceGroup[]; counts: Record<"strong" | "partial" | "gap" | "insufficient", number> }>;
+  skills: Array<{ skill: string; subSkill: string; learnersAssessed: number; averagePercentage: number; strong: number; partial: number; gap: number; insufficient: number; gapRate: number }>;
+  attemptsByUser: Record<string, Array<QuizAttemptRecord & { skillBreakdown: { skill: string; subSkill: string; correct: boolean; weight?: number }[] | null; evidence: import("./skill-assessment").SkillEvidenceGroup[] }>>;
 }
 
 export interface QuizAttemptRecord {
@@ -1087,8 +1118,30 @@ export interface LearningResultRow {
   passScore?: number;
   exam: LearningExamResult;
   lastAttemptAt?: string;
+  /** attemptedAt ของครั้งแรกที่สอบผ่าน (ว่างถ้าไม่เคยผ่าน) */
+  passedAt?: string;
   certificateNumber?: string;
   certificateIssuedAt?: string;
+  /** สรุปความเรียบร้อยของการสอบจากเหตุการณ์ระหว่างสอบ (ว่าง = ไม่มีข้อมูล) */
+  examIntegrity?: ExamIntegritySummary;
+}
+
+export interface ExamIntegritySummary {
+  tabSwitches: number;
+  fullscreenExits: number;
+  copyAttempts: number;
+  multiScreen: boolean;
+  events: number;
+  level: "ok" | "watch" | "review";
+}
+
+export interface QuizEventRecord {
+  eventId: string;
+  type: string;
+  counted: boolean;
+  detail?: string;
+  questionNo?: number;
+  occurredAt: string;
 }
 
 export interface LearningResultsQuery {
@@ -2349,6 +2402,15 @@ export interface PdpaDataSubjectRequest {
 
 // ---- Endpoints (mirrors LMS_Project_Readiness_Package.docx section 1) ----
 
+
+export interface QuizProtectionEvent {
+  type: string;
+  questionNo?: number;
+  counted?: boolean;
+  detail?: string;
+  at?: number;
+}
+
 export const api = {
   pdpa: {
     getMyConsent: () => request<{
@@ -2390,7 +2452,7 @@ export const api = {
     exportRequestData: (requestId: string) => request<Record<string, unknown>>(`/pdpa/requests/${requestId}/export`),
   },
   courses: {
-    list: (userId?: string) => request<Course[]>(`/courses${userId ? `?userId=${encodeURIComponent(userId)}` : ""}`),
+    list: (userId?: string) => request<Course[]>(`/courses${userId ? `?userId=${encodeURIComponent(userId)}` : ""}`).then(prioritizePdpaExam),
     get: (courseId: string, userId?: string) => request<Course>(`/courses/${courseId}${userId ? `?userId=${encodeURIComponent(userId)}` : ""}`),
   },
   enrollments: {
@@ -2521,6 +2583,21 @@ export const api = {
     listTeam: (managerId: string) => request<TeamMembership[]>(`/team/managers/${managerId}/members`),
     listManagers: () => request<{ managerId: string; managerDisplayName?: string; teamSize: number }[]>("/team/managers"),
     listEmployees: () => request<{ userId: string; userDisplayName?: string; position?: string }[]>("/team/employees"),
+    // Admin: people who signed in for the first time lately + what is missing.
+    newLogins: (days = 14) =>
+      request<
+        {
+          userId: string;
+          name: string;
+          email: string | null;
+          firstLoginAt: string;
+          role: string | null;
+          department: string | null;
+          supervisor: string | null;
+          rosterEmpId: string | null;
+          issues: string[];
+        }[]
+      >(`/staff-roster/new-logins?days=${days}`),
     // Atomic "แต่งตั้งเป็นหัวหน้างาน" workflow — sets the Keycloak role tier
     // to manager AND assigns >=1 direct report in one call (see
     // backend/src/team/team.service.ts's appointManagerWithReports for why
@@ -2622,6 +2699,11 @@ export const api = {
     list: (query: LearningResultsQuery) => request<LearningResultsResponse>(`/admin/learning-results${toQueryString(query)}`),
     exportXlsx: (query: LearningResultsQuery) => requestBlob(`/admin/learning-results/export${toQueryString(query)}`),
   },
+  skillAssessments: {
+    courses: () => request<SkillAssessmentCourseOption[]>(`/admin/skill-assessments/courses`),
+    get: (query: SkillAssessmentQuery) => request<SkillAssessmentResponse>(`/admin/skill-assessments${toQueryString(query)}`),
+    exportXlsx: (query: SkillAssessmentQuery) => requestBlob(`/admin/skill-assessments/export${toQueryString(query)}`),
+  },
   analytics: {
     get: (query: AnalyticsQuery) => request<AdminAnalytics>(`/admin/analytics${toQueryString(query)}`),
     exportXlsx: (query: AnalyticsQuery) => requestBlob(`/admin/analytics/export${toQueryString(query)}`),
@@ -2707,7 +2789,7 @@ export const api = {
       objectives?: string;
       learningOutcome?: string;
     }) => request<{ id: number; shortname: string }>("/courses", { method: "POST", body: JSON.stringify(data) }),
-    listAllCourses: () => request<Course[]>("/courses/admin"),
+    listAllCourses: () => request<Course[]>("/courses/admin").then(prioritizePdpaExam),
     overview: () => request<AdminOverview>("/admin/overview"),
     updateCourseDetails: (
       courseId: string,
@@ -2801,6 +2883,8 @@ export const api = {
         preventBacktrack?: boolean;
         isScenarioBased?: boolean;
         requireManagerApproval?: boolean;
+        protectionLevel?: "off" | "light" | "full";
+        secondsPerQuestion?: number | null;
       }
     ) => request<void>(`/courses/${courseId}/quiz`, { method: "POST", body: JSON.stringify(data) }),
     setUserDepartment: (userId: string, department: Department, position?: string, changedByDisplayName?: string) =>
@@ -2960,6 +3044,8 @@ export const api = {
         preventBacktrack: boolean;
         isScenarioBased: boolean;
         requireLessonComplete: boolean;
+        protectionLevel?: "off" | "light" | "full";
+        secondsPerQuestion?: number;
         questionOrder: number[];
         questions: QuizQuestion[];
       } | null>(`/courses/${courseId}/quiz${userId ? `?userId=${userId}` : ""}`),
@@ -2979,6 +3065,8 @@ export const api = {
         preventBacktrack: boolean;
         isScenarioBased: boolean;
         requireLessonComplete: boolean;
+        protectionLevel?: "off" | "light" | "full";
+        secondsPerQuestion?: number;
         questionOrder: number[];
         questions: QuizQuestion[];
         draftId: string;
@@ -2992,6 +3080,13 @@ export const api = {
         method: "PATCH",
         body: JSON.stringify({ userId, questionIndex, choiceIndex }),
       }),
+    // Browser-observed exam events (tab switch, copy attempt, ...) — review signal only,
+    // never affects the score. The server ignores PDPA and protection-off quizzes.
+    recordEvents: (courseId: string, data: { userId: string; draftId?: string; events: QuizProtectionEvent[] }) =>
+      request<{ stored: number }>(`/courses/${courseId}/quiz/events`, { method: "POST", body: JSON.stringify(data) }),
+    // Admin only: the exam-event log of one learner in one course (read-only).
+    events: (courseId: string, userId: string) =>
+      request<QuizEventRecord[]>(`/courses/${courseId}/quiz/events?userId=${encodeURIComponent(userId)}`),
     // Learner closed the quiz modal without submitting — discards the
     // in-progress draft so the next open draws a fresh question/choice
     // shuffle instead of resuming the same frozen order (see backend
@@ -3208,6 +3303,8 @@ export const api = {
       userId: string,
       data: { roleTier: RoleTier; changedByDisplayName?: string; targetUserDisplayName?: string }
     ) => request<void>(`/permissions/${userId}/role-tier`, { method: "POST", body: JSON.stringify(data) }),
+    resetPassword: (userId: string) =>
+      request<{ temporaryPassword: string }>(`/permissions/${userId}/reset-password`, { method: "POST" }),
   },
   // Real-time "online" status (see components/PresenceHeartbeat.tsx) — a
   // Postgres last-seen heartbeat, not Redis/WebSocket. Every logged-in role
@@ -3472,6 +3569,10 @@ export const api = {
   },
   systemSettings: {
     get: () => request<SystemSettings>("/system-settings"),
+    // Identity providers (e.g. "microsoft") linked to the signed-in account.
+    // null = the server could not check (Keycloak admin lookup failed).
+    myLogin: () =>
+      request<{ identityProviders: string[] | null; hasPassword: boolean | null }>("/system-settings/my-login"),
     update: (data: {
       orgName?: string;
       orgLogoUrl?: string;

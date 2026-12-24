@@ -121,6 +121,8 @@ export function QuizBuilderStep({
   const [keepBestScore, setKeepBestScore] = useState(false);
   const [requireLessonComplete, setRequireLessonComplete] = useState(false);
   const [preventBacktrack, setPreventBacktrack] = useState(false);
+  const [protectionLevel, setProtectionLevel] = useState<"off" | "light" | "full">("light");
+  const [secondsPerQuestion, setSecondsPerQuestion] = useState<number | "">("");
   // Workflow 29 (การออก Certificate) ขั้นตอน "ตรวจ Manager Approval ถ้ากำหนด"
 
   // Section 4 — Question Builder
@@ -210,6 +212,8 @@ export function QuizBuilderStep({
         setKeepBestScore(quiz.keepBestScore);
         setRequireLessonComplete(quiz.requireLessonComplete);
         setPreventBacktrack(quiz.preventBacktrack);
+        setProtectionLevel(quiz.protectionLevel ?? "light");
+        setSecondsPerQuestion(quiz.secondsPerQuestion ?? "");
         setQuestions(quiz.questions.length ? quiz.questions : [emptyQuestion()]);
       })
       .finally(() => setLoadingExisting(false));
@@ -281,6 +285,8 @@ export function QuizBuilderStep({
         keepBestScore,
         requireLessonComplete,
         preventBacktrack,
+        protectionLevel,
+        secondsPerQuestion: secondsPerQuestion === "" ? null : secondsPerQuestion,
         isScenarioBased: questions.some((q) => q.questionType === "Scenario"),
       });
       setSaveResult(`บันทึกชุดข้อสอบสำเร็จ — ${validQuestions.length} ข้อ`);
@@ -636,6 +642,33 @@ export function QuizBuilderStep({
                 <Pill tone={preventBacktrack ? "amber" : "neutral"}>ป้องกันย้อนกลับแก้คำตอบ: {preventBacktrack ? "ป้องกัน" : "ไม่ป้องกัน"}</Pill>
               </button>
               <Pill tone="teal">ออก Certificate หลังแอดมินอนุมัติ</Pill>
+            </div>
+            <div className="mt-3">
+              <label className="text-[10.5px] text-muted block mb-1">การป้องกันการทุจริตระหว่างสอบ</label>
+              <select
+                value={protectionLevel}
+                onChange={(e) => setProtectionLevel(e.target.value as "off" | "light" | "full")}
+                className="rounded-lg border border-gray-200 px-3 py-2 text-[13px] w-full md:w-96"
+              >
+                <option value="off">ปิด — ไม่มีการป้องกัน</option>
+                <option value="light">มาตรฐาน — ลายน้ำ บล็อกคัดลอก/พิมพ์ และบันทึกเหตุการณ์</option>
+                <option value="full">เข้มงวด — ทีละข้อ ย้อนกลับไม่ได้ เต็มจอ และตรวจหลายจอ</option>
+              </select>
+              {protectionLevel === "full" && (
+                <div className="mt-2">
+                  <label className="text-[10.5px] text-muted block mb-1">เวลาต่อข้อ (วินาที) — ใช้เฉพาะแบบเข้มงวด</label>
+                  <input
+                    type="number"
+                    min={5}
+                    value={secondsPerQuestion}
+                    onChange={(e) => setSecondsPerQuestion(e.target.value === "" ? "" : Number(e.target.value))}
+                    placeholder="ไม่จำกัดเวลาต่อข้อ"
+                    className="rounded-lg border border-gray-200 px-3 py-2 text-[13px] w-full md:w-96"
+                  />
+                  <div className="text-[10.5px] text-muted mt-1">หมดเวลาข้อไหน ระบบข้ามไปข้อถัดไปโดยไม่ตอบข้อนั้น เว้นว่างถ้าไม่ต้องการจำกัด</div>
+                </div>
+              )}
+              <div className="text-[10.5px] text-muted mt-1">ข้อสอบ PDPA ประจำปีถูกปิดการป้องกันเสมอ ไม่ว่าตั้งค่านี้เป็นอะไร</div>
             </div>
             <div className="text-[10.5px] text-muted mt-2">
               &quot;ต้องเรียนบทเรียนก่อนสอบ&quot; บันทึกจริงแต่ยังไม่บังคับใช้ เพราะยังไม่มีระบบติดตามความคืบหน้าของ Lesson Player

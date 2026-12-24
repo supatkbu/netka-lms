@@ -529,15 +529,15 @@ export class DashboardService {
       .sort((a, b) => b.courses[0].daysOverdue - a.courses[0].daysOverdue || a.name.localeCompare(b.name));
     const overdueLearners = overdueLearnerList.length;
 
-    // Certification expiry — same 3-month validity rule as the certificates page.
+    // Certification expiry — uses the expiresAt stored on each certificate
+    // (set at issue time), the same value the certificates page shows.
     const now = Date.now();
     const in30Days = now + 30 * 24 * 60 * 60 * 1000;
-    const THREE_MONTHS_MS = 90 * 24 * 60 * 60 * 1000;
     let certActive = 0;
     let certExpiring = 0;
     let certExpired = 0;
     for (const c of certificates) {
-      const expiresAt = new Date(c.issuedAt).getTime() + THREE_MONTHS_MS;
+      const expiresAt = new Date(c.expiresAt).getTime();
       if (expiresAt < now) certExpired++;
       else if (expiresAt <= in30Days) certExpiring++;
       else certActive++;

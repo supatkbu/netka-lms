@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post, Query, Req } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Param, Post, Query, Req, Res } from "@nestjs/common";
 import { IsBoolean, IsIn, IsNotEmpty, IsOptional, IsString } from "class-validator";
 import { PermissionsService } from "./permissions.service";
 import { Roles } from "../auth/roles.guard";
@@ -80,6 +80,16 @@ export class PermissionsController {
       dto.changedByDisplayName,
       dto.targetUserDisplayName
     );
+  }
+
+  // Sets a new random temporary password (owner must change it at next login)
+  // and returns it ONCE — same permission gate as a role change, since it
+  // controls access to someone else's account.
+  @Post(":userId/reset-password")
+  @Permission("จัดการสิทธิ์ผู้ใช้งาน")
+  async resetPassword(@Param("userId") userId: string, @Req() req: any, @Res({ passthrough: true }) res: any) {
+    res.setHeader("Cache-Control", "no-store");
+    return this.service.resetUserPassword(userId, req.user?.sub);
   }
 
   @Post(":userId")

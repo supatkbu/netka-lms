@@ -33,7 +33,7 @@ function levelHint(level?: string): string {
   const n = Math.floor(Number.parseInt(level ?? "", 10) / 100);
   if (!Number.isFinite(n) || n < 1) return "";
   if (n === 1) return "คอร์สระดับ 101 ให้ L1 (ได้ L2 ถ้าทำแบบทดสอบทักษะนั้นได้ดี)";
-  return `คอร์สระดับ ${n}01 ให้ L2 (ได้ L3 ถ้ามีงานปฏิบัติผ่าน) · L4–L5 ต้องให้หัวหน้าประเมิน`;
+  return `คอร์สระดับ ${n}01 ให้ L3 เมื่อเรียนจบ · L4–L5 ต้องให้หัวหน้าประเมิน`;
 }
 
 type Weighted = { skillName: string; weight: number };

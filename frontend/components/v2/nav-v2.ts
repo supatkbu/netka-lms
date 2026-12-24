@@ -107,6 +107,7 @@ export const ADMIN_NAV_V2: NavGroup[] = [
       { href: "/admin/skill-mapping", label: "Competency Framework", icon: Sliders },
       { href: "/admin/skill-targets", label: "เป้าหมายตามตำแหน่ง", icon: Target },
       { href: "/admin/skill-workspace", label: "ผลทักษะพนักงาน", icon: Sparkles },
+      { href: "/admin/so-skill-assessment", label: "ผลทักษะ", icon: FileBarChart },
     ],
   },
   {

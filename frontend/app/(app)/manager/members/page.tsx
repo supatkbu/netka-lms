@@ -3,7 +3,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Eye, RefreshCw, Search } from "lucide-react";
-import { api, ManagerSkillEvaluation, MemberHealth, ResetGate, SkillGap, SkillSummary, TeamDashboardSummary, TeamSkillGapSummary } from "@/lib/api";
+import { api, ManagerSkillEvaluation, MemberHealth, ResetGate, SkillGap, SkillSummary, TeamDashboardSummary, TeamSkillRow } from "@/lib/api";
+import { memberSkillGap, MemberSkillGap } from "@/lib/skills/member-gap";
 import { Pill } from "@/components/ui/Pill";
 import { ManagerPreviewBanner } from "@/components/ui/ManagerPreviewBanner";
 import { useEffectiveManagerId } from "@/lib/useEffectiveManagerId";
@@ -18,14 +19,13 @@ const HEALTH_META: Record<MemberHealth, { label: string; tone: "teal" | "amber" 
   urgent: { label: "เร่งด่วน", tone: "red" },
 };
 const HEALTH_RANK: Record<MemberHealth, number> = { normal: 0, watch: 1, "at-risk": 2, urgent: 3 };
-const GAP_TONE: Record<string, "teal" | "amber" | "red"> = { ต่ำ: "teal", ปานกลาง: "amber", สูง: "red" };
 
 interface MemberRow {
   userId: string;
   userDisplayName?: string;
   position?: string;
   latestCourseCode?: string;
-  gapSummary?: TeamSkillGapSummary;
+  gapSummary: MemberSkillGap;
   mandatoryRate: number;
   avgProgress: number;
   health: MemberHealth;
@@ -45,7 +45,7 @@ export default function TeamMembersPage() {
   const { setSelected: setPreviewEmployee } = useEffectiveUserId();
 
   const [summary, setSummary] = useState<TeamDashboardSummary | null>(null);
-  const [gapByUser, setGapByUser] = useState<Record<string, TeamSkillGapSummary>>({});
+  const [gapByUser, setGapByUser] = useState<Record<string, TeamSkillRow>>({});
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -62,7 +62,7 @@ export default function TeamMembersPage() {
   const load = () => {
     if (!managerId) return;
     setLoading(true);
-    Promise.all([api.team.getDashboard(managerId, "all"), api.skillGap.teamSummary(managerId).catch(() => [])])
+    Promise.all([api.team.getDashboard(managerId, "all"), api.skillWorkspace.team(managerId).catch(() => [] as TeamSkillRow[])])
       .then(([s, gaps]) => {
         setSummary(s);
         setGapByUser(Object.fromEntries(gaps.map((g) => [g.userId, g])));
@@ -87,7 +87,7 @@ export default function TeamMembersPage() {
         userDisplayName: m.userDisplayName,
         position: m.position,
         latestCourseCode: latest?.courseCode,
-        gapSummary: gapByUser[m.userId],
+        gapSummary: memberSkillGap(gapByUser[m.userId]),
         mandatoryRate: mandatory.length ? Math.round((mandatory.filter((r) => r.status === "passed").length / mandatory.length) * 100) : 0,
         avgProgress: mine.length ? Math.round(mine.reduce((s, r) => s + r.progressPercent, 0) / mine.length) : 0,
         health: worstHealth,
@@ -213,11 +213,7 @@ export default function TeamMembersPage() {
                     <td className="py-3 text-muted">{r.position ?? "-"}</td>
                     <td className="py-3 text-muted">{r.latestCourseCode ?? "-"}</td>
                     <td className="py-3">
-                      {r.gapSummary?.verificationStatus === "UNVERIFIED" ? (
-                        <Pill tone="neutral">ยังไม่มีข้อมูลยืนยัน</Pill>
-                      ) : r.gapSummary?.bucket ? (
-                        <Pill tone={GAP_TONE[r.gapSummary.bucket]}>{r.gapSummary.bucket}</Pill>
-                      ) : <span className="text-muted">ไม่พร้อมใช้งาน</span>}
+                      <span title={r.gapSummary.tooltip}><Pill tone={r.gapSummary.tone}>{r.gapSummary.label}</Pill></span>
                     </td>
                     <td className="py-3 text-muted">{r.mandatoryRate}%</td>
                     <td className="py-3">

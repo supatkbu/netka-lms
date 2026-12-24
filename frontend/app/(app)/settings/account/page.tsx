@@ -23,7 +23,15 @@ const DEFAULT_PREFS: NotificationPreferences = { newCourseAssigned: true, discus
 
 export default function AccountSettingsPage() {
   const { data: session } = useSession();
-  const accountConsoleUrl = KEYCLOAK_ISSUER ? `${KEYCLOAK_ISSUER}/account` : undefined;
+  const [accountConsoleUrl, setAccountConsoleUrl] = useState<string | undefined>(
+    KEYCLOAK_ISSUER && !KEYCLOAK_ISSUER.includes("localhost") ? `${KEYCLOAK_ISSUER}/account` : undefined,
+  );
+  useEffect(() => {
+    fetch("/api/keycloak-account")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d?.accountConsoleUrl) setAccountConsoleUrl(d.accountConsoleUrl); })
+      .catch(() => {});
+  }, []);
 
   // Department/position/supervisor, external learning, and notification
   // preferences follow whichever user is being viewed right now (same
@@ -40,9 +48,22 @@ export default function AccountSettingsPage() {
   const [supervisor, setSupervisor] = useState<string | undefined>();
   const [prefs, setPrefs] = useState<NotificationPreferences>(DEFAULT_PREFS);
   const [otpSetupEnabled, setOtpSetupEnabled] = useState(true);
+  // undefined = still loading, null = server could not check: both keep the 2FA setup button hidden
+  const [identityProviders, setIdentityProviders] = useState<string[] | null | undefined>(undefined);
+  const [hasPassword, setHasPassword] = useState<boolean | null | undefined>(undefined);
 
   useEffect(() => {
     api.systemSettings.get().then((s) => setOtpSetupEnabled(s.otpSetupEnabled));
+    api.systemSettings
+      .myLogin()
+      .then((r) => {
+        setIdentityProviders(r.identityProviders);
+        setHasPassword(r.hasPassword);
+      })
+      .catch(() => {
+        setIdentityProviders(null);
+        setHasPassword(null);
+      });
   }, []);
 
   useEffect(() => {
@@ -127,7 +148,12 @@ export default function AccountSettingsPage() {
 
       <EmployeeInfoCard department={department} position={position} supervisor={supervisor} />
       {userId && <ExternalLearningCard userId={userId} />}
-      <AccountSecurityCard accountConsoleUrl={accountConsoleUrl} otpSetupEnabled={otpSetupEnabled} />
+      <AccountSecurityCard
+        accountConsoleUrl={accountConsoleUrl}
+        otpSetupEnabled={otpSetupEnabled}
+        identityProviders={identityProviders}
+        hasPassword={hasPassword}
+      />
       <NotificationSettingsCard prefs={prefs} onChange={updatePrefs} />
     </div>
   );

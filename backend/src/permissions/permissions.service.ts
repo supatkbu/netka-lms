@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { UserPermissionOverride } from "./user-permission-override.entity";
@@ -160,6 +160,14 @@ export class PermissionsService {
       changedBy,
       changedByDisplayName,
     });
+  }
+
+  // Admin password reset. Who/whom is logged (never the password) because the
+  // org audit table's `field` is a DB enum and has no "password" value.
+  async resetUserPassword(userId: string, resetBy: string): Promise<{ temporaryPassword: string }> {
+    const result = await this.keycloakAdmin.resetPassword(userId);
+    new Logger(PermissionsService.name).warn(`password reset: target=${userId} by=${resetBy}`);
+    return result;
   }
 
   // Real enforcement check — called by PermissionGuard on any route

@@ -13,9 +13,6 @@ import { Certificate } from "./certificate.entity";
 import { CertificateApproval } from "./certificate-approval.entity";
 import { CoursesService } from "../courses/courses.module";
 
-const INK = "#14213D";
-const AMBER = "#C88A00";
-const MUTED = "#6B7280";
 
 // NDPP's 5-tier certification ladder (see course-meta.entity.ts's level
 // enum) — only applied to real NDPP courses (code prefix "NDPP"); any other
@@ -27,6 +24,16 @@ const NDPP_CERT_TITLE_BY_LEVEL: Record<string, string> = {
   "301": "NDPP CERTIFIED SPECIALIST",
   "401": "NDPP CERTIFIED PROFESSIONAL",
   "501": "NDPP CERTIFIED EXPERT / SOLUTION LEAD",
+};
+
+// Word printed on the round seal, per NDPP tier. Non-NDPP certificates
+// use "COMPLETED" because the tier ladder is NDPP-specific.
+const NDPP_SEAL_BY_LEVEL: Record<string, string> = {
+  "101": "FOUNDATION",
+  "201": "PRACTITIONER",
+  "301": "SPECIALIST",
+  "401": "PROFESSIONAL",
+  "501": "EXPERT",
 };
 
 // PDFKit's built-in "Helvetica" is one of the 14 base PDF fonts and has no
@@ -94,7 +101,7 @@ export class CertificatesService {
 
     const issuedAt = new Date();
     const expiresAt = new Date(issuedAt);
-    expiresAt.setMonth(expiresAt.getMonth() + 6);
+    expiresAt.setFullYear(expiresAt.getFullYear() + 1);
 
     return this.repo.save(
       this.repo.create({ userId, userDisplayName, courseId, courseTitle, certificateNumber, verificationCode, expiresAt })
@@ -274,10 +281,6 @@ export class CertificatesService {
 
     const isNdpp = displayCode?.startsWith("NDPP");
     const certTitle = (isNdpp && course?.level && NDPP_CERT_TITLE_BY_LEVEL[course.level]) || "CERTIFICATE OF COMPLETION";
-    // Longer tier titles ("NDPP CERTIFIED EXPERT / SOLUTION LEAD") need a
-    // smaller size than the short original to keep a comfortable margin at
-    // this page width — same 28pt only fits titles up to ~28 characters.
-    const certTitleFontSize = certTitle.length > 28 ? 22 : 28;
 
     const doc = new PDFDocument({ layout: "landscape", size: "A4", margin: 0 });
     doc.registerFont("Thai", THAI_REGULAR);
@@ -285,138 +288,157 @@ export class CertificatesService {
     const { width, height } = doc.page;
     const expiresAt = cert.expiresAt;
 
-    doc.rect(0, 0, width, height).fill(INK);
+    // Layout follows the approved "Red template": every coordinate below is
+    // in that template's own 1308 x 924 px space, scaled once to A4 landscape.
+    const S = width / 1308;
+    doc.scale(S);
+    const W = 1308;
+    const H = height / S;
+    const CX = 816; // centre line of the text column to the right of the dark band
+    const RED = "#E52630";
+    const GRAY = "#6D6E70";
+    const TEXT = "#1F1F1F";
 
-    // Double-rule frame — a plain single stroke read as a placeholder box;
-    // an outer thin line + inset thicker line is what makes it read as an
-    // actual certificate border.
-    const outerMargin = 24;
-    doc.rect(outerMargin, outerMargin, width - outerMargin * 2, height - outerMargin * 2).lineWidth(1).stroke(AMBER);
-    const innerMargin = 32;
-    doc.rect(innerMargin, innerMargin, width - innerMargin * 2, height - innerMargin * 2).lineWidth(2).stroke(AMBER);
+    // Fits a single line into maxWidth by shrinking the font, then centres it.
+    const centered = (
+      text: string,
+      y: number,
+      font: "Thai" | "ThaiBold",
+      maxSize: number,
+      maxWidth: number,
+      color: string,
+      cx = CX
+    ) => {
+      let size = maxSize;
+      doc.font(font).fontSize(size);
+      while (size > 10 && doc.widthOfString(text) > maxWidth) {
+        size -= 1;
+        doc.fontSize(size);
+      }
+      const w = doc.widthOfString(text);
+      doc.fillColor(color).text(text, cx - w / 2, y, { lineBreak: false });
+      return size;
+    };
 
-    // Brand mark: the same faceted-triangle + circle icon used in the app's
-    // topbar (frontend/components/ui/NetkaLogo.tsx), redrawn here in
-    // PDFKit's vector primitives since that component is React/SVG-only.
-    // The circle is filled with the page's own ink color rather than white
-    // to "cut" the hole against this dark background. Stacked above the
-    // "NETKA ACADEMY" wordmark (rather than beside it) so the two never
-    // overlap regardless of text width.
-    const markCx = width / 2;
-    const markTop = 46;
+    // Slanted text (the template's "Netka Academy" / "Software Specialist").
+    const slanted = (text: string, x: number, y: number, size: number, color: string, right = false) => {
+      doc.font("Thai").fontSize(size);
+      const w = doc.widthOfString(text);
+      doc.save();
+      doc.translate(right ? x - w : x, y);
+      doc.transform(1, 0, -0.2, 1, 0, 0);
+      doc.fillColor(color).text(text, 0, 0, { lineBreak: false });
+      doc.restore();
+    };
+
+    // --- background -------------------------------------------------------
+    doc.rect(0, 0, W, H).fill("#F3F6EF");
+
+    // --- left dark band with red diagonal stripes --------------------------
+    const bandGrad = doc.linearGradient(0, 0, 0, H);
+    bandGrad.stop(0, "#000000").stop(0.5, "#2a0303").stop(1, "#6b0a0c");
+    doc.polygon([0, 0], [415, 0], [150, 598], [0, 470]).fill(bandGrad);
+
+    doc.polygon([330, 0], [415, 0], [150, 598], [65, 598]).fill(RED);
+    doc.fillOpacity(0.55).polygon([300, 0], [338, 0], [72, 598], [36, 598]).fill("#7A0E13");
+    doc.fillOpacity(0.8).polygon([415, 0], [448, 0], [182, 598], [150, 598]).fill("#F6D9CD");
+    doc.fillOpacity(1);
+
+    const lowerGrad = doc.linearGradient(260, 480, 0, H);
+    lowerGrad.stop(0, "#2a0303").stop(0.55, "#6b0a0c").stop(1, "#C8161D");
+    doc.polygon([0, 470], [150, 598], [525, H], [0, H]).fill(lowerGrad);
+    doc.fillOpacity(0.22).polygon([0, 470], [150, 598], [210, 660], [0, 530]).fill("#FFFFFF");
+    doc.fillOpacity(1);
+
+    // --- logo (same triangle-and-ring mark as the app's NetkaLogo) ----------
+    doc.polygon([62, 40], [42, 76], [82, 76]).fill(RED);
+    doc.circle(60, 66, 7).fill("#000000");
+    doc.font("ThaiBold").fontSize(46).fillColor("#FFFFFF").text("netka", 92, 30, { lineBreak: false });
+    doc.moveTo(44, 94).lineTo(188, 94).lineWidth(1.5).stroke("#FFFFFF");
     doc
-      .polygon([markCx, markTop], [markCx - 13, markTop + 22], [markCx + 13, markTop + 22])
-      .fill(AMBER);
-    doc.circle(markCx - 4.5, markTop + 15, 4.5).fill(INK);
-
-    doc
-      .fillColor(AMBER)
-      .fontSize(13)
       .font("ThaiBold")
-      .text("NETKA ACADEMY", 0, markTop + 32, { align: "center", characterSpacing: 1.5 });
+      .fontSize(19)
+      .fillColor("#FFFFFF")
+      .text("CERTIFIED", 44, 102, { lineBreak: false, characterSpacing: 5 });
+    slanted("Software Specialist", 44, 128, 18, "#FFFFFF");
 
-    doc
-      .fillColor("#fff")
-      .fontSize(certTitleFontSize)
-      .font("ThaiBold")
-      .text(certTitle, 0, 118, { align: "center" });
+    slanted("Netka Academy", 1263, 46, 26, TEXT, true);
 
-    // Small centered divider between the title and the recipient block —
-    // separates the two visually without another full rule across the page.
-    doc
-      .moveTo(width / 2 - 60, 160)
-      .lineTo(width / 2 + 60, 160)
-      .lineWidth(1)
-      .stroke(AMBER);
+    // --- title + course ----------------------------------------------------
+    centered(certTitle, 112, "ThaiBold", 66, 773, TEXT);
 
-    doc
-      .fillColor("#B8C0D4")
-      .fontSize(12)
-      .font("Thai")
-      .text("This certifies that", 0, 178, { align: "center" });
-
-    doc
-      .fillColor(AMBER)
-      .fontSize(26)
-      .font("ThaiBold")
-      .text(cert.userDisplayName, 0, 206, { align: "center" });
-
-    doc
-      .fillColor("#B8C0D4")
-      .fontSize(12)
-      .font("Thai")
-      .text("has successfully passed the assessment for", 0, 256, { align: "center" });
-
-    if (displayCode) {
-      doc
-        .fillColor(AMBER)
-        .fontSize(11)
-        .font("ThaiBold")
-        .text(displayCode, 0, 282, { align: "center", characterSpacing: 1 });
+    // Course title: up to two lines at 36px; the Thai title is added only when
+    // the English one fits on a single line, so nothing runs into the ribbon.
+    doc.font("Thai").fontSize(36).fillColor(GRAY);
+    const titleBoxW = 820;
+    const oneLineH = doc.currentLineHeight(true);
+    const titleH = doc.heightOfString(displayTitle, { width: titleBoxW, align: "center" });
+    doc.text(displayTitle, CX - titleBoxW / 2, 192, { width: titleBoxW, align: "center", height: oneLineH * 2 + 4, ellipsis: true });
+    if (displayTitleTh && titleH <= oneLineH + 1) {
+      doc.font("Thai").fontSize(26).fillColor(GRAY);
+      doc.text(displayTitleTh, CX - titleBoxW / 2, 192 + oneLineH + 6, { width: titleBoxW, align: "center", height: 40, ellipsis: true });
     }
 
-    doc
-      .fillColor("#fff")
-      .fontSize(18)
-      .font("ThaiBold")
-      .text(displayTitle, 60, 304, { align: "center", width: width - 120 });
+    // --- red ribbon ----------------------------------------------------------
+    doc.polygon([543, 329], [562, 312], [1068, 312], [1087, 329], [1068, 346], [562, 346]).fill(RED);
+    centered("This certificate is proudly presented to", 313, "ThaiBold", 22, 470, "#FFFFFF");
 
-    if (displayTitleTh) {
-      doc
-        .fillColor("#B8C0D4")
-        .fontSize(13)
-        .font("Thai")
-        .text(displayTitleTh, 60, 334, { align: "center", width: width - 120 });
+    // --- recipient -----------------------------------------------------------
+    centered(cert.userDisplayName, 384, "ThaiBold", 58, 720, "#222222");
+
+    centered("Has successfully passed the assessment for", 498, "Thai", 31, 800, "#7C7C7C");
+    if (displayCode) centered(displayCode, 536, "ThaiBold", 31, 800, "#7C7C7C");
+
+    // --- signature -----------------------------------------------------------
+    doc.moveTo(660, 746).lineTo(975, 746).lineWidth(1.5).stroke("#222222");
+    centered("Charnchai Jiamchoatpattanakul", 756, "Thai", 22, 330, TEXT, 817);
+    centered("CEO", 784, "ThaiBold", 22, 330, TEXT, 817);
+
+    // --- seal ------------------------------------------------------------------
+    const sx = 1152;
+    const sy = 733;
+    const sealGrad = doc.linearGradient(sx - 110, sy - 110, sx + 110, sy + 110);
+    sealGrad.stop(0, "#E52630").stop(1, "#A50F16");
+    const lobes = 18;
+    doc.moveTo(sx + 118, sy);
+    for (let i = 1; i <= 360; i++) {
+      const a = (i * 2 * Math.PI) / 360;
+      const r = 112 + 6 * Math.cos(lobes * a);
+      doc.lineTo(sx + r * Math.cos(a), sy + r * Math.sin(a));
+    }
+    doc.closePath().fill(sealGrad);
+    doc.circle(sx, sy, 92).lineWidth(4).fillAndStroke("#404040", "#FFFFFF");
+
+    const sealWord = (isNdpp && course?.level && NDPP_SEAL_BY_LEVEL[course.level]) || "COMPLETED";
+    centered("CERTIFIED", sy - 42, "ThaiBold", 26, 140, "#FFFFFF", sx);
+    centered(sealWord, sy - 14, "ThaiBold", 26, 140, "#FFFFFF", sx);
+    for (let i = 0; i < 5; i++) {
+      const cxs = sx - 44 + i * 22;
+      const cys = sy + 38;
+      const pts: [number, number][] = [];
+      for (let k = 0; k < 10; k++) {
+        const ang = -Math.PI / 2 + (k * Math.PI) / 5;
+        const rr = k % 2 === 0 ? 9 : 3.6;
+        pts.push([cxs + rr * Math.cos(ang), cys + rr * Math.sin(ang)]);
+      }
+      doc.polygon(...pts).fill("#FFFFFF");
     }
 
-    // Two-column date block (Date Passed / Valid Until) — the two dates the
-    // user specifically asked to see on the certificate, not just buried in
-    // the API response.
-    const colWidth = 200;
-    const leftColX = width / 2 - colWidth - 20;
-    const rightColX = width / 2 + 20;
-    const dateY = height - 130;
-
-    doc.moveTo(width / 2, dateY - 6).lineTo(width / 2, dateY + 46).lineWidth(1).stroke("#3A4668");
-
-    doc
-      .fillColor("#8792AC")
-      .fontSize(9.5)
-      .font("ThaiBold")
-      .text("วันที่ผ่านการทดสอบ / DATE PASSED", leftColX, dateY, { width: colWidth, align: "center" });
-    doc
-      .fillColor("#fff")
-      .fontSize(14)
-      .font("ThaiBold")
-      .text(this.formatDate(cert.issuedAt), leftColX, dateY + 16, { width: colWidth, align: "center" });
-
-    doc
-      .fillColor("#8792AC")
-      .fontSize(9.5)
-      .font("ThaiBold")
-      .text("ใช้ได้ถึง / VALID UNTIL", rightColX, dateY, { width: colWidth, align: "center" });
-    doc
-      .fillColor(AMBER)
-      .fontSize(14)
-      .font("ThaiBold")
-      .text(this.formatDate(expiresAt), rightColX, dateY + 16, { width: colWidth, align: "center" });
-
-    doc
-      .fillColor("#B8C0D4")
-      .fontSize(10)
-      .font("Thai")
-      .text(`Certificate No. ${cert.certificateNumber}`, 0, height - 62, { align: "center" });
+    // --- bottom-left details, on the dark band ---------------------------------
+    const info = (label: string, value: string, y: number) => {
+      doc.font("ThaiBold").fontSize(18).fillColor("#FFFFFF").text(label, 44, y, { lineBreak: false, continued: true });
+      doc.font("Thai").text(value, { lineBreak: false });
+    };
+    info("Certificate No. : ", cert.certificateNumber, 828);
+    info("Date : ", this.formatDate(cert.issuedAt), 855);
+    info("Valid until : ", this.formatDate(expiresAt), 882);
 
     // Workflow 29 ขั้นตอน "สร้าง Verification Code" — printed with the URL a
     // verifier actually needs (FRONTEND_URL, same env var main.ts's CORS
     // origin already uses), not just the bare code, so this is checkable
     // without already knowing this deployment's address.
     const verifyUrl = `${process.env.FRONTEND_URL || "http://localhost:3000"}/verify/${cert.verificationCode}`;
-    doc
-      .fillColor("#8792AC")
-      .fontSize(9)
-      .font("Thai")
-      .text(`Verify at ${verifyUrl}`, 0, height - 44, { align: "center" });
+    doc.font("Thai").fontSize(15).fillColor("#8A8A8A").text(`Verify at ${verifyUrl}`, 560, 892, { lineBreak: false });
 
     doc.end();
     return doc;

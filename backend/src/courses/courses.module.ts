@@ -488,8 +488,13 @@ export class CoursesService {
     if (!userId) {
       return visible.map((course) => ({ ...course, prerequisites: course.prerequisiteCourseId ? [{ courseId: course.prerequisiteCourseId, code: course.prerequisiteCourseCode, title: course.prerequisiteCourseTitle, satisfied: false }] : [], locked: !!course.prerequisiteCourseId, lockReason: course.prerequisiteCourseId ? "ต้องเข้าสู่ระบบเพื่อยืนยัน prerequisite" : undefined }));
     }
+    // One query for every prerequisite this learner has passed, instead of a
+    // checkPrerequisite() round trip per course.
+    const passed = await this.enrollments.passedCourseIds(userId);
     return Promise.all(visible.map(async (course) => {
-      const gate = await this.enrollments.checkPrerequisite(userId, course.courseId);
+      const gate = !course.prerequisiteCourseId || passed.has(String(course.prerequisiteCourseId))
+        ? { satisfied: true as const, message: undefined }
+        : await this.enrollments.checkPrerequisite(userId, course.courseId);
       return {
         ...course,
         prerequisites: course.prerequisiteCourseId ? [{ courseId: course.prerequisiteCourseId, code: course.prerequisiteCourseCode, title: course.prerequisiteCourseTitle, satisfied: gate.satisfied }] : [],
@@ -506,7 +511,21 @@ export class CoursesService {
     return this.mapAll();
   }
 
-  private async mapAll() {
+  // Concurrent callers share one in-flight build (no TTL, so nothing is ever
+  // served stale): 90 learners opening the catalog together cost one Moodle
+  // call + one set of table reads instead of 90.
+  private mapAllInFlight: ReturnType<CoursesService["buildAll"]> | null = null;
+
+  private mapAll() {
+    if (!this.mapAllInFlight) {
+      this.mapAllInFlight = this.buildAll().finally(() => {
+        this.mapAllInFlight = null;
+      });
+    }
+    return this.mapAllInFlight;
+  }
+
+  async buildAll() {
     const courses = await this.moodle.getCourses();
     // Site front page (id=1, Moodle's own "course" for the homepage) isn't
     // a real course — filter it out of the catalog.
